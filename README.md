@@ -2,7 +2,7 @@
 
 # TabStore
 
-An open-source alternative to OneTab for Chromium and Firefox. Save your open tabs into lists, restore them later, and sync the lists between browsers through **your own** S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO). Lists are encrypted in the browser before upload, so the bucket provider sees only ciphertext.
+A browser extension for Chromium and Firefox. Save your open tabs into lists, restore them later, and sync the lists between browsers through **your own** S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO). Lists are encrypted in the browser before upload, so the bucket provider sees only ciphertext.
 
 > Early development. Nothing is published to the stores yet.
 
