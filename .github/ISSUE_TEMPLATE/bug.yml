@@ -1,0 +1,14 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: What happened, description: Steps to reproduce, what you expected, what you got. }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Browser and version, placeholder: "Firefox 146, Chrome 143" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: TabStore version }
+  - type: input
+    attributes: { label: Storage provider, placeholder: "Cloudflare R2, AWS S3, MinIO, Backblaze B2" }

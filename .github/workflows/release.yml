@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          # A PAT or app token makes CI run on the release PR; GITHUB_TOKEN-created PRs trigger no workflows.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+  # Runs here rather than on a tag push: tags created with GITHUB_TOKEN trigger no workflows.
+  build:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: git archive --format=zip -o "dist/source-${TAG}.zip" HEAD
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
+      - run: gh release upload "$TAG" dist/*.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/*.zip
+
+  # Store jobs stay off until the listing exists: set the repo variable and secrets named below.
+  publish-chrome:
+    needs: [release-please, build]
+    if: vars.CWS_EXTENSION_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+      - run: npx chrome-webstore-upload-cli@4 --source tabstore-*.zip
+        env:
+          EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
+          PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+
+  publish-firefox:
+    needs: [release-please, build]
+    if: vars.AMO_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+      - run: >-
+          npx web-ext@10 sign --source-dir src --channel listed
+          --upload-source-code "dist/source-${TAG}.zip"
+          --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
+        env:
+          TAG: ${{ needs.release-please.outputs.tag }}
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
