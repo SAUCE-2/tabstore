@@ -14,9 +14,13 @@ Needs Node 24 (see `.nvmrc`).
 npm install
 npm run start:firefox   # or start:chrome: launches a temporary profile with the extension loaded
 npm run lint            # ESLint + web-ext lint
-npm test                # node:test
+npm test                # unit tests (node:test)
+npm run test:browser    # the real extension in a real browser, through Puppeteer
 npm run build           # dist/tabstore-<version>.zip, the same zip for both stores
+npm run icons           # re-render the PNG icons after changing src/icons/icon.svg
 ```
+
+`npm run test:browser` uses Chromium by default. Install it once with `npx puppeteer browsers install chrome`. For Firefox, install a build (`npx puppeteer browsers install firefox@stable`) and run with `TABSTORE_BROWSER=firefox FIREFOX_PATH=<path it printed>`. CI runs Chromium, Firefox 140 (the minimum the manifest allows) and Firefox stable.
 
 To load it by hand, point "Load unpacked" (`chrome://extensions`) or "Load Temporary Add-on" (`about:debugging`) at `src/`.
 
@@ -26,7 +30,12 @@ To load it by hand, point "Load unpacked" (`chrome://extensions`) or "Load Tempo
 | --- | --- |
 | `src/` | The extension itself, loaded as is: no bundler, plain ES modules. |
 | `src/manifest.json` | One manifest for both browsers. Chromium reads `background.service_worker`, Firefox reads `background.scripts`. |
-| `test/` | `node:test` tests. |
+| `src/background.js` | Toolbar button and its right-click menu. |
+| `src/tabstore.html`, `.js`, `.css` | The TabStore page: saved lists and settings. |
+| `src/lib/lists.js` | The list model: pure functions, no browser APIs. |
+| `src/lib/store.js`, `actions.js` | Storage (`storage.local`, one key per list) and tab actions. |
+| `test/*.test.js` | Unit tests. |
+| `test/browser/` | Browser tests: Puppeteer loads `src/` into Chromium or Firefox. |
 | `.github/workflows/` | CI on every PR, release-please and store publishing on `main`. |
 
 There is no build step on purpose. A per-browser build (like uBlock Origin's `platform/` folders or Dark Reader's `--firefox` flag) gets added only when the two browsers need different code.

@@ -22,6 +22,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
       - run: npm run lint
       - run: npm test
       - run: npm run build
@@ -29,3 +31,40 @@ jobs:
         with:
           name: tabstore-${{ github.sha }}
           path: dist/*.zip
+
+  # The real extension in real browsers, through Puppeteer. Firefox runs at the manifest's
+  # minimum version (strict_min_version) and at current stable.
+  browser:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: chrome
+            install: chrome # the build this Puppeteer version is pinned to
+          - name: firefox-140
+            install: firefox@esr_140.0esr
+          - name: firefox-stable
+            install: firefox@stable
+    name: browser (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - name: Install ${{ matrix.install }}
+        run: |
+          path=$(npx puppeteer browsers install ${{ matrix.install }} | tail -n 1 | cut -d' ' -f2-)
+          echo "Installed at $path"
+          if [[ ${{ matrix.install }} == firefox* ]]; then
+            echo "TABSTORE_BROWSER=firefox" >> "$GITHUB_ENV"
+            echo "FIREFOX_PATH=$path" >> "$GITHUB_ENV"
+          fi
+      # Ubuntu 24.04 blocks the user namespaces Chrome's sandbox needs.
+      - if: matrix.name == 'chrome'
+        run: echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+      - run: npm run test:browser

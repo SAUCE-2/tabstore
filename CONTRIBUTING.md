@@ -42,9 +42,9 @@ The first Chrome upload has to be done by hand in the developer dashboard to get
 ## Before you open a PR
 
 ```sh
-npm run lint && npm test
+npm run lint && npm test && npm run test:browser
 ```
 
-If you touched the extension, load it in both Chromium and Firefox (`npm run start:chrome`, `npm run start:firefox`).
+CI also runs the browser tests in Firefox. To try the extension by hand, `npm run start:chrome` or `npm run start:firefox`.
 
 Write in British English: code, UI text, comments and docs (`colour`, `normalise`).

@@ -4,10 +4,25 @@
   "version": "0.0.0",
   "description": "Save open tabs into lists and sync them, end-to-end encrypted, through your own S3-compatible bucket.",
   "icons": {
-    "128": "icons/icon.svg"
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
   },
+  "permissions": [
+    "tabs",
+    "storage",
+    "unlimitedStorage",
+    "contextMenus"
+  ],
   "action": {
-    "default_title": "TabStore"
+    "default_title": "Save this window's tabs",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "background": {
     "service_worker": "background.js",
