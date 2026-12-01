@@ -1,0 +1,68 @@
+// Launches Chromium or Firefox with the unpacked extension from src/ through Puppeteer.
+//   TABSTORE_BROWSER=chrome|firefox (default chrome), FIREFOX_PATH=<firefox binary> for a
+//   specific Firefox build (CI uses the minimum version and stable).
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer';
+
+export const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
+export const kind = process.env.TABSTORE_BROWSER ?? 'chrome';
+const GECKO_ID = 'tabstore@sauce-2.github.io';
+const FIREFOX_UUID = '3b0c3c4e-7d0a-4c4b-9d8e-1a2b3c4d5e6f';
+
+export async function launch() {
+  const browser =
+    kind === 'firefox'
+      ? await puppeteer.launch({
+          browser: 'firefox',
+          executablePath: process.env.FIREFOX_PATH,
+          headless: true,
+          // Firefox 14x+ refuses WebDriver navigation to moz-extension:// pages without this.
+          env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' },
+          // A fixed internal UUID, so the moz-extension:// URL is known before install.
+          extraPrefsFirefox: { 'extensions.webextensions.uuids': JSON.stringify({ [GECKO_ID]: FIREFOX_UUID }) },
+        })
+      : await puppeteer.launch({ browser: 'chrome', headless: true, pipe: true, enableExtensions: true });
+  const id = await browser.installExtension(SRC);
+  const origin = kind === 'firefox' ? `moz-extension://${FIREFOX_UUID}` : `chrome-extension://${id}`;
+  return { browser, id, pageUrl: `${origin}/tabstore.html` };
+}
+
+// A local site with one page per path, titled after the path, so saved titles are predictable.
+export async function startSite() {
+  const server = createServer((req, res) => {
+    res.setHeader('content-type', 'text/html');
+    res.end(`<!doctype html><title>${req.url.slice(1)}</title><p>${req.url}</p>`);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { url: (name) => `${base}/${name}`, close: () => server.close() };
+}
+
+// Opens a TabStore page in a new tab and waits until it has rendered. Firefox never reports the
+// navigation to a moz-extension:// page as finished over WebDriver BiDi, although the page loads
+// and runs, so this waits for the page's own ready marker instead of the navigation.
+// Firefox 161 sometimes drops that first navigation, so it is retried.
+export async function openTabStore(browser, pageUrl) {
+  const page = await browser.newPage();
+  for (let attempt = 1; ; attempt++) {
+    page.goto(pageUrl).catch(() => {});
+    try {
+      await page.waitForSelector('html[data-ready]', { timeout: 10_000 });
+      return page;
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+  }
+}
+
+// Runs code with the extension API (as `api`) and the extension's own modules, from inside a
+// TabStore page. `fn` gets { api, actions, store } plus `arg`.
+export function inExtension(page, fn, arg) {
+  // One string, because the extension's CSP forbids eval inside the page; the browser's own
+  // evaluate (CDP or BiDi) is not bound by it.
+  return page.evaluate(`(async () => {
+    const [actions, store] = await Promise.all([import('/lib/actions.js'), import('/lib/store.js')]);
+    return (${fn})({ api: store.api, actions, store }, ${JSON.stringify(arg ?? null)});
+  })()`);
+}

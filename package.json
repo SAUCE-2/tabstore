@@ -10,8 +10,10 @@
   },
   "scripts": {
     "lint": "eslint . && web-ext lint --source-dir src",
-    "test": "node --test",
+    "test": "node --test test/*.test.js",
+    "test:browser": "node --test test/browser/*.test.js",
     "build": "web-ext build --source-dir src --artifacts-dir dist --overwrite-dest",
+    "icons": "node scripts/icons.js",
     "start:firefox": "web-ext run --source-dir src --target firefox-desktop",
     "start:chrome": "web-ext run --source-dir src --target chromium"
   },
@@ -19,6 +21,7 @@
     "@eslint/js": "^10.0.1",
     "eslint": "^10.16.0",
     "globals": "^17.14.0",
+    "puppeteer": "^25.19.0",
     "web-ext": "^10.8.0"
   }
 }
