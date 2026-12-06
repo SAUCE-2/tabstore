@@ -216,6 +216,9 @@ test('search filters tabs by title or URL and hides collections with no match', 
   await control.type('#search', 'an');
   assert.deepEqual(await shown(control), [['banana']]);
   await control.$eval('#search', (el) => (el.value = ''));
+  await control.type('#search', 'BAN 127');
+  assert.deepEqual(await shown(control), [['banana']], 'every word has to match, in the title or the URL');
+  await control.$eval('#search', (el) => (el.value = ''));
   await control.type('#search', '127.0.0.1');
   assert.equal((await shown(control)).length, 2);
   await control.$eval('#search', (el) => (el.value = ''));
@@ -508,4 +511,64 @@ test('opening picked tabs opens them in this window and takes them out of their 
     const urls = (await windowState(control, await controlWindow(control))).tabs.map((x) => x.url);
     return urls.includes(site.url('b')) && urls.includes(site.url('c'));
   }, 'the picked tabs to open');
+});
+
+// The address bar itself can't be typed into from Puppeteer, so these call the functions the
+// background script hands to omnibox.onInputChanged and onInputEntered.
+const omnibox = (page, fn, arg) =>
+  page.evaluate(`(async () => {
+    const omnibox = await import('/lib/omnibox.js');
+    return (${fn})(omnibox, ${JSON.stringify(arg ?? null)});
+  })()`);
+
+test('the address bar suggests matching saved tabs, and picking one opens it where the browser asks', async (t) => {
+  const { control, site } = await setup(t);
+  await save(control, await newWindow(control, [site.url('apple'), site.url('banana')]));
+  const win = await newWindow(control, [site.url('elsewhere')]);
+  await inExtension(control, ({ api }, win) => api.windows.update(win, { focused: true }), win);
+
+  const suggestions = await omnibox(control, (o) => o.suggestions(' BAN '));
+  assert.deepEqual(suggestions.map((s) => s.content), [site.url('banana')]);
+  assert.equal(
+    suggestions[0].description,
+    kind === 'firefox' ? `banana - ${site.url('banana')}` : `banana <dim>-</dim> <url>${site.url('banana')}</url>`,
+    'Firefox shows plain text, Chromium parses XML',
+  );
+  assert.equal((await omnibox(control, (o) => o.suggestions('127'))).length, 2);
+
+  await omnibox(control, (o, url) => o.enter(url, 'newBackgroundTab'), site.url('apple'));
+  let state = await windowState(control, win);
+  assert.deepEqual(state.tabs.map((x) => [x.url, x.active]), [[site.url('elsewhere'), true], [site.url('apple'), false]]);
+  assert.deepEqual(titles(state.collections), [['banana']], 'an opened tab leaves its collection, as from the page');
+
+  await omnibox(control, (o, url) => o.enter(url, 'currentTab'), site.url('banana'));
+  await until(async () => (await windowState(control, win)).tabs[0]?.url === site.url('banana'), 'currentTab to navigate');
+  state = await windowState(control, win);
+  assert.deepEqual(state.tabs.map((x) => [x.url, x.active]), [[site.url('banana'), true], [site.url('apple'), false]], 'currentTab replaces the active tab');
+  assert.deepEqual(state.collections, []);
+});
+
+test('pressing Enter on typed words opens the TabStore page searching for them', async (t) => {
+  const { browser, control, site, pageUrl } = await setup(t);
+  // Seeded rather than saved, so the only other TabStore page is the one the search opens.
+  await seed(control, `${site.url('apple')} | apple\n${site.url('banana')} | banana\n`);
+  const win = await newWindow(control, [site.url('elsewhere')]);
+  await inExtension(control, ({ api }, win) => api.windows.update(win, { focused: true }), win);
+
+  await omnibox(control, (o) => o.enter('banana', 'currentTab'));
+  const state = await windowState(control, win);
+  assert.deepEqual(state.tabs.map((x) => [x.page ? 'tabstore' : x.url, x.active]), [['tabstore', true], [site.url('elsewhere'), false]]);
+  let page;
+  await until(async () => (page = (await browser.pages()).find((p) => p.url().startsWith(pageUrl) && p !== control)));
+  await page.waitForSelector('html[data-ready]');
+  assert.equal(await page.$eval('#search', (el) => el.value), 'banana');
+  assert.deepEqual(await shown(page), [['banana']]);
+  assert.equal(new URL(page.url()).search, '', 'the search leaves the URL, so a reload starts afresh');
+  assert.equal(state.collections[0].tabs.length, 2, 'searching opens nothing');
+
+  // A second search reloads the same TabStore tab with the new words.
+  await omnibox(control, (o) => o.enter('apple', 'newForegroundTab'));
+  await until(async () => (await page.$eval('#search', (el) => el.value).catch(() => '')) === 'apple');
+  assert.deepEqual(await shown(page), [['apple']]);
+  assert.equal((await windowState(control, win)).tabs.length, 2);
 });

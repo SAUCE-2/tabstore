@@ -1,6 +1,7 @@
 // Entry point for both browsers: Chromium runs it as a service worker, Firefox as an event page.
 // Listeners are registered at the top level so the browser can wake the script for them.
 import { excludeSiteOf, openPage, saveAllWindows, saveTabs, saveWindow } from './lib/actions.js';
+import * as omnibox from './lib/omnibox.js';
 import { api } from './lib/store.js';
 
 api.action.onClicked.addListener((tab) => saveWindow(tab.windowId));
@@ -41,3 +42,11 @@ api.contextMenus.onClicked.addListener((info, tab) => {
   else if (id === 'exclude') excludeSiteOf(info.pageUrl);
   else if (id.startsWith('save:')) saveTabs(id.slice(5), tab);
 });
+
+// Not in Firefox for Android, which has no address bar API.
+if (api.omnibox) {
+  // In Firefox 162+ this returns a promise; older versions return nothing.
+  api.omnibox.setDefaultSuggestion(omnibox.defaultSuggestion);
+  api.omnibox.onInputChanged.addListener(async (text, suggest) => suggest(await omnibox.suggestions(text)));
+  api.omnibox.onInputEntered.addListener((text, disposition) => omnibox.enter(text, disposition));
+}

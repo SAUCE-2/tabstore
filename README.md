@@ -31,11 +31,11 @@ To load it by hand, point "Load unpacked" (`chrome://extensions`) or "Load Tempo
 | --- | --- |
 | `src/` | The extension itself, loaded as is: no bundler, plain ES modules. |
 | `src/manifest.json` | One manifest for both browsers. Chromium reads `background.service_worker`, Firefox reads `background.scripts`. |
-| `src/background.js` | Toolbar button and the right-click menus on pages and the button. |
+| `src/background.js` | Toolbar button, right-click menus and the `ts` address bar keyword. |
 | `src/tabstore.html`, `.js`, `.css` | The TabStore page: a sidebar of collections, the open collection, search, Restore and the More menu. The stylesheet is shared with the options page. |
 | `src/options.html`, `.js` | The options page (settings, never-saved sites, import and export), opened by the Options button or the browser's extension options. |
 | `src/lib/collections.js` | The collection model: pure functions, no browser APIs. Collections were called lists in v0.1, so their storage keys still start `list:`. |
-| `src/lib/store.js`, `actions.js` | Storage (`storage.local`, one key per collection) and tab actions. |
+| `src/lib/store.js`, `actions.js`, `omnibox.js` | Storage (`storage.local`, one key per collection), tab actions and address bar search. |
 | `test/*.test.js` | Unit tests. |
 | `test/browser/` | Browser tests: Puppeteer loads `src/` into Chromium or Firefox. |
 | `.github/workflows/` | CI on every PR, release-please and store publishing on `main`. |

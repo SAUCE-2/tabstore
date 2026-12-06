@@ -21,6 +21,7 @@ This is the listing for the local-only release. Sync isn't built yet, so nothing
 > • Choose "Never save tabs from this site" to keep a site's tabs open whenever you save.
 > • Find your collections in the sidebar. Restore a whole collection, in this window or a new one, or a single tab. Restored tabs leave the collection, unless you turn on "Keep collections after restoring".
 > • Rename, delete and copy collections, search saved tabs by title or URL, and remove duplicate tabs from one collection or from all of them.
+> • Type "ts" and a space in the address bar to search saved tabs from anywhere: pick a suggestion to open it, or press Enter to search in TabStore.
 > • Export your collections as text and import them again, one "url | title" per line.
 >
 > Source code and issue tracker: https://github.com/SAUCE-2/tabstore
