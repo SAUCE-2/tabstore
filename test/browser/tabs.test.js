@@ -273,6 +273,51 @@ test('"Restore in a new window" opens the tabs in a window of their own', async 
   );
 });
 
+test('"Restore in a new incognito window" opens the web pages privately and keeps the collection (Chromium)', { skip: kind === 'firefox' }, async (t) => {
+  const { browser, control, site } = await setup(t);
+  await seed(control, `${site.url('a')} | a\n${site.url('b')} | b\nfile:///etc/hosts | hosts\n`);
+  await control.waitForSelector('.collection');
+  assert.equal(await control.$eval('[data-action="restore-private-window"]', (el) => el.textContent), 'Restore in a new incognito window');
+  await menu(control, 'restore-private-window');
+  await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'Opened 2 tabs in an incognito window. They stay in this collection.');
+  // Chromium hides the window from an extension that isn't allowed in incognito, so look from
+  // outside, through CDP: Puppeteer files the incognito pages under its default context, but CDP
+  // gives them the incognito profile's own browserContextId.
+  const cdp = await browser.target().createCDPSession();
+  const privatePages = async () => {
+    const { targetInfos } = await cdp.send('Target.getTargets');
+    const regular = targetInfos.find((x) => x.url === control.url()).browserContextId;
+    return targetInfos.filter((x) => x.type === 'page' && x.browserContextId !== regular).map((x) => x.url);
+  };
+  await until(async () => {
+    const urls = await privatePages();
+    return [site.url('a'), site.url('b')].every((url) => urls.includes(url));
+  }, 'both pages in an incognito window');
+  assert.equal((await privatePages()).includes('file:///etc/hosts'), false, 'only web pages open');
+  assert.equal((await collectionsOf(control))[0].tabs.length, 3);
+});
+
+test('"Restore in a new incognito window" says so when a collection has no web pages (Chromium)', { skip: kind === 'firefox' }, async (t) => {
+  const { control } = await setup(t);
+  await seed(control, 'file:///etc/hosts | hosts\n');
+  await control.waitForSelector('.collection');
+  await menu(control, 'restore-private-window');
+  await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'None of these tabs can open in an incognito window.');
+});
+
+test('"Restore in a new private window" explains how to allow private windows (Firefox)', { skip: kind !== 'firefox' }, async (t) => {
+  const { control, site } = await setup(t);
+  await seed(control, `${site.url('a')} | a\n`);
+  await control.waitForSelector('.collection');
+  assert.equal(await control.$eval('[data-action="restore-private-window"]', (el) => el.textContent), 'Restore in a new private window');
+  const windows = async () => (await inExtension(control, ({ api }) => api.windows.getAll())).length;
+  const before = await windows();
+  await menu(control, 'restore-private-window');
+  await until(async () => (await control.$eval('#status', (el) => el.textContent)).includes('“Run in Private Windows” to Allow'));
+  assert.equal(await windows(), before);
+  assert.equal((await collectionsOf(control))[0].tabs.length, 1);
+});
+
 test('"Copy links" copies the collection as "url | title" lines', async (t) => {
   const { control } = await setup(t);
   await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\n');

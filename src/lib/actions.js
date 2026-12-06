@@ -1,6 +1,6 @@
 // Everything that touches browser tabs. The background script and the TabStore page both call
 // these, and the browser tests call them directly where a real toolbar click isn't possible.
-import { excludeSite, newCollection, removeTabs, tabsInScope, tabsToSave } from './collections.js';
+import { excludeSite, newCollection, removeTabs, siteOf, tabsInScope, tabsToSave } from './collections.js';
 import { api, getCollection, getSettings, putCollections, updateCollection, updateSettings } from './store.js';
 
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
@@ -77,6 +77,29 @@ export async function restoreCollectionInNewWindow(collectionId) {
   if (!first) return;
   await api.tabs.update(first.id, { active: true });
   await api.tabs.remove(start.id);
+}
+
+// Firefox calls them private windows and Chromium incognito windows. runtime.getBrowserInfo is
+// Firefox only.
+export const isFirefox = Boolean(api.runtime.getBrowserInfo);
+
+// Firefox opens a private window for an extension only if the user allowed it to run in private
+// windows. Chromium opens an incognito window for any extension.
+export async function privateWindowNeedsPermission() {
+  return isFirefox && !(await api.extension.isAllowedIncognitoAccess());
+}
+
+// Opens the collection's web pages in a new private window and returns how many it opened. They
+// stay in the collection: a private window leaves no history to find them in once it closes, and
+// Chromium hides the window from an extension that isn't allowed in incognito, so there is no
+// telling which tabs opened. Only http(s) URLs go in, because Firefox fails the whole window on a
+// URL it won't open (file:, about:config).
+export async function restoreCollectionInPrivateWindow(collectionId) {
+  const collection = await getCollection(collectionId);
+  if (!collection) return null;
+  const url = collection.tabs.map((t) => t.url).filter(siteOf);
+  if (url.length) await api.windows.create({ incognito: true, focused: true, url });
+  return url.length;
 }
 
 // Opens some of a collection's tabs, in the collection's order.

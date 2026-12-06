@@ -143,6 +143,8 @@ textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
   bottom: 1rem;
   left: 50%;
   translate: -50%;
+  width: max-content;
+  max-width: min(36rem, calc(100vw - 2rem));
   margin: 0;
   padding: 0.4rem 0.9rem;
   border-radius: 6px;
