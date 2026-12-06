@@ -401,3 +401,110 @@ test('excluding two sites at once keeps both', async (t) => {
   });
   assert.deepEqual(sites, ['a.test', 'b.test']);
 });
+
+// The rows on screen, as [title, picked] pairs, and the selection bar's count.
+const picks = (page) => page.$$eval('.tabs li', (els) => els.map((el) => [el.querySelector('.open').textContent, el.querySelector('.pick').checked]));
+const pickedTitles = async (page) => (await picks(page)).filter(([, on]) => on).map(([title]) => title);
+const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+async function clickRow(page, title, key) {
+  const row = await page.evaluateHandle((title) => [...document.querySelectorAll('.tabs li')].find((li) => li.querySelector('.open').textContent === title), title);
+  if (key) await page.keyboard.down(key);
+  await (await row.$('.url')).click();
+  if (key) await page.keyboard.up(key);
+}
+
+test('tabs are picked by click, Ctrl/Cmd+click, Shift+click and checkbox, and the selection bar replaces Restore and More', async (t) => {
+  const { control } = await setup(t);
+  await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\nhttps://c.test/ | C\nhttps://d.test/ | D\n');
+  await control.waitForSelector('.collection');
+  assert.equal(await control.$eval('#selection-bar', (el) => el.hidden), true);
+
+  await clickRow(control, 'B');
+  assert.deepEqual(await pickedTitles(control), ['B']);
+  assert.equal(await control.$eval('#selection-count', (el) => el.textContent), '1 selected');
+  assert.deepEqual(await control.$$eval('#restore, #more', (els) => els.map((el) => el.checkVisibility())), [false, false]);
+
+  await clickRow(control, 'D', 'Shift');
+  assert.deepEqual(await pickedTitles(control), ['B', 'C', 'D']);
+  await clickRow(control, 'C', modifier);
+  assert.deepEqual(await pickedTitles(control), ['B', 'D']);
+  await control.click('.tabs li:nth-child(1) .pick');
+  assert.deepEqual(await pickedTitles(control), ['A', 'B', 'D']);
+  await clickRow(control, 'C');
+  assert.deepEqual(await pickedTitles(control), ['C'], 'a plain click picks only that tab');
+
+  await control.keyboard.press('Escape');
+  assert.deepEqual(await pickedTitles(control), []);
+  assert.equal(await control.$eval('#restore', (el) => el.checkVisibility()), true);
+  await control.keyboard.down(modifier);
+  await control.keyboard.press('a');
+  await control.keyboard.up(modifier);
+  assert.deepEqual(await pickedTitles(control), ['A', 'B', 'C', 'D'], 'Ctrl/Cmd+A picks every tab on screen');
+});
+
+test('picked tabs from several collections, found by search, are copied, moved and deleted together', async (t) => {
+  const { control } = await setup(t);
+  await seed(control, 'https://a.test/ | Apple\nhttps://b.test/ | Banana\n\nhttps://c.test/ | Avocado\nhttps://d.test/ | Cherry\n\nhttps://e.test/ | Elder\n');
+  await until(async () => (await tree(control)).length === 3);
+  await control.evaluate(() => {
+    navigator.clipboard.writeText = async (text) => (document.body.dataset.copied = text);
+  });
+
+  await control.type('#search', 'a');
+  await clickRow(control, 'Avocado');
+  await clickRow(control, 'Banana', 'Shift');
+  assert.deepEqual(await pickedTitles(control), ['Avocado', 'Apple', 'Banana'], 'a range spans collections, in screen order');
+
+  await control.click('#copy-selected');
+  await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'Copied 3 links.');
+  assert.equal(await control.$eval('body', (el) => el.dataset.copied), 'https://a.test/ | Apple\nhttps://b.test/ | Banana\n\nhttps://c.test/ | Avocado\n');
+
+  // Narrowing the search drops the tabs it hides from the selection.
+  await control.type('#search', 'pp');
+  assert.deepEqual(await pickedTitles(control), ['Apple']);
+  await control.$eval('#search', (el) => (el.value = ''));
+  await control.type('#search', 'a');
+  await clickRow(control, 'Avocado', modifier);
+  assert.deepEqual(await pickedTitles(control), ['Avocado', 'Apple']);
+
+  await control.click('#move-selected');
+  await control.waitForSelector('#move-menu:popover-open');
+  const elder = (await collectionsOf(control)).find((c) => c.tabs[0].title === 'Elder');
+  await control.click(`#move-menu [data-target="${elder.id}"]`);
+  await until(async () => (await collectionsOf(control)).find((c) => c.id === elder.id)?.tabs.length === 3);
+  assert.deepEqual(titles(await collectionsOf(control)), [['Elder', 'Avocado', 'Apple'], ['Cherry'], ['Banana']]);
+  assert.deepEqual(await pickedTitles(control), [], 'the selection clears after an action');
+
+  await clickRow(control, 'Banana');
+  await clickRow(control, 'Avocado', modifier);
+  await control.click('#move-selected');
+  await control.waitForSelector('#move-menu:popover-open');
+  await control.click('#move-menu [data-target=""]');
+  await until(async () => (await collectionsOf(control)).length === 3);
+  assert.deepEqual(titles(await collectionsOf(control)).sort(), [['Avocado', 'Banana'], ['Cherry'], ['Elder', 'Apple']].sort(), 'moved into a new collection, and the emptied one is gone');
+
+  await clickRow(control, 'Avocado');
+  await clickRow(control, 'Apple', modifier);
+  await control.click('#delete-selected');
+  assert.equal(await control.$eval('#delete-selected', (el) => el.textContent), 'Confirm delete');
+  assert.equal((await collectionsOf(control)).flatMap((c) => c.tabs).length, 5, 'the first click only asks for confirmation');
+  await control.click('#delete-selected');
+  await until(async () => (await collectionsOf(control)).flatMap((c) => c.tabs).length === 3);
+  assert.deepEqual(titles(await collectionsOf(control)).sort(), [['Banana'], ['Cherry'], ['Elder']].sort());
+});
+
+test('opening picked tabs opens them in this window and takes them out of their collections', async (t) => {
+  const { control, site } = await setup(t);
+  await seed(control, `${site.url('a')} | a\n${site.url('b')} | b\n\n${site.url('c')} | c\n`);
+  await until(async () => (await tree(control)).length === 2);
+  await control.type('#search', '127.0.0.1');
+  await clickRow(control, 'c');
+  await clickRow(control, 'b', modifier);
+  await control.click('#open-selected');
+  await until(async () => (await collectionsOf(control)).flatMap((c) => c.tabs).length === 1);
+  assert.deepEqual(titles(await collectionsOf(control)), [['a']]);
+  await until(async () => {
+    const urls = (await windowState(control, await controlWindow(control))).tabs.map((x) => x.url);
+    return urls.includes(site.url('b')) && urls.includes(site.url('c'));
+  }, 'the picked tabs to open');
+});
