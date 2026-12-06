@@ -3,7 +3,7 @@
 ## Branches: trunk-based
 
 - `main` is the trunk and is always releasable. Nobody pushes to it directly.
-- Work on a short-lived branch off `main` (`feat/import-onetab`, `fix/sync-412`) and open a PR early. Aim to merge within a day or two; hide unfinished features behind a setting rather than keeping a long branch.
+- Work on a short-lived branch off `main` (`feat/import-text`, `fix/sync-412`) and open a PR early. Aim to merge within a day or two; hide unfinished features behind a setting rather than keeping a long branch.
 - PRs are **squash-merged**, and need CI to pass first. Rebase on `main` instead of merging `main` into your branch.
 
 ## Commits: Conventional Commits
