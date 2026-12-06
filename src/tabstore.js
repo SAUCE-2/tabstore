@@ -1,4 +1,4 @@
-import { openTabs, restoreCollection, restoreCollectionInNewWindow } from './lib/actions.js';
+import { openTabs, restoreCollection, restoreCollectionInNewWindow, saveOpenTab } from './lib/actions.js';
 import {
   buildTree,
   clickSelection,
@@ -13,14 +13,18 @@ import {
   matchesQuery,
   moveCollection,
   moveFolder,
+  moveTab,
   moveTabs,
+  newCollection,
   newFolder,
   pickTabs,
   removeTab,
   renameCollection,
   renameFolder,
+  reorderCollection,
+  tabsToSave,
 } from './lib/collections.js';
-import { api, getCollections, getFolders, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
+import { api, getCollections, getFolders, getSettings, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
 
 const $ = (selector) => document.querySelector(selector);
 const collectionTemplate = $('#collection-template').content;
@@ -29,9 +33,11 @@ const nodeTemplate = $('#node-template').content;
 const moveItemTemplate = $('#move-item-template').content;
 const folderTemplate = $('#folder-template').content;
 const contentTemplate = $('#content-template').content;
+const openTabTemplate = $('#open-tab-template').content;
 const menu = $('#more-menu');
 const moveMenu = $('#move-menu');
 const moveDialog = $('#move-dialog');
+const moveItemMenu = $('#move-item-menu');
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const windowId = async () => (await api.windows.getCurrent()).id;
@@ -204,6 +210,11 @@ function treeItem({ id, text, count, depth, folder, children }) {
   li.setAttribute('aria-labelledby', labelEl.id);
   li.querySelector('.count').textContent = count;
   if (id === selectedId) li.setAttribute('aria-selected', 'true');
+  const nodeEl = li.querySelector('.node');
+  nodeEl.draggable = true;
+  nodeEl.dataset.drag = folder ? 'folder' : 'collection';
+  nodeEl.dataset.drop = folder ? 'folder' : 'collection';
+  if (!folder) li.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown');
   if (folder) {
     li.classList.add('is-folder');
     li.querySelector('.kind use').setAttribute('href', '#i-folder');
@@ -247,6 +258,7 @@ function render() {
     end: focused.selectionEnd,
   };
   const treeFocused = $('#tree').contains(document.activeElement);
+  const focusedTab = document.activeElement?.matches('.collection .open') && document.activeElement.closest('li').dataset.id;
 
   if (!selected()) setSelected(collections[0]?.id ?? tree.folders[0]?.folder.id ?? '');
   const folderNode = isFolder(selectedId) && findNode(selectedId);
@@ -278,8 +290,10 @@ function render() {
   $('#more').disabled = !actionable;
   $('#restore').disabled = !actionable || Boolean(folderNode);
   if (!actionable || menu.dataset.target !== selectedId) menu.hidePopover();
-  // Its list of collections would be out of date.
+  if (focusedTab) $(`.collection li[data-id="${focusedTab}"] .open`)?.focus();
+  // Their list of collections would be out of date.
   moveMenu.hidePopover();
+  moveItemMenu.hidePopover();
   pick(limitSelection(picked, shownTabIds()));
   if (moveDialog.open && moveDialog.dataset.target !== selectedId) moveDialog.close();
 
@@ -299,6 +313,28 @@ async function refresh() {
   render();
 }
 
+// The tabs open in this window that a save would take, for dragging into a collection.
+async function renderOpenTabs() {
+  const tabs = tabsToSave(await api.tabs.query({ windowId: await windowId() }), api.runtime.getURL(''), (await getSettings()).excludedSites);
+  $('#open-tabs-panel').hidden = !tabs.length;
+  $('#open-tabs').replaceChildren(
+    ...tabs.map((tab) => {
+      const li = openTabTemplate.cloneNode(true).firstElementChild;
+      li.dataset.id = tab.id;
+      const link = li.querySelector('.open');
+      link.href = tab.url;
+      link.textContent = tab.title || tab.url;
+      return li;
+    }),
+  );
+}
+
+// Tab events come in bursts (a page load fires several), so they are batched.
+function scheduleOpenTabs() {
+  clearTimeout(scheduleOpenTabs.timer);
+  scheduleOpenTabs.timer = setTimeout(renderOpenTabs, 100);
+}
+
 function showStatus(text) {
   $('#status').textContent = text;
   clearTimeout(showStatus.timer);
@@ -307,6 +343,199 @@ function showStatus(text) {
 
 // The collection or folder a control in the main pane belongs to.
 const sectionId = (el) => el.closest('section[data-id]').dataset.id;
+
+// What an item on the page stands for, when it is dragged or moved: a saved tab, a tab open in
+// this window, a collection, or a folder.
+function dragItemOf(el) {
+  const source = el.closest('[data-drag]') ?? (el.matches?.('[role="treeitem"]') ? el.querySelector(':scope > .node[data-drag]') : null);
+  if (!source) return null;
+  const { drag: kind } = source.dataset;
+  if (kind === 'tab') return { kind, tabId: source.dataset.id, collectionId: sectionId(source) };
+  if (kind === 'open-tab') return { kind, tabId: Number(source.dataset.id) };
+  return { kind, id: source.closest('[role="treeitem"]').dataset.id };
+}
+
+// Puts a saved or open tab into a collection just before the saved tab `beforeId` (null for the
+// end), or into a new collection when `toId` is null.
+function placeTab(item, toId, beforeId = null) {
+  if (item.kind === 'open-tab') return saveOpenTab(item.tabId, toId, beforeId);
+  return updateTree(({ collections }) => {
+    if (toId) return moveTab(collections, item.collectionId, item.tabId, toId, beforeId);
+    const fresh = newCollection([]);
+    return moveTab([...collections, fresh], item.collectionId, item.tabId, fresh.id);
+  });
+}
+
+function placeCollection(id, beforeId, folderId) {
+  return updateTree(({ collections }) => {
+    const target = collections.find((c) => c.id === id);
+    if (!target) return {};
+    const nextFolder = folderId === undefined ? (target.folderId ?? null) : (folderId || null);
+    const moved = moveCollection(target, nextFolder);
+    const siblings = collections.filter((c) => c.id !== id && (c.folderId ?? null) === nextFolder);
+    const { changed } = reorderCollection([...siblings, moved], id, beforeId);
+    if (changed.length) return { changed };
+    return moved !== target ? { changed: [moved] } : {};
+  });
+}
+
+// Items are placed before an id, so "after" means before the next item in the list, or at the end.
+const idOf = (li) => (li ? (li.dataset.id ?? li.querySelector('[data-id]')?.dataset.id ?? null) : null);
+const nextId = (el) => idOf(el.closest('li').nextElementSibling);
+const treeItemId = (el) => el.closest('[role="treeitem"]').dataset.id;
+
+// Drop targets, by their data-drop attribute. `place` says where an item dropped on `el` lands:
+// 'before' or 'after' it, or 'into' it, or nothing when `el` doesn't take that item.
+const halfOf = (el, event) => {
+  const { top, height } = el.getBoundingClientRect();
+  return event.clientY < top + height / 2 ? 'before' : 'after';
+};
+const dropTargets = {
+  // A saved tab: tabs land before or after it.
+  tab: {
+    place: (item, el, event) => (item.kind === 'tab' || item.kind === 'open-tab') && halfOf(el, event),
+    drop: (item, el, place) => placeTab(item, sectionId(el), place === 'before' ? el.dataset.id : nextId(el)),
+  },
+  // An open collection in the main pane: tabs go in at the end.
+  tabs: {
+    place: (item) => (item.kind === 'tab' || item.kind === 'open-tab') && 'into',
+    drop: (item, el) => placeTab(item, el.dataset.id),
+  },
+  // A collection in the sidebar: tabs go in at the end, collections land before or after it.
+  collection: {
+    place: (item, el, event) => (item.kind === 'collection' ? halfOf(el, event) : item.kind !== 'folder' && 'into'),
+    drop: (item, el, place) => {
+      const targetId = treeItemId(el);
+      if (item.kind !== 'collection') return placeTab(item, targetId);
+      const targetFolder = collections.find((c) => c.id === targetId)?.folderId ?? null;
+      return placeCollection(item.id, place === 'before' ? targetId : nextId(el), targetFolder);
+    },
+  },
+  // A folder in the sidebar: collections and other folders go inside it.
+  folder: {
+    place: (item, el) => (item.kind === 'collection' || (item.kind === 'folder' && item.id !== treeItemId(el))) && 'into',
+    drop: (item, el) => {
+      const targetId = treeItemId(el);
+      if (item.kind === 'collection') return updateCollection(item.id, (c) => moveCollection(c, targetId));
+      return updateTree(({ folders }) => {
+        const before = folders.find((f) => f.id === item.id);
+        const after = moveFolder(folders, item.id, targetId);
+        return { changedFolders: after && after !== before ? [after] : [] };
+      });
+    },
+  },
+  // Empty space: tabs make a new collection.
+  new: {
+    place: (item) => (item.kind === 'tab' || item.kind === 'open-tab') && 'into',
+    drop: (item) => placeTab(item, null),
+  },
+};
+
+// Native drag and drop. The page can't read a drag's data until the drop, so the item is kept here.
+let dragged = null;
+let marked = null;
+
+function mark(el, place) {
+  if (marked && marked !== el) delete marked.dataset.dropPlace;
+  marked = el;
+  if (el) el.dataset.dropPlace = place;
+}
+
+function dropTarget(event) {
+  const el = dragged && event.target.closest?.('[data-drop]');
+  const place = el && dropTargets[el.dataset.drop].place(dragged, el, event);
+  return place ? { el, place } : null;
+}
+
+document.addEventListener('dragstart', (event) => {
+  dragged = event.target.closest && dragItemOf(event.target);
+  if (!dragged) return;
+  const source = event.target.closest('[data-drag]');
+  const url = source.querySelector('.open')?.href;
+  // Firefox starts a drag only once it has some data.
+  event.dataTransfer.setData('text/plain', url ?? source.textContent);
+  if (url) event.dataTransfer.setData('text/uri-list', url);
+  event.dataTransfer.effectAllowed = 'move';
+  document.body.dataset.dragging = dragged.kind;
+});
+
+document.addEventListener('dragover', (event) => {
+  const target = dropTarget(event);
+  mark(target?.el, target?.place);
+  if (!target) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+});
+
+document.addEventListener('drop', (event) => {
+  if (!dragged) return;
+  const target = dropTarget(event);
+  // Without this Firefox opens a dropped link.
+  event.preventDefault();
+  if (target) dropTargets[target.el.dataset.drop].drop(dragged, target.el, target.place);
+  endDrag();
+});
+
+function endDrag() {
+  dragged = null;
+  mark(null);
+  delete document.body.dataset.dragging;
+}
+document.addEventListener('dragend', endDrag);
+
+// The keyboard alternative: Alt+Up and Alt+Down move a saved tab or a collection one place, and
+// "Move to" (the arrow button) moves a saved tab or saves an open tab into any collection.
+document.addEventListener('keydown', (event) => {
+  if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+  const item = dragItemOf(event.target);
+  if (!item || (item.kind !== 'tab' && item.kind !== 'collection') || !event.target.matches('.open, [role="treeitem"]')) return;
+  event.preventDefault();
+  const li = event.target.closest('li');
+  const neighbour = event.key === 'ArrowUp' ? li.previousElementSibling : li.nextElementSibling;
+  if (!neighbour || neighbour.classList.contains('is-folder')) return;
+  const beforeId = event.key === 'ArrowUp' ? idOf(neighbour) : nextId(neighbour);
+  if (item.kind === 'tab') placeTab(item, item.collectionId, beforeId);
+  else placeCollection(item.id, beforeId);
+});
+
+let moving = null;
+let moveButton = null;
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('.move');
+  if (!button) return;
+  moving = dragItemOf(button);
+  moveButton = button;
+});
+
+moveItemMenu.addEventListener('beforetoggle', (event) => {
+  if (event.newState !== 'open' || !moving) return;
+  const choice = (id, text, icon) => {
+    const button = moveItemTemplate.cloneNode(true).firstElementChild;
+    button.dataset.to = id;
+    button.querySelector('use').setAttribute('href', `#${icon}`);
+    button.querySelector('.label').textContent = text;
+    return button;
+  };
+  moveItemMenu.replaceChildren(
+    ...collections.filter((c) => c.id !== moving.collectionId).map((c) => choice(c.id, label(c), 'i-move')),
+    choice('', 'New collection', 'i-plus'),
+  );
+  // Under the button, or above it when the button is near the bottom of the window.
+  const box = moveButton.getBoundingClientRect();
+  const below = innerHeight - box.bottom > 200;
+  moveItemMenu.style.top = below ? `${box.bottom + 4}px` : 'auto';
+  moveItemMenu.style.bottom = below ? 'auto' : `${innerHeight - box.top + 4}px`;
+  moveItemMenu.style.maxHeight = `${(below ? innerHeight - box.bottom : box.top) - 12}px`;
+  moveItemMenu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - 240))}px`;
+});
+
+moveItemMenu.addEventListener('click', (event) => {
+  const to = event.target.closest('[data-to]')?.dataset.to;
+  if (to === undefined || !moving) return;
+  moveItemMenu.hidePopover();
+  placeTab(moving, to || null);
+});
 
 // Opening an item from the sidebar or a folder ends a search.
 function open(id) {
@@ -402,7 +631,7 @@ $('#collections').addEventListener('click', async (event) => {
     return;
   }
   const row = event.target.closest('.tabs li');
-  if (!row) return;
+  if (!row || target?.matches('.move')) return;
   if (target?.matches('.remove')) {
     await updateCollection(sectionId(target), (c) => removeTab(c, row.dataset.id));
     return;
@@ -661,19 +890,31 @@ menu.addEventListener('click', (event) => {
   menuActions[action](id);
 });
 
-// Its position is fixed at opening, so a resize would leave it in the wrong place.
+// Clicking an open tab switches to it.
+$('#open-tabs').addEventListener('click', (event) => {
+  const link = event.target.closest('.open');
+  if (!link) return;
+  event.preventDefault();
+  api.tabs.update(Number(link.closest('li').dataset.id), { active: true });
+});
+
+for (const name of ['onCreated', 'onRemoved', 'onUpdated', 'onMoved', 'onAttached', 'onDetached']) api.tabs[name].addListener(scheduleOpenTabs);
+
+// Their position is fixed at opening, so a resize would leave them in the wrong place.
 addEventListener('resize', () => {
   menu.hidePopover();
   moveMenu.hidePopover();
+  moveItemMenu.hidePopover();
 });
 
 addEventListener('hashchange', () => select(location.hash.slice(1)));
 
 onStorageChanged(async (changes) => {
+  if ('settings' in changes) scheduleOpenTabs();
   if (touchesTree(changes)) await refresh();
 });
 
-await refresh();
+await Promise.all([refresh(), renderOpenTabs()]);
 reveal(selectedId);
 render();
 document.documentElement.dataset.ready = 'true';

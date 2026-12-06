@@ -66,20 +66,29 @@
   </header>
 
   <nav id="sidebar" aria-label="Collections">
-    <div class="sidebar-head">
-      <h2>Collections</h2>
-      <button id="new-folder" class="icon-only" type="button" title="New folder" aria-label="New folder"><svg class="icon" aria-hidden="true"><use href="#i-folder-plus"/></svg></button>
+    <!-- data-drop marks drop targets; tabstore.js has a handler for each kind. -->
+    <div id="collections-zone" data-drop="new">
+      <div class="sidebar-head">
+        <h2>Collections</h2>
+        <button id="new-folder" class="icon-only" type="button" title="New folder" aria-label="New folder"><svg class="icon" aria-hidden="true"><use href="#i-folder-plus"/></svg></button>
+      </div>
+      <p id="total"></p>
+      <ul id="tree" role="tree" aria-label="Collections and folders"></ul>
+      <p class="drop-hint"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Drop here for a new collection</p>
     </div>
-    <p id="total"></p>
-    <ul id="tree" role="tree" aria-label="Collections and folders"></ul>
+    <details id="open-tabs-panel" open>
+      <summary><h2>Open tabs</h2></summary>
+      <ul id="open-tabs"></ul>
+    </details>
   </nav>
 
-  <main id="collections" aria-live="polite"></main>
-  <p id="empty" hidden><svg class="icon" aria-hidden="true"><use href="#i-empty"/></svg>No saved tabs. Click the TabStore button in the toolbar to save this window's tabs.</p>
+  <main id="collections" aria-live="polite" data-drop="new"></main>
+  <p id="empty" hidden data-drop="new"><svg class="icon" aria-hidden="true"><use href="#i-empty"/></svg>No saved tabs. Click the TabStore button in the toolbar to save this window's tabs.</p>
   <p id="status" role="status"></p>
+  <div id="move-item-menu" class="menu" popover aria-label="Move to collection"></div>
 
   <template id="collection-template">
-    <section class="collection">
+    <section class="collection" data-drop="tabs">
       <div class="collection-head">
         <input class="name" aria-label="Collection name" maxlength="200">
         <span class="count"></span>
@@ -89,10 +98,11 @@
   </template>
 
   <template id="tab-template">
-    <li>
+    <li draggable="true" data-drag="tab" data-drop="tab">
       <input class="pick" type="checkbox">
-      <a class="open" target="_blank"></a>
+      <a class="open" target="_blank" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"></a>
       <span class="url"></span>
+      <button class="move icon-only" type="button" popovertarget="move-item-menu" title="Move to another collection" aria-label="Move to another collection"><svg class="icon" aria-hidden="true"><use href="#i-move"/></svg></button>
       <button class="remove icon-only" type="button" title="Delete tab" aria-label="Delete tab"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </li>
   </template>
@@ -104,6 +114,13 @@
   <!-- A sidebar tree item. Folders get a nested <ul role="group"> after the .node row. -->
   <template id="node-template">
     <li role="treeitem" tabindex="-1"><div class="node"><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg><svg class="icon kind" aria-hidden="true"><use href="#i-tabs"/></svg><span class="label"></span><span class="count"></span></div></li>
+  </template>
+
+  <template id="open-tab-template">
+    <li draggable="true" data-drag="open-tab" title="Drag into a collection to save it">
+      <a class="open"></a>
+      <button class="move icon-only" type="button" popovertarget="move-item-menu" title="Save to a collection" aria-label="Save to a collection"><svg class="icon" aria-hidden="true"><use href="#i-move"/></svg></button>
+    </li>
   </template>
 
   <!-- The main pane when a folder is open: its name and what is in it. -->

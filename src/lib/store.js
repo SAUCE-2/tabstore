@@ -3,6 +3,8 @@
 // remote file once sync exists. Collection keys start "list:" because collections were called
 // lists in v0.1; renaming them would lose saved tabs.
 
+import { sortCollections } from './collections.js';
+
 export const api = globalThis.browser ?? globalThis.chrome;
 
 const PREFIX = 'list:';
@@ -20,10 +22,7 @@ export const DEFAULT_SETTINGS = { keepAfterRestore: false, excludedSites: [] };
 
 export async function getCollections() {
   const all = await api.storage.local.get(null);
-  return Object.entries(all)
-    .filter(([k]) => k.startsWith(PREFIX))
-    .map(([, collection]) => collection)
-    .sort((a, b) => b.createdAt - a.createdAt);
+  return sortCollections(Object.entries(all).filter(([k]) => k.startsWith(PREFIX)).map(([, collection]) => collection));
 }
 
 export async function getFolders() {
@@ -53,16 +52,18 @@ export async function deleteCollections(ids) {
   if (ids.length) await api.storage.local.remove(ids.map(key));
 }
 
-// Read-modify-write of one collection, serialised under LOCK. `change` returns the new collection, the same one for no change, or null to delete it.
-// An emptied collection is deleted too.
+// Read-modify-write of one collection, serialised under LOCK. `change` returns the new collection,
+// the same one for no change, or null to delete it. An emptied collection is deleted too. Resolves
+// to false when the collection no longer exists.
 export function updateCollection(id, change) {
   return navigator.locks.request(LOCK, async () => {
     const collection = await getCollection(id);
-    if (!collection) return;
+    if (!collection) return false;
     const after = change(collection);
-    if (after === collection) return;
+    if (after === collection) return true;
     if (after?.tabs.length) await putCollections([after]);
     else await deleteCollections([id]);
+    return true;
   });
 }
 
