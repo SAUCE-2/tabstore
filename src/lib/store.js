@@ -19,6 +19,16 @@ const LOCK = 'tabstore-tree';
 export const touchesTree = (changes) => Object.keys(changes).some((k) => k.startsWith(PREFIX) || k.startsWith(FOLDER_PREFIX));
 
 export const DEFAULT_SETTINGS = { keepAfterRestore: false, excludedSites: [] };
+export const ONBOARDING_KEY = 'onboardingCompleted';
+
+export async function getOnboardingCompleted() {
+  const { [ONBOARDING_KEY]: done } = await api.storage.local.get(ONBOARDING_KEY);
+  return Boolean(done);
+}
+
+export async function setOnboardingCompleted(done = true) {
+  await api.storage.local.set({ [ONBOARDING_KEY]: Boolean(done) });
+}
 
 export async function getCollections() {
   const all = await api.storage.local.get(null);

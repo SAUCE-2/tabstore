@@ -1,6 +1,6 @@
 import { exportText, importText } from './lib/collections.js';
 import { endpointOrigin } from './lib/s3.js';
-import { getCollections, getSettings, onStorageChanged, putCollections, updateSettings } from './lib/store.js';
+import { api, getCollections, getSettings, onStorageChanged, putCollections, updateSettings } from './lib/store.js';
 import {
   SYNC_CONFIG_KEY,
   SYNC_CONFLICTS_KEY,
@@ -177,6 +177,10 @@ onStorageChanged(async (changes) => {
   if (changes[SYNC_STATUS_KEY] || changes[SYNC_CONFLICTS_KEY]) {
     renderSyncStatus(await getSyncStatus(), await getSyncConflicts());
   }
+});
+
+$('#open-onboarding').addEventListener('click', () => {
+  api.tabs.create({ url: api.runtime.getURL('onboarding.html') });
 });
 
 renderSettings(await getSettings());
