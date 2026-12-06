@@ -51,7 +51,9 @@ export async function openTabStore(browser, pageUrl) {
       await page.waitForSelector('html[data-ready]', { timeout: 10_000 });
       return page;
     } catch (error) {
-      if (attempt === 3) throw error;
+      if (attempt === 5) throw error;
+      // Mid-navigation BiDi errors fail immediately; pause briefly before retrying.
+      await new Promise((r) => setTimeout(r, 100 * attempt));
     }
   }
 }
