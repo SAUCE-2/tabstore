@@ -14,12 +14,12 @@ This is the listing for the local-only release. Sync isn't built yet, so nothing
 
 **Description:**
 
-> TabStore saves your open tabs into lists so you can close them and get them back later. It is free and open source, with no account, no servers and no tracking. Your lists are kept in your browser and never leave it.
+> TabStore saves your open tabs into lists so you can close them and get them back later. It is free and open source, with no account, no servers and no tracking. Your lists are kept in your browser and are never uploaded anywhere.
 >
-> • Click the TabStore button to save every tab in the window into a new list and close them. Pinned tabs stay open.
-> • Right-click the button to save the tabs from all windows, or to open TabStore without saving.
+> • Click the TabStore button to save the window's unpinned tabs into a new list and close them. Pinned tabs stay open and aren't saved.
+> • Right-click the button to save the tabs from all windows the same way, or to open TabStore without saving.
 > • Restore a whole list or a single tab. Restored tabs leave the list, unless you turn on "Keep lists after restoring".
-> • Rename, search and delete lists, and remove duplicate tabs from one list or from all of them.
+> • Rename and delete lists, search saved tabs by title or URL, and remove duplicate tabs from one list or from all of them.
 > • Export your lists as text and import them again, one "url | title" per line.
 >
 > Source code and issue tracker: https://github.com/SAUCE-2/tabstore
@@ -53,7 +53,7 @@ Screenshots and promo tiles are 24-bit PNGs with no alpha channel, as the store 
 
 | Permission | Justification |
 | --- | --- |
-| `tabs` | Reads the titles and URLs of open tabs so they can be saved into a list, closes the saved tabs, and opens them again on restore. |
+| `tabs` | Reads the titles and URLs of the open tabs so they can be saved into a list. |
 | `storage` | Keeps the saved lists and the settings in the browser's extension storage. |
 | `unlimitedStorage` | Extension storage is capped at 10 MB without it, and people who save thousands of tabs go past that. |
 | `contextMenus` | Adds "Open TabStore" and "Save tabs from all windows" to the right-click menu of the toolbar button. |
@@ -107,8 +107,8 @@ Don't use any of this until a release actually syncs. Then update the manifest `
 
 Decisions for the sync PR:
 
-- **Host access is optional and endpoint-only.** Declare `optional_host_permissions` (for example `"https://*/*"`) and call `permissions.request()` for the user's endpoint origin only, from the click that saves the sync settings. No `host_permissions` at install time, so installing still shows no "read and change your data" warning.
-- **The 15-minute sync runs on `alarms`, not `setTimeout`.** The background script is a service worker in Chromium and an event page in Firefox; both are shut down after about 30 seconds idle, which cancels any pending timer. An alarm survives that and wakes the background script. A short `setTimeout` is still fine for debouncing the sync after a change, because the change itself keeps the worker awake.
+- **Host access is optional and endpoint-only.** Declare `optional_host_permissions` (for example `"https://*/*"`) and call `permissions.request()` for the narrowest pattern that covers the user's endpoint (Firefox match patterns can't name a port, so check the exact origin before each request and send it with `redirect: 'error'`), from the click that saves the sync settings. No `host_permissions` at install time, so installing still shows no "read and change your data" warning.
+- **The 15-minute sync runs on `alarms`, not `setTimeout`.** The background script is a service worker in Chromium and an event page in Firefox; both are shut down after about 30 seconds idle, which cancels any pending timer. An alarm survives that and wakes the background script. Recreate the alarm on startup if sync is on and it is missing. Debouncing the sync after a change with `setTimeout` is best effort; the next alarm or startup sync catches anything it misses.
 
 **Summary:**
 
@@ -127,7 +127,7 @@ Also change the last sentence of the first paragraph to "Your lists are kept in 
 
 **Data usage:** also tick **Authentication information** (the user's own bucket access keys and sync passphrase, kept in `storage.local` and used only to talk to their bucket).
 
-**`PRIVACY.md`:** replace the "Sync" section with:
+**`PRIVACY.md`:** delete the "TabStore doesn't send any of this anywhere" paragraph, and replace the "Sync" section with:
 
 > Sync is optional and off by default. When you turn it on, TabStore uploads your lists to **an S3-compatible bucket that you own and configure** (for example Cloudflare R2, AWS S3, Backblaze B2 or MinIO). Nothing is sent to us.
 >

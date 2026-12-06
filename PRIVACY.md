@@ -28,7 +28,7 @@ This version has no sync. If a later version adds it, it will be optional, and t
 
 ## Removing your data
 
-Uninstalling TabStore deletes everything it stored in your browser.
+Uninstalling TabStore deletes everything it stored in your browser. Files you exported with "Export as text" are yours, and stay wherever you saved them.
 
 ## Contact
 
