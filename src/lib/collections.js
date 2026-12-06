@@ -1,6 +1,6 @@
 // The collection model. Pure functions only: no browser APIs, so node:test covers all of it.
-// A collection is { id, name, createdAt, updatedAt, folderId?, tabs: [{ id, url, title }] }. An
-// empty name means "show the date and time". A folder is { id, name, parentId, createdAt,
+// A collection is { id, name, createdAt, updatedAt, folderId?, position?, tabs: [{ id, url, title }] }.
+// An empty name means "show the date and time". A folder is { id, name, parentId, createdAt,
 // updatedAt }. A missing folderId or parentId, or a null one, means the top level. Functions never
 // mutate; they return new objects.
 
@@ -87,6 +87,64 @@ export function omniboxDescription(tab, { markup }) {
 
 const XML_ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 export const escapeXml = (text) => text.replace(/[&<>"']/g, (c) => XML_ENTITIES[c]);
+
+// Collections are listed by `position`, smallest first. A collection that was never moved has none
+// and sits at -createdAt, so new collections come first. Each collection keeps its own position,
+// rather than one shared list of ids, so a move changes only the collection moved.
+const positionOf = (c) => c.position ?? -c.createdAt;
+const byPosition = (a, b) => positionOf(a) - positionOf(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+export function sortCollections(collections) {
+  return [...collections].sort(byPosition);
+}
+
+// Reorders a collection to just before `beforeId`, or to the end for null. Returns { changed }.
+export function reorderCollection(collections, id, beforeId, now = Date.now()) {
+  const sorted = sortCollections(collections);
+  const from = sorted.findIndex((c) => c.id === id);
+  const rest = sorted.filter((c) => c.id !== id);
+  const at = beforeId == null ? rest.length : rest.findIndex((c) => c.id === beforeId);
+  if (from === -1 || at === -1 || at === from) return { changed: [] };
+  const [before, after] = [rest[at - 1], rest[at]];
+  const position = !before ? positionOf(after) - 1 : !after ? positionOf(before) + 1 : (positionOf(before) + positionOf(after)) / 2;
+  if (!before || !after || (position > positionOf(before) && position < positionOf(after))) {
+    return { changed: [{ ...sorted[from], position, updatedAt: now }] };
+  }
+  // No number left between the two neighbours: number every collection again.
+  rest.splice(at, 0, sorted[from]);
+  return { changed: rest.map((c, i) => ({ ...c, position: i, updatedAt: now })) };
+}
+
+// Puts `tabs` into the collection just before the tab `beforeId`, or at the end for null.
+function insertTabs(collection, tabs, beforeId, now) {
+  const rest = collection.tabs.filter((t) => !tabs.some((x) => x.id === t.id));
+  const at = rest.findIndex((t) => t.id === beforeId);
+  rest.splice(at === -1 ? rest.length : at, 0, ...tabs);
+  return { ...collection, tabs: rest, updatedAt: now };
+}
+
+// Moves a saved tab to just before `beforeId` in collection `toId`, which may be the one it is
+// in. Returns { changed, deleted }: a collection the move empties is deleted.
+export function moveTab(collections, fromId, tabId, toId, beforeId = null, now = Date.now()) {
+  const from = collections.find((c) => c.id === fromId);
+  const to = collections.find((c) => c.id === toId);
+  const tab = from?.tabs.find((t) => t.id === tabId);
+  if (!tab || !to || tabId === beforeId) return { changed: [], deleted: [] };
+  if (from === to) {
+    const after = insertTabs(from, [tab], beforeId, now);
+    const same = after.tabs.every((t, i) => t === from.tabs[i]);
+    return { changed: same ? [] : [after], deleted: [] };
+  }
+  const left = removeTab(from, tabId, now);
+  const changed = [insertTabs(to, [tab], beforeId, now)];
+  if (left.tabs.length) changed.push(left);
+  return { changed, deleted: left.tabs.length ? [] : [fromId] };
+}
+
+// Adds tabs that are open in the browser, as new saved tabs, just before `beforeId`.
+export function addTabs(collection, tabs, beforeId = null, { now = Date.now(), id = randomId } = {}) {
+  return insertTabs(collection, tabs.map((t) => toTab(t, id)), beforeId, now);
+}
 
 export function removeTabs(collection, tabIds, now = Date.now()) {
   return { ...collection, tabs: collection.tabs.filter((t) => !tabIds.has(t.id)), updatedAt: now };
@@ -284,7 +342,7 @@ export function buildTree(folders, collections) {
   const byName = (a, b) => a.folder.name.localeCompare(b.folder.name) || a.folder.createdAt - b.folder.createdAt;
   const sort = (level) => {
     level.folders.sort(byName);
-    level.collections.sort((a, b) => b.createdAt - a.createdAt);
+    level.collections.sort(byPosition);
     let tabs = level.collections.reduce((sum, c) => sum + c.tabs.length, 0);
     for (const child of level.folders) tabs += sort(child);
     level.tabCount = tabs;

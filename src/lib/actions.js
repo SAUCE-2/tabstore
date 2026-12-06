@@ -1,6 +1,6 @@
 // Everything that touches browser tabs. The background script and the TabStore page both call
 // these, and the browser tests call them directly where a real toolbar click isn't possible.
-import { excludeSite, newCollection, removeTabs, tabsInScope, tabsToSave } from './collections.js';
+import { addTabs, excludeSite, newCollection, removeTabs, tabsInScope, tabsToSave } from './collections.js';
 import { api, getCollection, getSettings, putCollections, updateCollection, updateSettings } from './store.js';
 
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
@@ -40,6 +40,23 @@ export async function saveAllWindows(windowId) {
 // Saves part of a window, relative to `tab`: see tabsInScope for the scopes.
 export async function saveTabs(scope, tab) {
   return saveAndClose(tab.windowId, tabsInScope(scope, await api.tabs.query({ windowId: tab.windowId }), tab));
+}
+
+// Saves one open browser tab into a collection, just before the saved tab `beforeId` (null for the
+// end), or into a new collection when `collectionId` is null, then closes it, as saving does.
+// Pinned tabs, TabStore's own pages and tabs from never-saved sites are refused, like a save.
+export async function saveOpenTab(tabId, collectionId, beforeId = null) {
+  let tab;
+  try {
+    tab = await api.tabs.get(tabId);
+  } catch {
+    return false;
+  }
+  if (!tabsToSave([tab], api.runtime.getURL(''), (await getSettings()).excludedSites).length) return false;
+  if (collectionId == null) await putCollections([newCollection([tab])]);
+  else if (!(await updateCollection(collectionId, (c) => addTabs(c, [tab], beforeId)))) return false;
+  await api.tabs.remove(tabId).catch(() => {});
+  return true;
 }
 
 export async function excludeSiteOf(url) {

@@ -29,6 +29,10 @@ import {
   findTabs,
   findTabByUrl,
   omniboxDescription,
+  sortCollections,
+  reorderCollection,
+  moveTab,
+  addTabs,
 } from '../src/lib/collections.js';
 
 const EXTENSION = 'moz-extension://abc/';
@@ -315,4 +319,89 @@ test('address bar suggestions are XML for Chromium and plain text for Firefox', 
   );
   assert.equal(omniboxDescription(saved, { markup: false }), 'Tom & Jerry <3 - https://a.test/?x=1&y=2');
   assert.equal(omniboxDescription({ url: 'https://a.test/', title: '' }, { markup: false }), 'https://a.test/ - https://a.test/');
+});
+
+// Collections A (oldest) to D (newest), shown newest first.
+const four = () => ['A', 'B', 'C', 'D'].map((name, i) => ({ ...newCollection([tab(`https://${name}.test/`)], { now: i + 1, id: ids }), name }));
+const names = (collections) => sortCollections(collections).map((c) => c.name);
+const apply = (collections, { changed = [], deleted = [] }) =>
+  collections.filter((c) => !deleted.includes(c.id)).map((c) => changed.find((x) => x.id === c.id) ?? c).concat(changed.filter((x) => !collections.some((c) => c.id === x.id)));
+
+test('collections are listed newest first until one is moved', () => {
+  assert.deepEqual(names(four()), ['D', 'C', 'B', 'A']);
+});
+
+test('moving a collection changes only that collection, and new collections still come first', () => {
+  let all = four();
+  const id = (name) => all.find((c) => c.name === name).id;
+  const move = (name, before) => {
+    const result = reorderCollection(all, id(name), before && id(before), 50);
+    all = apply(all, result);
+    return result.changed;
+  };
+  assert.deepEqual(move('A', 'C').map((c) => c.name), ['A'], 'one collection changes');
+  assert.equal(all.find((c) => c.name === 'A').updatedAt, 50, 'a move counts as a change, for sync');
+  assert.deepEqual(names(all), ['D', 'A', 'C', 'B']);
+  move('B', 'D');
+  assert.deepEqual(names(all), ['B', 'D', 'A', 'C']);
+  move('B', null);
+  assert.deepEqual(names(all), ['D', 'A', 'C', 'B']);
+  assert.deepEqual(move('A', 'C'), [], 'moving to where it already is changes nothing');
+  assert.deepEqual(move('A', 'A'), []);
+  const newest = newCollection([tab('https://e.test/')], { now: 99, id: ids });
+  assert.equal(names([...all, { ...newest, name: 'E' }])[0], 'E');
+});
+
+test('moving a collection into a gap too small to split numbers every collection again', () => {
+  let all = four().map((c, i) => ({ ...c, position: i + 1 }));
+  const first = sortCollections(all)[0];
+  let renumbered = 0;
+  // Keep moving the last collection between the first two until the gap runs out.
+  for (let i = 0; i < 100; i++) {
+    const sorted = sortCollections(all);
+    const result = reorderCollection(all, sorted.at(-1).id, sorted[1].id, i);
+    if (result.changed.length > 1) renumbered++;
+    all = apply(all, result);
+  }
+  assert.ok(renumbered > 0);
+  assert.equal(new Set(all.map((c) => c.position)).size, 4, 'no two collections share a position');
+  assert.equal(sortCollections(all)[0].id, first.id);
+});
+
+test('a tab moves within its collection, before another tab or to the end', () => {
+  const c = newCollection(['a', 'b', 'c'].map((x) => tab(`https://${x}.test/`)), { now: 1, id: ids });
+  const [a, b, x] = c.tabs;
+  const order = (result) => result.changed[0].tabs.map((t) => t.id);
+  assert.deepEqual(order(moveTab([c], c.id, x.id, c.id, a.id, 5)), [x.id, a.id, b.id]);
+  assert.deepEqual(order(moveTab([c], c.id, a.id, c.id, null, 5)), [b.id, x.id, a.id]);
+  assert.equal(moveTab([c], c.id, a.id, c.id, null, 5).changed[0].updatedAt, 5);
+  assert.deepEqual(moveTab([c], c.id, a.id, c.id, b.id, 5), { changed: [], deleted: [] }, 'already there');
+  assert.deepEqual(moveTab([c], c.id, a.id, c.id, a.id, 5), { changed: [], deleted: [] });
+});
+
+test('a tab moves to another collection, and a collection the move empties is deleted', () => {
+  const one = newCollection([tab('https://a.test/'), tab('https://b.test/')], { now: 1, id: ids });
+  const two = newCollection([tab('https://c.test/')], { now: 2, id: ids });
+  const [a, b] = one.tabs;
+  let result = moveTab([one, two], one.id, a.id, two.id, two.tabs[0].id, 5);
+  assert.deepEqual(result.deleted, []);
+  assert.deepEqual(result.changed.map((c) => [c.id, c.tabs.map((t) => t.url)]), [
+    [two.id, ['https://a.test/', 'https://c.test/']],
+    [one.id, ['https://b.test/']],
+  ]);
+  assert.equal(result.changed[0].tabs[0], a, 'the tab keeps its id');
+  result = moveTab([apply([one, two], result)[0], result.changed[0]], one.id, b.id, two.id, null, 6);
+  assert.deepEqual(result.deleted, [one.id]);
+  assert.deepEqual(result.changed[0].tabs.map((t) => t.url), ['https://a.test/', 'https://c.test/', 'https://b.test/']);
+  assert.deepEqual(moveTab([one], one.id, 'gone', one.id, null), { changed: [], deleted: [] }, 'a tab that is gone moves nothing');
+});
+
+test('an open tab added to a collection becomes a new saved tab with url and title only', () => {
+  const c = newCollection([tab('https://a.test/'), tab('https://b.test/')], { now: 1, id: ids });
+  const open = { id: 42, url: 'https://new.test/', title: 'New', pinned: false, index: 3 };
+  const after = addTabs(c, [open], c.tabs[1].id, { now: 7, id: () => 'saved' });
+  assert.deepEqual(after.tabs.map((t) => t.url), ['https://a.test/', 'https://new.test/', 'https://b.test/']);
+  assert.deepEqual(after.tabs[1], { id: 'saved', url: 'https://new.test/', title: 'New' });
+  assert.equal(after.updatedAt, 7);
+  assert.equal(addTabs(c, [open], null, { id: ids }).tabs.at(-1).url, 'https://new.test/');
 });
