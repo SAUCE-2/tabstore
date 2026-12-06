@@ -1,18 +1,43 @@
 // Entry point for both browsers: Chromium runs it as a service worker, Firefox as an event page.
 // Listeners are registered at the top level so the browser can wake the script for them.
-import { openPage, saveAllWindows, saveWindow } from './lib/actions.js';
+import { excludeSiteOf, openPage, saveAllWindows, saveTabs, saveWindow } from './lib/actions.js';
 import { api } from './lib/store.js';
 
 api.action.onClicked.addListener((tab) => saveWindow(tab.windowId));
 
+// A page's right-click menu gets every item (the browser nests them under "TabStore"), wherever
+// on the page it opens: 'page' alone leaves it out over links, images and selected text. The
+// toolbar button's menu allows only six top-level items, so it gets the ones marked `button`;
+// a plain click on the button already saves the window.
+const ON_PAGE = ['page', 'frame', 'selection', 'link', 'editable', 'image', 'video', 'audio'];
+const MENU = [
+  { id: 'open', title: 'Open TabStore', button: true },
+  { type: 'separator' },
+  { id: 'save:window', title: 'Save all tabs in this window' },
+  { id: 'save:group', title: 'Save all tabs in this tab group', button: true },
+  { id: 'save:selected', title: 'Save selected tabs', button: true },
+  { type: 'separator' },
+  { id: 'save:this', title: 'Save only this tab', button: true },
+  { id: 'save:others', title: 'Save all tabs except this one', button: true },
+  { id: 'save:left', title: 'Save tabs on the left' },
+  { id: 'save:right', title: 'Save tabs on the right' },
+  { id: 'save-all', title: 'Save tabs from all windows', button: true },
+  { type: 'separator' },
+  { id: 'exclude', title: 'Never save tabs from this site', documentUrlPatterns: ['http://*/*', 'https://*/*'] },
+];
+
 api.runtime.onInstalled.addListener(async () => {
   // Menu items outlive updates, so clear them before creating them again.
   await api.contextMenus.removeAll();
-  api.contextMenus.create({ id: 'open', title: 'Open TabStore', contexts: ['action'] });
-  api.contextMenus.create({ id: 'save-all', title: 'Save tabs from all windows', contexts: ['action'] });
+  MENU.forEach(({ button, ...item }, i) =>
+    api.contextMenus.create({ id: item.id ?? `separator-${i}`, ...item, contexts: button ? [...ON_PAGE, 'action'] : ON_PAGE }),
+  );
 });
 
 api.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === 'open') openPage(tab.windowId);
-  if (info.menuItemId === 'save-all') saveAllWindows(tab.windowId);
+  const id = info.menuItemId;
+  if (id === 'open') openPage(tab.windowId);
+  else if (id === 'save-all') saveAllWindows(tab.windowId);
+  else if (id === 'exclude') excludeSiteOf(info.pageUrl);
+  else if (id.startsWith('save:')) saveTabs(id.slice(5), tab);
 });

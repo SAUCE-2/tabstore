@@ -1,6 +1,6 @@
 import { openTab, restoreList } from './lib/actions.js';
 import { dedupeAll, dedupeList, exportText, importText, removeTab, renameList } from './lib/lists.js';
-import { api, getLists, getSettings, onStorageChanged, putLists, setSettings, updateList, withAllLists } from './lib/store.js';
+import { api, getLists, getSettings, onStorageChanged, putLists, updateList, updateSettings, withAllLists } from './lib/store.js';
 
 const $ = (selector) => document.querySelector(selector);
 const listTemplate = $('#list-template').content;
@@ -108,7 +108,31 @@ $('#lists').addEventListener('keydown', (event) => {
 
 $('#search').addEventListener('input', render);
 
-$('#keep-after-restore').addEventListener('change', (event) => setSettings({ keepAfterRestore: event.target.checked }));
+function renderSettings(settings) {
+  $('#keep-after-restore').checked = settings.keepAfterRestore;
+  $('#excluded-sites').replaceChildren(
+    ...settings.excludedSites.map((site) => {
+      const li = document.createElement('li');
+      // The same icon button as a tab's delete button.
+      const remove = tabTemplate.querySelector('.remove').cloneNode(true);
+      remove.dataset.site = site;
+      remove.title = remove.ariaLabel = `Remove ${site}`;
+      li.append(site, remove);
+      return li;
+    }),
+  );
+  $('#no-excluded-sites').hidden = settings.excludedSites.length > 0;
+}
+
+$('#excluded-sites').addEventListener('click', async (event) => {
+  const site = event.target.closest('[data-site]')?.dataset.site;
+  if (site) await updateSettings((s) => ({ excludedSites: s.excludedSites.filter((x) => x !== site) }));
+});
+
+$('#keep-after-restore').addEventListener('change', (event) => {
+  const keepAfterRestore = event.target.checked;
+  updateSettings(() => ({ keepAfterRestore }));
+});
 
 $('#dedupe-all').addEventListener('click', () => withAllLists((all) => dedupeAll(all)));
 
@@ -141,11 +165,11 @@ $('#import-file').addEventListener('change', async (event) => {
 });
 
 onStorageChanged(async (changes) => {
-  if (changes.settings) $('#keep-after-restore').checked = (await getSettings()).keepAfterRestore;
+  if (changes.settings) renderSettings(await getSettings());
   if (Object.keys(changes).some((k) => k.startsWith('list:'))) await refresh();
 });
 
 if (location.hash === '#settings') $('#settings').open = true;
-$('#keep-after-restore').checked = (await getSettings()).keepAfterRestore;
+renderSettings(await getSettings());
 await refresh();
 document.documentElement.dataset.ready = 'true';

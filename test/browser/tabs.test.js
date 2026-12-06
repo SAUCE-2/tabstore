@@ -249,3 +249,62 @@ test('clicking the toolbar button saves the window', { skip: kind !== 'chrome' &
   await until(async () => (await listsOf(control)).length === 1);
   assert.ok((await listsOf(control))[0].tabs.some((x) => x.url === site.url('clicked')));
 });
+
+test('saving part of a window takes the tabs relative to the given tab', async (t) => {
+  const { control, site } = await setup(t);
+  const win = await newWindow(control, ['a', 'b', 'c', 'd'].map(site.url));
+  const tabOf = (name) =>
+    inExtension(control, async ({ api }, { win, url }) => (await api.tabs.query({ windowId: win })).find((x) => x.url === url), { win, url: site.url(name) });
+  const saveScope = async (scope, name) => inExtension(control, ({ actions }, { scope, tab }) => actions.saveTabs(scope, tab), { scope, tab: await tabOf(name) });
+
+  await saveScope('right', 'b');
+  assert.deepEqual((await listsOf(control)).map((l) => l.tabs.map((x) => x.title)), [['c', 'd']]);
+  await saveScope('this', 'a');
+  assert.deepEqual((await listsOf(control))[0].tabs.map((x) => x.title), ['a']);
+  const open = (await windowState(control, win)).tabs.filter((x) => !x.page).map((x) => x.url);
+  assert.deepEqual(open, [site.url('b')]);
+});
+
+test('tabs from a site that is never saved stay open, and the site can be removed in settings', async (t) => {
+  const { control, site } = await setup(t);
+  const win = await newWindow(control, [site.url('a')]);
+  await inExtension(control, ({ actions }, url) => actions.excludeSiteOf(url), site.url('a'));
+  await save(control, win);
+  assert.equal((await listsOf(control)).length, 0);
+  assert.ok((await windowState(control, win)).tabs.some((x) => x.url === site.url('a')), 'the tab stayed open');
+
+  await focus(control);
+  await control.click('#settings summary');
+  await control.waitForSelector('#excluded-sites .remove');
+  assert.equal(await control.$eval('#excluded-sites li', (el) => el.firstChild.textContent), '127.0.0.1');
+  await control.click('#excluded-sites .remove');
+  await until(async () => (await inExtension(control, ({ store }) => store.getSettings())).excludedSites.length === 0);
+  await until(() => control.$eval('#no-excluded-sites', (el) => !el.hidden));
+  await save(control, win);
+  assert.equal((await listsOf(control)).length, 1);
+});
+
+test('the browser accepts every right-click menu item', async (t) => {
+  const { control } = await setup(t);
+  const ids = ['open', 'save:window', 'save:group', 'save:selected', 'save:this', 'save:others', 'save:left', 'save:right', 'save-all', 'exclude'];
+  // There's no API to list menu items, but updating one that was never created fails.
+  const missing = () =>
+    inExtension(
+      control,
+      async ({ api }, ids) => {
+        const results = await Promise.allSettled(ids.map((id) => api.contextMenus.update(id, {})));
+        return ids.filter((_, i) => results[i].status === 'rejected');
+      },
+      ids,
+    );
+  await until(async () => (await missing()).length === 0, 'every menu item to exist');
+});
+
+test('excluding two sites at once keeps both', async (t) => {
+  const { control } = await setup(t);
+  const sites = await inExtension(control, async ({ actions, store }) => {
+    await Promise.all([actions.excludeSiteOf('https://a.test/'), actions.excludeSiteOf('https://b.test/')]);
+    return (await store.getSettings()).excludedSites;
+  });
+  assert.deepEqual(sites, ['a.test', 'b.test']);
+});

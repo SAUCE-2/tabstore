@@ -31,7 +31,7 @@ To load it by hand, point "Load unpacked" (`chrome://extensions`) or "Load Tempo
 | --- | --- |
 | `src/` | The extension itself, loaded as is: no bundler, plain ES modules. |
 | `src/manifest.json` | One manifest for both browsers. Chromium reads `background.service_worker`, Firefox reads `background.scripts`. |
-| `src/background.js` | Toolbar button and its right-click menu. |
+| `src/background.js` | Toolbar button and the right-click menus on pages and the button. |
 | `src/tabstore.html`, `.js`, `.css` | The TabStore page: saved lists and settings. |
 | `src/lib/lists.js` | The list model: pure functions, no browser APIs. |
 | `src/lib/store.js`, `actions.js` | Storage (`storage.local`, one key per list) and tab actions. |

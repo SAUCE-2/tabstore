@@ -17,7 +17,8 @@ This is the listing for the local-only release. Sync isn't built yet, so nothing
 > TabStore saves your open tabs into lists so you can close them and get them back later. It is free and open source, with no account, no servers and no tracking. Your lists are kept in your browser and are never uploaded anywhere.
 >
 > • Click the TabStore button to save the window's unpinned tabs into a new list and close them. Pinned tabs stay open and aren't saved.
-> • Right-click the button to save the tabs from all windows the same way, or to open TabStore without saving.
+> • Right-click a page to save only part of the window: just this tab, every tab except this one, the tabs to its left or right, the selected tabs or the tab group. You can also save the tabs from all windows at once, or open TabStore without saving. The button's right-click menu has the most used of these.
+> • Choose "Never save tabs from this site" to keep a site's tabs open whenever you save.
 > • Restore a whole list or a single tab. Restored tabs leave the list, unless you turn on "Keep lists after restoring".
 > • Rename and delete lists, search saved tabs by title or URL, and remove duplicate tabs from one list or from all of them.
 > • Export your lists as text and import them again, one "url | title" per line.
@@ -56,7 +57,7 @@ Screenshots and promo tiles are 24-bit PNGs with no alpha channel, as the store 
 | `tabs` | Reads the titles and URLs of the open tabs so they can be saved into a list. |
 | `storage` | Keeps the saved lists and the settings in the browser's extension storage. |
 | `unlimitedStorage` | Extension storage is capped at 10 MB without it, and people who save thousands of tabs go past that. |
-| `contextMenus` | Adds "Open TabStore" and "Save tabs from all windows" to the right-click menu of the toolbar button. |
+| `contextMenus` | Adds TabStore's save options (this tab, all but this tab, tabs to the left or right, selected tabs, the tab group, all windows) and "Never save tabs from this site" to the right-click menu of web pages. The toolbar button's right-click menu gets a shorter set: open TabStore, the tab group, selected tabs, this tab, all but this tab, and all windows. |
 
 **Remote code:** No, I am not using remote code. (All code ships in the package; there is no `eval` and nothing is loaded from the network.)
 
