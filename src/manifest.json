@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TabStore",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Save your open tabs into lists with one click and restore them later. Your lists stay in your browser.",
   "icons": {
     "16": "icons/icon-16.png",
