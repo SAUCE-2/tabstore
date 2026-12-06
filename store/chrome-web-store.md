@@ -16,7 +16,7 @@ Copy these into the Chrome Web Store developer dashboard. The same text works fo
 >
 > • Save every tab in a window as a list with one click, then restore one tab or the whole list.
 > • Rename, search and delete lists.
-> • Import from and export to OneTab's format.
+> • Import and export lists as plain text, one `URL | title` per line.
 > • Optional sync between browsers through a bucket you own: Cloudflare R2, AWS S3, Backblaze B2, MinIO or any other S3-compatible storage.
 > • Lists are encrypted in your browser (AES-256-GCM, with a key derived from your passphrase) before they leave it, so the bucket provider sees only ciphertext.
 >
