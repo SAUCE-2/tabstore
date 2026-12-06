@@ -28,12 +28,15 @@ const MENU = [
   { id: 'exclude', title: 'Never save tabs from this site', documentUrlPatterns: ['http://*/*', 'https://*/*'] },
 ];
 
-api.runtime.onInstalled.addListener(async () => {
+api.runtime.onInstalled.addListener(async ({ reason }) => {
   // Menu items outlive updates, so clear them before creating them again.
   await api.contextMenus.removeAll();
   MENU.forEach(({ button, ...item }, i) =>
     api.contextMenus.create({ id: item.id ?? `separator-${i}`, ...item, contexts: button ? [...ON_PAGE, 'action'] : ON_PAGE }),
   );
+  if (reason === 'install') {
+    await api.tabs.create({ url: api.runtime.getURL('onboarding.html') });
+  }
 });
 
 api.contextMenus.onClicked.addListener((info, tab) => {

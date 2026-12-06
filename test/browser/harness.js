@@ -25,7 +25,19 @@ export async function launch() {
       : await puppeteer.launch({ browser: 'chrome', headless: true, pipe: true, enableExtensions: true });
   const id = await browser.installExtension(SRC);
   const origin = kind === 'firefox' ? `moz-extension://${FIREFOX_UUID}` : `chrome-extension://${id}`;
-  return { browser, id, pageUrl: `${origin}/tabstore.html`, optionsUrl: `${origin}/options.html` };
+  const onboardingUrl = `${origin}/onboarding.html`;
+  // Wait for onInstalled to open the onboarding tab so it cannot steal focus from a test tab later.
+  for (let i = 0; i < 100; i++) {
+    if ((await browser.pages()).some((p) => p.url() === onboardingUrl)) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return {
+    browser,
+    id,
+    pageUrl: `${origin}/tabstore.html`,
+    optionsUrl: `${origin}/options.html`,
+    onboardingUrl,
+  };
 }
 
 // A local site with one page per path, titled after the path, so saved titles are predictable.
