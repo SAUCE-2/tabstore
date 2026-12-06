@@ -35,6 +35,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
       - run: npm test
       - run: npm run build
       - run: git archive --format=zip -o "dist/source-${TAG}.zip" HEAD
