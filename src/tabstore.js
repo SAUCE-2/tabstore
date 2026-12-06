@@ -12,6 +12,7 @@ import {
   clickSelection,
   dedupeAll,
   dedupeCollection,
+  deleteCollection,
   deleteFolder,
   deleteTabs,
   exportText,
@@ -30,6 +31,9 @@ import {
   renameCollection,
   renameFolder,
   reorderCollection,
+  setLocked,
+  setStarred,
+  starredFirst,
   tabsToSave,
 } from './lib/collections.js';
 import { api, getCollections, getFolders, getSettings, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
@@ -133,6 +137,14 @@ function paintPicked() {
   $('#selection-bar').hidden = !count;
   for (const button of ['#restore', '#more', '#dedupe-all']) $(button).hidden = count > 0;
   $('#selection-count').textContent = `${count} selected`;
+  const editable = pickedCollections()
+    .filter((c) => !c.locked)
+    .reduce((n, c) => n + c.tabs.length, 0);
+  if (!editable) deleteArmed = false;
+  for (const id of ['#move-selected', '#delete-selected']) {
+    $(id).disabled = !editable;
+    $(id).title = !editable && count ? 'Unlock the collection first' : '';
+  }
   $('#delete-selected .label').textContent = deleteArmed ? 'Confirm delete' : 'Delete';
   $('#delete-selected').toggleAttribute('data-armed', deleteArmed);
   if (count) menu.hidePopover();
@@ -157,6 +169,10 @@ function collectionSection(collection, tabs) {
   const name = section.querySelector('.name');
   name.value = collection.name;
   name.placeholder = dateFormat.format(collection.createdAt);
+  // Locked: the name is read-only, there are no delete buttons, and the badge says why.
+  name.readOnly = Boolean(collection.locked);
+  section.classList.toggle('locked', Boolean(collection.locked));
+  section.querySelector('.locked-badge').hidden = !collection.locked;
   section.querySelector('.count').textContent = plural(collection.tabs.length, 'tab');
   section.querySelector('.tabs').append(
     ...tabs.map((tab) => {
@@ -167,6 +183,7 @@ function collectionSection(collection, tabs) {
       link.textContent = tab.title || tab.url;
       li.querySelector('.pick').setAttribute('aria-label', `Select ${link.textContent}`);
       li.querySelector('.url').textContent = tab.url;
+      if (collection.locked) li.querySelector('.remove').remove();
       return li;
     }),
   );
@@ -207,7 +224,7 @@ function findNode(id, level = tree) {
   return null;
 }
 
-function treeItem({ id, text, count, depth, folder, children }) {
+function treeItem({ id, text, count, depth, folder, starred, locked, children }) {
   const li = nodeTemplate.cloneNode(true).firstElementChild;
   li.dataset.id = id;
   li.style.setProperty('--depth', depth);
@@ -219,6 +236,12 @@ function treeItem({ id, text, count, depth, folder, children }) {
   li.querySelector('.count').textContent = count;
   if (id === selectedId) li.setAttribute('aria-selected', 'true');
   const nodeEl = li.querySelector('.node');
+  // toggleAttribute, because SVG elements have no `hidden` property.
+  nodeEl.querySelector('.star').toggleAttribute('hidden', !starred);
+  nodeEl.querySelector('.lock').toggleAttribute('hidden', !locked);
+  if (starred || locked) {
+    nodeEl.title = [starred && 'Starred', locked && 'Locked'].filter(Boolean).join(', ');
+  }
   nodeEl.draggable = true;
   nodeEl.dataset.drag = folder ? 'folder' : 'collection';
   nodeEl.dataset.drop = folder ? 'folder' : 'collection';
@@ -248,7 +271,7 @@ function treeItems(level, depth = 0) {
       const children = hasChildren && (() => treeItems(node, depth + 1));
       return treeItem({ id: node.folder.id, text: node.folder.name, count: node.tabCount, depth, folder: true, children });
     }),
-    ...level.collections.map((c) => treeItem({ id: c.id, text: label(c), count: c.tabs.length, depth })),
+    ...level.collections.map((c) => treeItem({ id: c.id, text: label(c), count: c.tabs.length, depth, starred: c.starred, locked: c.locked })),
   ];
 }
 
@@ -298,6 +321,7 @@ function render() {
   $('#more').disabled = !actionable;
   $('#restore').disabled = !actionable || Boolean(folderNode);
   if (!actionable || menu.dataset.target !== selectedId) menu.hidePopover();
+  updateMenu();
   if (focusedTab) $(`.collection li[data-id="${focusedTab}"] .open`)?.focus();
   // Their list of collections would be out of date.
   moveMenu.hidePopover();
@@ -307,7 +331,7 @@ function render() {
 
   if (editing) {
     const input = $(`#collections [data-id="${editing.id}"] .name`);
-    if (input) {
+    if (input && !input.readOnly) {
       input.value = editing.value;
       input.focus();
       input.setSelectionRange(editing.start, editing.end);
@@ -317,6 +341,7 @@ function render() {
 
 async function refresh() {
   [collections, folders] = await Promise.all([getCollections(), getFolders()]);
+  collections = starredFirst(collections);
   tree = buildTree(folders, collections);
   render();
 }
@@ -718,9 +743,12 @@ $('#delete-selected').addEventListener('click', async () => {
     return;
   }
   const ids = picked.selected;
+  const deletedCount = pickedCollections()
+    .filter((c) => !c.locked)
+    .reduce((n, c) => n + c.tabs.length, 0);
   clearPicked();
   await updateTree(({ collections }) => deleteTabs(collections, ids));
-  showStatus(`Deleted ${plural(ids.size, 'tab')}.`);
+  showStatus(`Deleted ${plural(deletedCount, 'tab')}.`);
 });
 
 // Lists "New collection" and every collection. One that already holds every picked tab is disabled.
@@ -738,7 +766,8 @@ moveMenu.addEventListener('beforetoggle', (event) => {
   const targets = collections.map((c) => {
     const button = item(label(c), 'i-move');
     button.dataset.target = c.id;
-    button.disabled = [...picked.selected].every((id) => c.tabs.some((t) => t.id === id));
+    button.disabled = Boolean(c.locked) || [...picked.selected].every((id) => c.tabs.some((t) => t.id === id));
+    if (c.locked) button.title = 'Unlock the collection first';
     return button;
   });
   moveMenu.replaceChildren(fresh, document.createElement('hr'), ...targets);
@@ -752,7 +781,10 @@ moveMenu.addEventListener('click', async (event) => {
   if (targetId && !target) return;
   const name = target ? label(target) : 'a new collection';
   const ids = picked.selected;
-  const moved = pickTabs(collections.filter((c) => c.id !== targetId), ids).reduce((n, c) => n + c.tabs.length, 0);
+  const moved = pickTabs(
+    collections.filter((c) => c.id !== targetId && !c.locked),
+    ids,
+  ).reduce((n, c) => n + c.tabs.length, 0);
   moveMenu.hidePopover();
   clearPicked();
   await updateTree(({ collections }) => moveTabs(collections, ids, targetId));
@@ -865,6 +897,21 @@ moveDialog.addEventListener('close', async () => {
   if (selectedId === id) select(id);
 });
 
+// The Star and Lock items say what they'll do, and a locked collection's Rename, Remove duplicates
+// and Delete are disabled.
+function updateMenu() {
+  const collection = selected();
+  const item = (action) => menu.querySelector(`[data-action="${action}"]`);
+  item('star').querySelector('.label').textContent = collection?.starred ? 'Unstar' : 'Star';
+  const lock = item('lock');
+  lock.querySelector('.label').textContent = collection?.locked ? 'Unlock' : 'Lock';
+  lock.querySelector('use').setAttribute('href', collection?.locked ? '#i-unlock' : '#i-lock');
+  for (const action of ['rename', 'dedupe', 'delete']) {
+    item(action).disabled = Boolean(collection?.locked);
+    item(action).title = collection?.locked ? 'Unlock the collection first' : '';
+  }
+}
+
 const menuActions = {
   'restore-here': async (id) => restoreCollection(id, await windowId()),
   'restore-new-window': (id) => restoreCollectionInNewWindow(id),
@@ -884,13 +931,22 @@ const menuActions = {
     input.select();
   },
   move: (id) => openMoveDialog(id),
+  star: (id) => {
+    const starred = !selected()?.starred;
+    return updateCollection(id, (c) => setStarred(c, starred));
+  },
+  lock: (id) => {
+    const locked = !selected()?.locked;
+    return updateCollection(id, (c) => setLocked(c, locked));
+  },
   dedupe: (id) => updateCollection(id, (c) => dedupeCollection(c)),
   // A deleted item's place in the main pane goes to the folder it was in.
   delete: async (id) => {
     const folder = folders.find((f) => f.id === id);
     if (!folder) {
+      if (selected()?.locked) return;
       setSelected(selected()?.folderId ?? '');
-      return updateCollection(id, () => null);
+      return updateCollection(id, deleteCollection);
     }
     const parent = folders.find((f) => f.id === folderPath(folders, id).at(-1));
     const node = findNode(id);
@@ -903,8 +959,10 @@ const menuActions = {
 };
 
 menu.addEventListener('click', (event) => {
-  const action = event.target.closest('[data-action]')?.dataset.action;
-  if (!action || menu.dataset.target !== selectedId || $('#more').disabled) return;
+  const item = event.target.closest('[data-action]');
+  const action = item?.dataset.action;
+  // A click on the icon inside a disabled item can still reach here in some browsers.
+  if (!action || item.disabled || menu.dataset.target !== selectedId || $('#more').disabled) return;
   // Two clicks instead of confirm(): the first arms the item, and the menu stays open.
   // Armed for one item, so a selection that changes in between never deletes another.
   if (action === 'delete' && deleteItem.dataset.armedFor !== selectedId) {

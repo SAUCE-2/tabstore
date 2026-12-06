@@ -54,7 +54,15 @@ export async function saveOpenTab(tabId, collectionId, beforeId = null) {
   }
   if (!tabsToSave([tab], api.runtime.getURL(''), (await getSettings()).excludedSites).length) return false;
   if (collectionId == null) await putCollections([newCollection([tab])]);
-  else if (!(await updateCollection(collectionId, (c) => addTabs(c, [tab], beforeId)))) return false;
+  else {
+    let saved = false;
+    await updateCollection(collectionId, (c) => {
+      const after = addTabs(c, [tab], beforeId);
+      saved = after !== c;
+      return after;
+    });
+    if (!saved) return false;
+  }
   await api.tabs.remove(tabId).catch(() => {});
   return true;
 }
@@ -77,8 +85,9 @@ const OPEN = {
 
 // Opens the tabs in order and returns the browser tabs it opened. A URL the browser refuses to open
 // (about:newtab in Firefox, file:, javascript:) is skipped and stays in the collection, so nothing
-// is lost. The tabs that opened leave the collection unless "Keep collections after restoring" is on.
-async function restoreTabs(collectionId, tabs, windowId, where = 'newBackgroundTab') {
+// is lost. The tabs that opened leave the collection unless it is locked or "Keep collections after
+// restoring" is on.
+async function restoreTabs(collection, tabs, windowId, where = 'newBackgroundTab') {
   const opened = new Set();
   const created = [];
   for (const tab of tabs) {
@@ -89,13 +98,15 @@ async function restoreTabs(collectionId, tabs, windowId, where = 'newBackgroundT
       // Refused by the browser: leave it in the collection.
     }
   }
-  if (opened.size && !(await getSettings()).keepAfterRestore) await updateCollection(collectionId, (c) => removeTabs(c, opened));
+  if (opened.size && !collection.locked && !(await getSettings()).keepAfterRestore) {
+    await updateCollection(collection.id, (c) => removeTabs(c, opened));
+  }
   return created;
 }
 
 export async function restoreCollection(collectionId, windowId) {
   const collection = await getCollection(collectionId);
-  if (collection) await restoreTabs(collectionId, collection.tabs, windowId);
+  if (collection) await restoreTabs(collection, collection.tabs, windowId);
 }
 
 // The new window starts with the browser's new tab page, which closes once a tab has restored.
@@ -104,7 +115,7 @@ export async function restoreCollectionInNewWindow(collectionId) {
   if (!collection) return;
   const { id, tabs } = await api.windows.create({ focused: true });
   const [start] = tabs ?? (await api.tabs.query({ windowId: id }));
-  const [first] = await restoreTabs(collectionId, collection.tabs, id);
+  const [first] = await restoreTabs(collection, collection.tabs, id);
   if (!first) return;
   await api.tabs.update(first.id, { active: true });
   await api.tabs.remove(start.id);
@@ -137,8 +148,9 @@ export async function restoreCollectionInPrivateWindow(collectionId) {
 // `where` is one of OPEN's keys: a background tab from the TabStore page, any of them from the
 // address bar.
 export async function openTabs(collectionId, tabIds, windowId, where) {
-  const tabs = (await getCollection(collectionId))?.tabs.filter((t) => tabIds.has(t.id)) ?? [];
-  if (tabs.length) await restoreTabs(collectionId, tabs, windowId, where);
+  const collection = await getCollection(collectionId);
+  const tabs = collection?.tabs.filter((t) => tabIds.has(t.id)) ?? [];
+  if (tabs.length) await restoreTabs(collection, tabs, windowId, where);
 }
 
 export const openTab = (collectionId, tabId, windowId, where) => openTabs(collectionId, new Set([tabId]), windowId, where);
