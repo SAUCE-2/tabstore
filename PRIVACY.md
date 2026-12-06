@@ -1,6 +1,6 @@
 # Privacy policy
 
-_Last updated: 30 November 2026_
+_Last updated: 6 December 2026_
 
 TabStore is a browser extension that saves your open tabs into lists. This policy covers the extension as published on the Chrome Web Store, Firefox Add-ons and Microsoft Edge Add-ons.
 
@@ -11,15 +11,13 @@ TabStore has no servers and no analytics. We (the developers) never receive, see
 ## What the extension stores, and where
 
 - **Your tab lists**: the titles and URLs of the tabs you save, plus the names you give your lists. They are kept in your browser's extension storage on your own device.
-- **Sync settings, if you turn sync on**: your bucket endpoint, bucket name, access key ID, secret access key and sync passphrase. They are kept in your browser's local extension storage (`storage.local`) on that device and are never synced or sent anywhere except as described below.
+- **Your settings**, such as whether restored lists are kept. They are kept in the same place.
+
+TabStore doesn't send any of this anywhere. It makes no network requests of its own; the only pages it loads are the tabs you restore.
 
 ## Sync
 
-Sync is optional and off by default. When you turn it on, TabStore uploads your lists to **an S3-compatible bucket that you own and configure** (for example Cloudflare R2, AWS S3, Backblaze B2 or MinIO). Nothing is sent to us.
-
-Before upload, your lists are encrypted in the browser with AES-256-GCM, using a key derived from your passphrase with PBKDF2-SHA256. Your bucket provider sees only ciphertext and the object's size and timestamps. Your access keys are used only to sign requests to your bucket.
-
-Your bucket provider's own privacy policy applies to the bucket and its access logs.
+This version has no sync. If a later version adds it, it will be optional, and this policy will be updated before that version is published.
 
 ## What we don't do
 
@@ -30,7 +28,7 @@ Your bucket provider's own privacy policy applies to the bucket and its access l
 
 ## Removing your data
 
-Uninstalling TabStore deletes everything it stored in your browser. Synced data stays in your bucket until you delete it there.
+Uninstalling TabStore deletes everything it stored in your browser.
 
 ## Contact
 

@@ -2,23 +2,25 @@
 
 Copy these into the Chrome Web Store developer dashboard. The same text works for Firefox Add-ons (AMO) and Microsoft Edge Add-ons; differences are noted at the end.
 
+This is the listing for the local-only release. Sync isn't built yet, so nothing here mentions it; the text to add when it ships is in [When sync ships](#when-sync-ships).
+
 ## Store listing tab
 
 **Name:** TabStore (comes from `src/manifest.json`)
 
-**Summary** (132 characters max, from the manifest `description`):
+**Summary** (132 characters max, from the manifest `description`; `test/manifest.test.js` checks the length):
 
-> Save open tabs into lists and sync them, end-to-end encrypted, through your own S3-compatible bucket.
+> Save your open tabs into lists with one click and restore them later. Your lists stay in your browser.
 
 **Description:**
 
-> TabStore saves your open tabs into lists so you can close them and get them back later. It is free, open source and has no account, no servers and no tracking.
+> TabStore saves your open tabs into lists so you can close them and get them back later. It is free and open source, with no account, no servers and no tracking. Your lists are kept in your browser and never leave it.
 >
-> • Save every tab in a window as a list with one click, then restore one tab or the whole list.
-> • Rename, search and delete lists.
-> • Import and export lists as plain text, one `URL | title` per line.
-> • Optional sync between browsers through a bucket you own: Cloudflare R2, AWS S3, Backblaze B2, MinIO or any other S3-compatible storage.
-> • Lists are encrypted in your browser (AES-256-GCM, with a key derived from your passphrase) before they leave it, so the bucket provider sees only ciphertext.
+> • Click the TabStore button to save every tab in the window into a new list and close them. Pinned tabs stay open.
+> • Right-click the button to save the tabs from all windows, or to open TabStore without saving.
+> • Restore a whole list or a single tab. Restored tabs leave the list, unless you turn on "Keep lists after restoring".
+> • Rename, search and delete lists, and remove duplicate tabs from one list or from all of them.
+> • Export your lists as text and import them again, one "url | title" per line.
 >
 > Source code and issue tracker: https://github.com/SAUCE-2/tabstore
 
@@ -26,13 +28,16 @@ Copy these into the Chrome Web Store developer dashboard. The same text works fo
 
 **Language:** English (United Kingdom)
 
-**Graphic assets** (in this folder):
+**Graphic assets** (in this folder; regenerate with `npm run store-images`):
 
 | Asset | Size | File |
 | --- | --- | --- |
-| Store icon | 128×128 | `icon-128.png` |
+| Store icon | 128×128 | `icon-128.png` (a copy of `src/icons/icon-128.png`) |
+| Screenshots | 1280×800 | `screenshot-1-lists.png`, `screenshot-2-search.png`, `screenshot-3-settings.png`, `screenshot-4-dark.png` |
 | Small promo tile | 440×280 | `promo-440x280.png` |
-| Screenshots (1 to 5) | 1280×800 | To do: take them once the popup and settings pages exist |
+| Marquee promo tile (optional) | 1400×560 | `marquee-1400x560.png` |
+
+Screenshots and promo tiles are 24-bit PNGs with no alpha channel, as the store requires.
 
 **Official URL / homepage:** https://github.com/SAUCE-2/tabstore
 
@@ -42,24 +47,22 @@ Copy these into the Chrome Web Store developer dashboard. The same text works fo
 
 **Single purpose:**
 
-> Save open tabs into lists and restore them later, with optional encrypted sync of those lists through the user's own storage bucket.
+> Save open tabs into lists and restore them later.
 
-**Permission justifications.** Check these against `src/manifest.json` before submitting; drop any the manifest no longer asks for.
+**Permission justifications.** These match `src/manifest.json`; check again before submitting.
 
 | Permission | Justification |
 | --- | --- |
-| `tabs` | Reads the titles and URLs of open tabs so they can be saved into a list, and opens them again on restore. |
-| `storage` | Keeps the saved lists and the sync settings in the browser's extension storage. |
-| `unlimitedStorage` | Lists can grow past the default storage quota for people who save thousands of tabs. |
-| `alarms` | Runs the periodic background sync when the user has turned sync on. |
-| Host permission (`optional_host_permissions`) | **Requested at runtime, only for the bucket endpoint the user types into the settings page.** The extension signs S3 requests to that one endpoint itself, so the user's bucket needs no CORS rules. No other site is contacted and no page content is read. |
+| `tabs` | Reads the titles and URLs of open tabs so they can be saved into a list, closes the saved tabs, and opens them again on restore. |
+| `storage` | Keeps the saved lists and the settings in the browser's extension storage. |
+| `unlimitedStorage` | Extension storage is capped at 10 MB without it, and people who save thousands of tabs go past that. |
+| `contextMenus` | Adds "Open TabStore" and "Save tabs from all windows" to the right-click menu of the toolbar button. |
 
 **Remote code:** No, I am not using remote code. (All code ships in the package; there is no `eval` and nothing is loaded from the network.)
 
 **Data usage.** Tick what the extension handles, even though none of it reaches the developer:
 
 - [x] **Web history**: titles and URLs of the tabs the user chooses to save.
-- [x] **Authentication information**: the user's own bucket access keys and sync passphrase, kept in `storage.local` and used only to talk to their bucket.
 - Everything else: unticked.
 
 Then tick all three certifications:
@@ -90,3 +93,46 @@ Then tick all three certifications:
 - Same zip, name, description, icon and privacy policy URL.
 - Category: **Productivity**.
 - Store logo (300×300): `logo-300.png`.
+
+## When sync ships
+
+Don't use any of this until a release actually syncs. Then update the manifest `description`, this listing, `PRIVACY.md` and the promo tiles together, in the same PR.
+
+**Permissions sync adds:**
+
+| Permission | Justification |
+| --- | --- |
+| `alarms` | Runs the periodic background sync (every 15 minutes by default) when the user has turned sync on. |
+| Host permission (`optional_host_permissions`) | **Requested at runtime, only for the bucket endpoint the user types into the settings page.** The extension signs S3 requests to that one endpoint itself, so the user's bucket needs no CORS rules. No other site is contacted and no page content is read. |
+
+Decisions for the sync PR:
+
+- **Host access is optional and endpoint-only.** Declare `optional_host_permissions` (for example `"https://*/*"`) and call `permissions.request()` for the user's endpoint origin only, from the click that saves the sync settings. No `host_permissions` at install time, so installing still shows no "read and change your data" warning.
+- **The 15-minute sync runs on `alarms`, not `setTimeout`.** The background script is a service worker in Chromium and an event page in Firefox; both are shut down after about 30 seconds idle, which cancels any pending timer. An alarm survives that and wakes the background script. A short `setTimeout` is still fine for debouncing the sync after a change, because the change itself keeps the worker awake.
+
+**Summary:**
+
+> Save open tabs into lists and sync them, end-to-end encrypted, through your own S3-compatible bucket.
+
+**Description bullets to add:**
+
+> • Optional sync between browsers through a bucket you own: Cloudflare R2, AWS S3, Backblaze B2, MinIO or any other S3-compatible storage.
+> • Lists are encrypted in your browser (AES-256-GCM, with a key derived from your passphrase) before they leave it, so the bucket provider sees only ciphertext.
+
+Also change the last sentence of the first paragraph to "Your lists are kept in your browser, and only leave it encrypted, for a bucket you choose."
+
+**Single purpose:**
+
+> Save open tabs into lists and restore them later, with optional encrypted sync of those lists through the user's own storage bucket.
+
+**Data usage:** also tick **Authentication information** (the user's own bucket access keys and sync passphrase, kept in `storage.local` and used only to talk to their bucket).
+
+**`PRIVACY.md`:** replace the "Sync" section with:
+
+> Sync is optional and off by default. When you turn it on, TabStore uploads your lists to **an S3-compatible bucket that you own and configure** (for example Cloudflare R2, AWS S3, Backblaze B2 or MinIO). Nothing is sent to us.
+>
+> Before upload, your lists are encrypted in the browser with AES-256-GCM, using a key derived from your passphrase with PBKDF2-SHA256. Your bucket provider sees only ciphertext and the object's size and timestamps. Your access keys are used only to sign requests to your bucket.
+>
+> Your bucket provider's own privacy policy applies to the bucket and its access logs.
+
+and add the sync settings back under "What the extension stores": your bucket endpoint, bucket name, access key ID, secret access key and sync passphrase, kept in `storage.local` on that device and never synced or sent anywhere except to sign requests to your bucket.
