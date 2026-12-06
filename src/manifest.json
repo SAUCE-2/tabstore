@@ -13,7 +13,12 @@
     "tabs",
     "storage",
     "unlimitedStorage",
-    "contextMenus"
+    "contextMenus",
+    "alarms"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
   ],
   "action": {
     "default_title": "Save this window's tabs",

@@ -12,6 +12,7 @@ import {
   renameCollection,
 } from './lib/collections.js';
 import { api, getCollections, onStorageChanged, updateCollection, withAllCollections } from './lib/store.js';
+import { initSyncUi } from './lib/sync-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
 const collectionTemplate = $('#collection-template').content;
@@ -378,4 +379,5 @@ onStorageChanged(async (changes) => {
 });
 
 await refresh();
+await initSyncUi();
 document.documentElement.dataset.ready = 'true';
