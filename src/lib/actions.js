@@ -1,7 +1,7 @@
 // Everything that touches browser tabs. The background script and the TabStore page both call
 // these, and the browser tests call them directly where a real toolbar click isn't possible.
-import { excludeSite, newList, removeTabs, tabsInScope, tabsToSave } from './lists.js';
-import { api, getList, getSettings, putLists, updateList, updateSettings } from './store.js';
+import { excludeSite, newCollection, removeTabs, tabsInScope, tabsToSave } from './collections.js';
+import { api, getCollection, getSettings, putCollections, updateCollection, updateSettings } from './store.js';
 
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
 
@@ -17,17 +17,22 @@ export async function openPage(windowId) {
 
 // The page opens first, so the window still has a tab once the saved ones close.
 async function saveAndClose(windowId, tabs) {
-  const toSave = tabsToSave(tabs, pageUrl(), (await getSettings()).excludedSites);
+  const toSave = tabsToSave(tabs, api.runtime.getURL(''), (await getSettings()).excludedSites);
   await openPage(windowId);
   if (!toSave.length) return null;
-  const list = newList(toSave);
-  await putLists([list]);
+  const collection = newCollection(toSave);
+  await putCollections([collection]);
   await api.tabs.remove(toSave.map((t) => t.id));
-  return list;
+  return collection;
 }
 
 export async function saveWindow(windowId) {
   return saveAndClose(windowId, await api.tabs.query({ windowId }));
+}
+
+export async function saveAllWindows(windowId) {
+  const windows = await api.windows.getAll({ populate: true, windowTypes: ['normal'] });
+  return saveAndClose(windowId, windows.flatMap((w) => w.tabs));
 }
 
 // Saves part of a window, relative to `tab`: see tabsInScope for the scopes.
@@ -39,33 +44,42 @@ export async function excludeSiteOf(url) {
   await updateSettings((s) => ({ excludedSites: excludeSite(s.excludedSites, url) }));
 }
 
-export async function saveAllWindows(windowId) {
-  const windows = await api.windows.getAll({ populate: true, windowTypes: ['normal'] });
-  return saveAndClose(windowId, windows.flatMap((w) => w.tabs));
-}
-
-// Opens the tabs in order. A URL the browser refuses to open (about:newtab in Firefox, file:,
-// javascript:) is skipped and stays in the list, so nothing is lost. The tabs that opened leave
-// the list unless "Keep lists after restoring" is on.
-async function restoreTabs(listId, tabs, windowId) {
+// Opens the tabs in order and returns the browser tabs it opened. A URL the browser refuses to open
+// (about:newtab in Firefox, file:, javascript:) is skipped and stays in the collection, so nothing
+// is lost. The tabs that opened leave the collection unless "Keep collections after restoring" is on.
+async function restoreTabs(collectionId, tabs, windowId) {
   const opened = new Set();
+  const created = [];
   for (const tab of tabs) {
     try {
-      await api.tabs.create({ windowId, url: tab.url, active: false });
+      created.push(await api.tabs.create({ windowId, url: tab.url, active: false }));
       opened.add(tab.id);
     } catch {
-      // Refused by the browser: leave it in the list.
+      // Refused by the browser: leave it in the collection.
     }
   }
-  if (opened.size && !(await getSettings()).keepAfterRestore) await updateList(listId, (l) => removeTabs(l, opened));
+  if (opened.size && !(await getSettings()).keepAfterRestore) await updateCollection(collectionId, (c) => removeTabs(c, opened));
+  return created;
 }
 
-export async function restoreList(listId, windowId) {
-  const list = await getList(listId);
-  if (list) await restoreTabs(listId, list.tabs, windowId);
+export async function restoreCollection(collectionId, windowId) {
+  const collection = await getCollection(collectionId);
+  if (collection) await restoreTabs(collectionId, collection.tabs, windowId);
 }
 
-export async function openTab(listId, tabId, windowId) {
-  const tab = (await getList(listId))?.tabs.find((t) => t.id === tabId);
-  if (tab) await restoreTabs(listId, [tab], windowId);
+// The new window starts with the browser's new tab page, which closes once a tab has restored.
+export async function restoreCollectionInNewWindow(collectionId) {
+  const collection = await getCollection(collectionId);
+  if (!collection) return;
+  const { id, tabs } = await api.windows.create({ focused: true });
+  const [start] = tabs ?? (await api.tabs.query({ windowId: id }));
+  const [first] = await restoreTabs(collectionId, collection.tabs, id);
+  if (!first) return;
+  await api.tabs.update(first.id, { active: true });
+  await api.tabs.remove(start.id);
+}
+
+export async function openTab(collectionId, tabId, windowId) {
+  const tab = (await getCollection(collectionId))?.tabs.find((t) => t.id === tabId);
+  if (tab) await restoreTabs(collectionId, [tab], windowId);
 }

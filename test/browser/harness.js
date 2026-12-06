@@ -25,7 +25,7 @@ export async function launch() {
       : await puppeteer.launch({ browser: 'chrome', headless: true, pipe: true, enableExtensions: true });
   const id = await browser.installExtension(SRC);
   const origin = kind === 'firefox' ? `moz-extension://${FIREFOX_UUID}` : `chrome-extension://${id}`;
-  return { browser, id, pageUrl: `${origin}/tabstore.html` };
+  return { browser, id, pageUrl: `${origin}/tabstore.html`, optionsUrl: `${origin}/options.html` };
 }
 
 // A local site with one page per path, titled after the path, so saved titles are predictable.

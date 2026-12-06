@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const IMAGES = {
-  'screenshot-1-lists.png': [1280, 800],
+  'screenshot-1-collections.png': [1280, 800],
   'screenshot-2-search.png': [1280, 800],
   'screenshot-3-settings.png': [1280, 800],
   'screenshot-4-dark.png': [1280, 800],
