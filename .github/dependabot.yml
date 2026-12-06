@@ -3,10 +3,14 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
+    # Skip versions younger than a week: hijacked npm releases are usually pulled within days.
+    cooldown: { default-days: 7 }
     commit-message: { prefix: "chore(deps)" }
     groups:
       dev: { dependency-type: development }
+  # Actions are pinned to commit SHAs; Dependabot bumps the SHA and the version comment together.
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     commit-message: { prefix: "ci" }
