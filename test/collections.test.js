@@ -12,6 +12,11 @@ import {
   dedupeAll,
   exportText,
   importText,
+  clickSelection,
+  limitSelection,
+  pickTabs,
+  deleteTabs,
+  moveTabs,
 } from '../src/lib/collections.js';
 
 const EXTENSION = 'moz-extension://abc/';
@@ -121,4 +126,79 @@ test('import reads collections separated by blank lines, titles optional, and ro
   assert.deepEqual(collections[1].tabs.map(({ url, title }) => [url, title]), [['https://c.test/', 'C']]);
   assert.ok(collections[0].createdAt < collections[1].createdAt, 'import keeps the order of the text');
   assert.equal(exportText(importText(exportText(collections), { now: 1, id: ids })), exportText(collections));
+});
+
+const order = ['a', 'b', 'c', 'd', 'e'];
+const sel = (ids, anchor = null) => ({ selected: new Set(ids), anchor });
+const selectedIds = ({ selected }) => [...selected].sort();
+
+test('a plain click selects only that tab and makes it the anchor', () => {
+  const after = clickSelection(sel(['a', 'b'], 'a'), order, 'd');
+  assert.deepEqual(selectedIds(after), ['d']);
+  assert.equal(after.anchor, 'd');
+});
+
+test('Ctrl/Cmd+click toggles one tab and moves the anchor', () => {
+  let s = clickSelection(sel(['a'], 'a'), order, 'c', { toggle: true });
+  assert.deepEqual(selectedIds(s), ['a', 'c']);
+  assert.equal(s.anchor, 'c');
+  s = clickSelection(s, order, 'a', { toggle: true });
+  assert.deepEqual(selectedIds(s), ['c']);
+});
+
+test('Shift+click selects the range from the anchor, either way round, and keeps the anchor', () => {
+  assert.deepEqual(selectedIds(clickSelection(sel(['b', 'e'], 'b'), order, 'd', { range: true })), ['b', 'c', 'd']);
+  const up = clickSelection(sel(['d'], 'd'), order, 'b', { range: true });
+  assert.deepEqual(selectedIds(up), ['b', 'c', 'd']);
+  assert.equal(up.anchor, 'd');
+});
+
+test('Shift with toggle adds the range to the selection', () => {
+  assert.deepEqual(selectedIds(clickSelection(sel(['a', 'd'], 'd'), order, 'e', { range: true, toggle: true })), ['a', 'd', 'e']);
+});
+
+test('Shift+click with no anchor on screen acts like a plain click', () => {
+  assert.deepEqual(selectedIds(clickSelection(sel([], 'gone'), order, 'c', { range: true })), ['c']);
+});
+
+test('limiting a selection to the tabs on screen drops hidden tabs and a hidden anchor', () => {
+  const after = limitSelection(sel(['a', 'x', 'c'], 'x'), order);
+  assert.deepEqual(selectedIds(after), ['a', 'c']);
+  assert.equal(after.anchor, null);
+  assert.equal(limitSelection(sel(['a'], 'a'), order).anchor, 'a');
+});
+
+const pile = (cid, tabIds, createdAt = 1) => ({ id: cid, name: '', createdAt, updatedAt: createdAt, tabs: tabIds.map((t) => ({ id: t, url: `https://${t}.test/`, title: t })) });
+const tabIdsOf = (c) => c.tabs.map((t) => t.id);
+
+test('picking tabs keeps only collections that hold them, cut down to those tabs', () => {
+  const picked = pickTabs([pile('one', ['a', 'b']), pile('two', ['c']), pile('three', ['d', 'e'])], new Set(['b', 'd', 'e']));
+  assert.deepEqual(picked.map((c) => [c.id, tabIdsOf(c)]), [['one', ['b']], ['three', ['d', 'e']]]);
+});
+
+test('deleting tabs across collections changes the ones that hold them and deletes emptied ones', () => {
+  const { changed, deleted } = deleteTabs([pile('one', ['a', 'b']), pile('two', ['c']), pile('three', ['d'])], new Set(['a', 'c']), 5);
+  assert.deepEqual(changed.map((c) => [c.id, tabIdsOf(c), c.updatedAt]), [['one', ['b'], 5]]);
+  assert.deepEqual(deleted, ['two']);
+});
+
+test('moving tabs appends them to the target in order, leaves tabs already there, and deletes emptied sources', () => {
+  const collections = [pile('one', ['a', 'b']), pile('two', ['c', 'd']), pile('three', ['e'])];
+  const { changed, deleted } = moveTabs(collections, new Set(['b', 'c', 'e']), 'two', { now: 9 });
+  assert.deepEqual(changed.map((c) => [c.id, tabIdsOf(c)]), [['one', ['a']], ['two', ['c', 'd', 'b', 'e']]]);
+  assert.equal(changed[1].updatedAt, 9);
+  assert.deepEqual(deleted, ['three']);
+});
+
+test('moving tabs into a new collection keeps their ids and order', () => {
+  const { changed, deleted } = moveTabs([pile('one', ['a', 'b']), pile('two', ['c'])], new Set(['b', 'c']), null, { now: 7, id: () => 'new' });
+  assert.deepEqual(changed.map((c) => [c.id, tabIdsOf(c)]), [['one', ['a']], ['new', ['b', 'c']]]);
+  assert.equal(changed[1].createdAt, 7);
+  assert.deepEqual(deleted, ['two']);
+});
+
+test('moving nothing, or into a collection that is gone, changes nothing', () => {
+  const collections = [pile('one', ['a']), pile('two', ['b'])];
+  assert.deepEqual(moveTabs(collections, new Set(['b']), 'two'), { changed: [], deleted: [] });
+  assert.deepEqual(moveTabs(collections, new Set(['a']), 'gone'), { changed: [], deleted: [] });
 });

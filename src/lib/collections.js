@@ -107,3 +107,59 @@ export function importText(text, { now = Date.now(), id = randomId } = {}) {
       ),
     );
 }
+
+// Selecting saved tabs on the TabStore page. A selection is { selected: Set of tab ids, anchor },
+// and `order` is the ids of the tabs on screen, top to bottom, across every collection shown.
+// A plain click selects only that tab, `toggle` (Ctrl/Cmd+click, or the checkbox) adds or removes
+// it, and `range` (Shift+click) selects from the anchor, the last tab clicked without Shift, to it.
+// A range with toggle adds to the selection; without, it replaces it.
+export function clickSelection({ selected, anchor }, order, id, { range = false, toggle = false } = {}) {
+  if (range && order.includes(anchor) && order.includes(id)) {
+    const [from, to] = [order.indexOf(anchor), order.indexOf(id)].sort((a, b) => a - b);
+    const span = order.slice(from, to + 1);
+    return { selected: new Set(toggle ? [...selected, ...span] : span), anchor };
+  }
+  if (!toggle) return { selected: new Set([id]), anchor: id };
+  const next = new Set(selected);
+  if (!next.delete(id)) next.add(id);
+  return { selected: next, anchor: id };
+}
+
+// Only tabs on screen stay selected, so an action never touches a tab the user can't see.
+export function limitSelection({ selected, anchor }, order) {
+  const shown = new Set(order);
+  return { selected: new Set([...selected].filter((id) => shown.has(id))), anchor: shown.has(anchor) ? anchor : null };
+}
+
+// The collections that hold any of the tabs, each cut down to those tabs.
+export function pickTabs(collections, tabIds) {
+  return collections.map((c) => ({ ...c, tabs: c.tabs.filter((t) => tabIds.has(t.id)) })).filter((c) => c.tabs.length);
+}
+
+// Removes the tabs from every collection, in the { changed, deleted } shape withAllCollections
+// takes. Collections left empty are deleted.
+export function deleteTabs(collections, tabIds, now = Date.now()) {
+  const changed = [];
+  const deleted = [];
+  for (const collection of collections) {
+    if (!collection.tabs.some((t) => tabIds.has(t.id))) continue;
+    const after = removeTabs(collection, tabIds, now);
+    if (after.tabs.length) changed.push(after);
+    else deleted.push(collection.id);
+  }
+  return { changed, deleted };
+}
+
+// Moves the tabs to the end of collection `targetId`, in the order of `collections`, or into a new
+// collection when `targetId` is null. Tabs already in the target stay where they are. Collections
+// left empty are deleted.
+export function moveTabs(collections, tabIds, targetId, { now = Date.now(), id = randomId } = {}) {
+  const target = collections.find((c) => c.id === targetId);
+  if (targetId !== null && !target) return { changed: [], deleted: [] };
+  const sources = collections.filter((c) => c.id !== targetId);
+  const moving = pickTabs(sources, tabIds).flatMap((c) => c.tabs);
+  if (!moving.length) return { changed: [], deleted: [] };
+  const { changed, deleted } = deleteTabs(sources, tabIds, now);
+  const into = target ? { ...target, tabs: [...target.tabs, ...moving], updatedAt: now } : { ...newCollection([], { now, id }), tabs: moving };
+  return { changed: [...changed, into], deleted };
+}

@@ -1,12 +1,25 @@
-import { openTab, restoreCollection, restoreCollectionInNewWindow } from './lib/actions.js';
-import { dedupeAll, dedupeCollection, exportText, removeTab, renameCollection } from './lib/collections.js';
+import { openTabs, restoreCollection, restoreCollectionInNewWindow } from './lib/actions.js';
+import {
+  clickSelection,
+  dedupeAll,
+  dedupeCollection,
+  deleteTabs,
+  exportText,
+  limitSelection,
+  moveTabs,
+  pickTabs,
+  removeTab,
+  renameCollection,
+} from './lib/collections.js';
 import { api, getCollections, onStorageChanged, updateCollection, withAllCollections } from './lib/store.js';
 
 const $ = (selector) => document.querySelector(selector);
 const collectionTemplate = $('#collection-template').content;
 const tabTemplate = $('#tab-template').content;
 const nodeTemplate = $('#node-template').content;
+const moveItemTemplate = $('#move-item-template').content;
 const menu = $('#more-menu');
+const moveMenu = $('#move-menu');
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const windowId = async () => (await api.windows.getCurrent()).id;
@@ -18,6 +31,40 @@ let collections = [];
 let selectedId = location.hash.slice(1);
 
 const selected = () => collections.find((c) => c.id === selectedId);
+
+// The tabs picked with the checkboxes or Ctrl/Cmd/Shift+click, which the selection bar acts on.
+// Not to be confused with the selected collection above. Only tabs on screen stay picked, so while
+// searching it can span several collections, and changing the search drops the tabs it hides.
+let picked = { selected: new Set(), anchor: null };
+// The selection bar's Delete takes two clicks, like the More menu's.
+let deleteArmed = false;
+const shownTabIds = () => [...document.querySelectorAll('.tabs li')].map((li) => li.dataset.id);
+const pickedCollections = () => pickTabs(collections, picked.selected);
+
+function pick(next) {
+  const same = next.selected.size === picked.selected.size && [...next.selected].every((id) => picked.selected.has(id));
+  if (!same) deleteArmed = false;
+  picked = next;
+  paintPicked();
+}
+
+const clearPicked = () => pick({ selected: new Set(), anchor: null });
+
+function paintPicked() {
+  for (const li of document.querySelectorAll('.tabs li')) {
+    const on = picked.selected.has(li.dataset.id);
+    li.classList.toggle('picked', on);
+    li.querySelector('.pick').checked = on;
+  }
+  const count = picked.selected.size;
+  $('#selection-bar').hidden = !count;
+  for (const button of ['#restore', '#more', '#dedupe-all']) $(button).hidden = count > 0;
+  $('#selection-count').textContent = `${count} selected`;
+  $('#delete-selected .label').textContent = deleteArmed ? 'Confirm delete' : 'Delete';
+  $('#delete-selected').toggleAttribute('data-armed', deleteArmed);
+  if (count) menu.hidePopover();
+  else moveMenu.hidePopover();
+}
 
 function select(id) {
   setSelected(id);
@@ -47,6 +94,7 @@ function collectionSection(collection, tabs) {
       const link = li.querySelector('.open');
       link.href = tab.url;
       link.textContent = tab.title || tab.url;
+      li.querySelector('.pick').setAttribute('aria-label', `Select ${link.textContent}`);
       li.querySelector('.url').textContent = tab.url;
       return li;
     }),
@@ -79,6 +127,9 @@ function render() {
   $('#restore').disabled = $('#more').disabled = !actionable;
   if (!actionable || menu.dataset.target !== selectedId) menu.hidePopover();
   if (focusedNode) $(`.node[data-id="${focusedNode}"]`)?.focus();
+  // Its list of collections would be out of date.
+  moveMenu.hidePopover();
+  pick(limitSelection(picked, shownTabIds()));
 
   if (editing) {
     const input = $(`.collection[data-id="${editing.id}"] .name`);
@@ -120,16 +171,112 @@ $('#tree').addEventListener('click', (event) => {
   select(button.dataset.id);
 });
 
+// A click on a tab's title opens it. Its checkbox toggles it; anywhere else on the row picks it, with
+// Ctrl/Cmd to toggle and Shift for a range, the same on the title.
 $('#collections').addEventListener('click', async (event) => {
   // closest(), because a click on a button's icon lands on the <svg> inside it.
-  const target = event.target.closest('a, button');
-  if (!target) return;
-  if (target.matches('.open')) {
-    event.preventDefault();
-    await openTab(collectionId(target), target.closest('li').dataset.id, await windowId());
-  } else if (target.matches('.remove')) {
-    await updateCollection(collectionId(target), (c) => removeTab(c, target.closest('li').dataset.id));
+  const target = event.target.closest('a, button, input');
+  const row = event.target.closest('.tabs li');
+  if (!row) return;
+  if (target?.matches('.remove')) {
+    await updateCollection(collectionId(target), (c) => removeTab(c, row.dataset.id));
+    return;
   }
+  const toggle = event.ctrlKey || event.metaKey;
+  const range = event.shiftKey;
+  const checkbox = Boolean(target?.matches('.pick'));
+  // The checkbox ticks itself; preventing that would undo the tick paintPicked() makes.
+  if (!checkbox) event.preventDefault();
+  if (target?.matches('.open') && !toggle && !range) {
+    await openTabs(collectionId(target), new Set([row.dataset.id]), await windowId());
+    return;
+  }
+  pick(clickSelection(picked, shownTabIds(), row.dataset.id, { range, toggle: toggle || checkbox }));
+});
+
+// Shift+click would otherwise select the text between the two clicks.
+$('#collections').addEventListener('mousedown', (event) => {
+  if (event.shiftKey && event.target.closest('.tabs li')) event.preventDefault();
+});
+
+// Esc clears the picked tabs and Ctrl/Cmd+A picks every tab on screen, except while typing.
+addEventListener('keydown', (event) => {
+  if (event.target.matches?.('input:not(.pick), textarea')) return;
+  if (event.key === 'Escape' && picked.selected.size && !document.querySelector(':popover-open')) {
+    clearPicked();
+  } else if (event.key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+    const order = shownTabIds();
+    if (!order.length) return;
+    event.preventDefault();
+    pick({ selected: new Set(order), anchor: picked.anchor });
+  }
+});
+
+$('#clear-selection').addEventListener('click', clearPicked);
+
+// Opened tabs leave their collections unless "Keep collections after restoring" is on.
+$('#open-selected').addEventListener('click', async () => {
+  const groups = pickedCollections();
+  const win = await windowId();
+  clearPicked();
+  for (const c of groups) await openTabs(c.id, new Set(c.tabs.map((t) => t.id)), win);
+});
+
+$('#copy-selected').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(exportText(pickedCollections()));
+    showStatus(`Copied ${plural(picked.selected.size, 'link')}.`);
+  } catch {
+    showStatus('Couldn’t copy to the clipboard.');
+  }
+});
+
+$('#delete-selected').addEventListener('click', async () => {
+  if (!deleteArmed) {
+    deleteArmed = true;
+    paintPicked();
+    return;
+  }
+  const ids = picked.selected;
+  clearPicked();
+  await withAllCollections((all) => deleteTabs(all, ids));
+  showStatus(`Deleted ${plural(ids.size, 'tab')}.`);
+});
+
+// Lists "New collection" and every collection. One that already holds every picked tab is disabled.
+moveMenu.addEventListener('beforetoggle', (event) => {
+  if (event.newState !== 'open') return;
+  placeUnder(moveMenu, $('#move-selected'));
+  const item = (text, icon) => {
+    const button = moveItemTemplate.cloneNode(true).firstElementChild;
+    button.querySelector('use').setAttribute('href', `#${icon}`);
+    button.querySelector('.label').textContent = text;
+    return button;
+  };
+  const fresh = item('New collection', 'i-plus');
+  fresh.dataset.target = '';
+  const targets = collections.map((c) => {
+    const button = item(label(c), 'i-move');
+    button.dataset.target = c.id;
+    button.disabled = [...picked.selected].every((id) => c.tabs.some((t) => t.id === id));
+    return button;
+  });
+  moveMenu.replaceChildren(fresh, document.createElement('hr'), ...targets);
+});
+
+moveMenu.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-target]');
+  if (!button || button.disabled) return;
+  const targetId = button.dataset.target || null;
+  const target = targetId && collections.find((c) => c.id === targetId);
+  if (targetId && !target) return;
+  const name = target ? label(target) : 'a new collection';
+  const ids = picked.selected;
+  const moved = pickTabs(collections.filter((c) => c.id !== targetId), ids).reduce((n, c) => n + c.tabs.length, 0);
+  moveMenu.hidePopover();
+  clearPicked();
+  await withAllCollections((all) => moveTabs(all, ids, targetId));
+  showStatus(`Moved ${plural(moved, 'tab')} to ${name}.`);
 });
 
 const rename = (input) => updateCollection(collectionId(input), (c) => renameCollection(c, input.value));
@@ -152,17 +299,28 @@ $('#dedupe-all').addEventListener('click', () => withAllCollections((all) => ded
 
 $('#options').addEventListener('click', () => api.runtime.openOptionsPage());
 
-// The menu is a popover in the top layer, so it is placed under the More button by hand. It
-// remembers the collection it opened for and closes if the selection changes under it.
+// Menus are popovers in the top layer, so each is placed under its button by hand.
+function placeUnder(popover, button) {
+  const box = button.getBoundingClientRect();
+  popover.style.top = `${box.bottom + 4}px`;
+  popover.style.maxHeight = `${innerHeight - box.bottom - 12}px`;
+  // Align right edges unless that would push a narrow-screen menu off the left edge.
+  if (box.right >= Math.min(innerWidth - 8, 240)) {
+    popover.style.left = '';
+    popover.style.right = `${Math.max(8, innerWidth - box.right)}px`;
+  } else {
+    popover.style.right = '';
+    popover.style.left = `${Math.max(8, box.left)}px`;
+  }
+}
+
+// The More menu remembers the collection it opened for and closes if the selection changes under it.
 const deleteItem = menu.querySelector('[data-action="delete"]');
 // Placed before it shows, so it never flashes in the wrong spot.
 menu.addEventListener('beforetoggle', (event) => {
   if (event.newState !== 'open') return;
   menu.dataset.target = selectedId;
-  const button = $('#more').getBoundingClientRect();
-  menu.style.top = `${button.bottom + 4}px`;
-  menu.style.maxHeight = `${innerHeight - button.bottom - 12}px`;
-  menu.style.right = `${Math.max(8, innerWidth - button.right)}px`;
+  placeUnder(menu, $('#more'));
 });
 menu.addEventListener('toggle', (event) => {
   if (event.newState === 'closed') {
@@ -208,7 +366,10 @@ menu.addEventListener('click', (event) => {
 });
 
 // Its position is fixed at opening, so a resize would leave it in the wrong place.
-addEventListener('resize', () => menu.hidePopover());
+addEventListener('resize', () => {
+  menu.hidePopover();
+  moveMenu.hidePopover();
+});
 
 addEventListener('hashchange', () => select(location.hash.slice(1)));
 

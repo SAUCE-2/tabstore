@@ -79,7 +79,8 @@ export async function restoreCollectionInNewWindow(collectionId) {
   await api.tabs.remove(start.id);
 }
 
-export async function openTab(collectionId, tabId, windowId) {
-  const tab = (await getCollection(collectionId))?.tabs.find((t) => t.id === tabId);
-  if (tab) await restoreTabs(collectionId, [tab], windowId);
+// Opens some of a collection's tabs, in the collection's order.
+export async function openTabs(collectionId, tabIds, windowId) {
+  const tabs = (await getCollection(collectionId))?.tabs.filter((t) => tabIds.has(t.id)) ?? [];
+  if (tabs.length) await restoreTabs(collectionId, tabs, windowId);
 }
