@@ -1,4 +1,12 @@
-import { openTabs, restoreCollection, restoreCollectionInNewWindow, saveOpenTab } from './lib/actions.js';
+import {
+  isFirefox,
+  openTabs,
+  privateWindowNeedsPermission,
+  restoreCollection,
+  restoreCollectionInNewWindow,
+  restoreCollectionInPrivateWindow,
+  saveOpenTab,
+} from './lib/actions.js';
 import {
   buildTree,
   clickSelection,
@@ -335,10 +343,28 @@ function scheduleOpenTabs() {
   scheduleOpenTabs.timer = setTimeout(renderOpenTabs, 100);
 }
 
-function showStatus(text) {
+function showStatus(text, ms = 4000) {
   $('#status').textContent = text;
   clearTimeout(showStatus.timer);
-  showStatus.timer = setTimeout(() => ($('#status').textContent = ''), 4000);
+  showStatus.timer = setTimeout(() => ($('#status').textContent = ''), ms);
+}
+
+const [aPrivateWindow, privateWindow] = isFirefox ? ['a private window', 'private window'] : ['an incognito window', 'incognito window'];
+menu.querySelector('[data-action="restore-private-window"] .label').textContent = `Restore in a new ${privateWindow}`;
+
+async function restoreInPrivateWindow(id) {
+  if (await privateWindowNeedsPermission()) {
+    showStatus('To restore in a private window, allow TabStore to run in private windows: open Add-ons and themes, choose TabStore and set “Run in Private Windows” to Allow.', 15_000);
+    return;
+  }
+  try {
+    const opened = await restoreCollectionInPrivateWindow(id);
+    if (opened === null) return;
+    const stay = opened === 1 ? 'It stays' : 'They stay';
+    showStatus(opened ? `Opened ${plural(opened, 'tab')} in ${aPrivateWindow}. ${stay} in this collection.` : `None of these tabs can open in ${aPrivateWindow}.`);
+  } catch (error) {
+    showStatus(`Couldn’t open ${aPrivateWindow}: ${error.message}`, 10_000);
+  }
 }
 
 // The collection or folder a control in the main pane belongs to.
@@ -842,6 +868,7 @@ moveDialog.addEventListener('close', async () => {
 const menuActions = {
   'restore-here': async (id) => restoreCollection(id, await windowId()),
   'restore-new-window': (id) => restoreCollectionInNewWindow(id),
+  'restore-private-window': restoreInPrivateWindow,
   copy: async () => {
     const collection = selected();
     try {
