@@ -2,7 +2,7 @@
   "name": "tabstore",
   "version": "0.0.0",
   "private": true,
-  "description": "Save open tabs into lists and sync them, end-to-end encrypted, through your own S3-compatible bucket.",
+  "description": "Save your open tabs into lists with one click and restore them later. Your lists stay in your browser.",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "engines": {
@@ -15,7 +15,8 @@
     "build": "web-ext build --source-dir src --artifacts-dir dist --overwrite-dest",
     "icons": "node scripts/icons.js",
     "start:firefox": "web-ext run --source-dir src --target firefox-desktop",
-    "start:chrome": "web-ext run --source-dir src --target chromium"
+    "start:chrome": "web-ext run --source-dir src --target chromium",
+    "store-images": "node scripts/store-images.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

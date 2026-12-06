@@ -14,3 +14,8 @@ test('manifest declares a background entry for both browsers', async () => {
   assert.ok(background.service_worker, 'Chromium needs service_worker');
   assert.deepEqual(background.scripts, [background.service_worker], 'Firefox needs scripts');
 });
+
+test('manifest description fits the 132-character store summary', async () => {
+  const { description } = await read('../src/manifest.json');
+  assert.ok(description.length <= 132, `${description.length} characters`);
+});

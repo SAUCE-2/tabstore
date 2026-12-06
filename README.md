@@ -18,6 +18,7 @@ npm test                # unit tests (node:test)
 npm run test:browser    # the real extension in a real browser, through Puppeteer
 npm run build           # dist/tabstore-<version>.zip, the same zip for both stores
 npm run icons           # re-render the PNG icons after changing src/icons/icon.svg
+npm run store-images    # re-render the store screenshots and promo tiles in store/
 ```
 
 `npm run test:browser` uses Chromium by default. Install it once with `npx puppeteer browsers install chrome`. For Firefox, install a build (`npx puppeteer browsers install firefox@stable`) and run with `TABSTORE_BROWSER=firefox FIREFOX_PATH=<path it printed>`. CI runs Chromium, Firefox 140 (the minimum the manifest allows) and Firefox stable.
