@@ -3,6 +3,7 @@
 import { excludeSiteOf, openPage, saveAllWindows, saveTabs, saveWindow } from './lib/actions.js';
 import * as omnibox from './lib/omnibox.js';
 import { api } from './lib/store.js';
+import { initBackgroundSync } from './lib/sync.js';
 
 api.action.onClicked.addListener((tab) => saveWindow(tab.windowId));
 
@@ -50,3 +51,5 @@ if (api.omnibox) {
   api.omnibox.onInputChanged.addListener(async (text, suggest) => suggest(await omnibox.suggestions(text)));
   api.omnibox.onInputEntered.addListener((text, disposition) => omnibox.enter(text, disposition));
 }
+
+initBackgroundSync();

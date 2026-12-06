@@ -280,6 +280,51 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     );
   });
 
+  test('"Restore in a new incognito window" opens the web pages privately and keeps the collection (Chromium)', { skip: kind === 'firefox' }, async (t) => {
+    const { browser, control, site } = await setup(t);
+    await seed(control, `${site.url('a')} | a\n${site.url('b')} | b\nfile:///etc/hosts | hosts\n`);
+    await control.waitForSelector('.collection');
+    assert.equal(await control.$eval('[data-action="restore-private-window"]', (el) => el.textContent), 'Restore in a new incognito window');
+    await menu(control, 'restore-private-window');
+    await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'Opened 2 tabs in an incognito window. They stay in this collection.');
+    // Chromium hides the window from an extension that isn't allowed in incognito, so look from
+    // outside, through CDP: Puppeteer files the incognito pages under its default context, but CDP
+    // gives them the incognito profile's own browserContextId.
+    const cdp = await browser.target().createCDPSession();
+    const privatePages = async () => {
+      const { targetInfos } = await cdp.send('Target.getTargets');
+      const regular = targetInfos.find((x) => x.url === control.url()).browserContextId;
+      return targetInfos.filter((x) => x.type === 'page' && x.browserContextId !== regular).map((x) => x.url);
+    };
+    await until(async () => {
+      const urls = await privatePages();
+      return [site.url('a'), site.url('b')].every((url) => urls.includes(url));
+    }, 'both pages in an incognito window');
+    assert.equal((await privatePages()).includes('file:///etc/hosts'), false, 'only web pages open');
+    assert.equal((await collectionsOf(control))[0].tabs.length, 3);
+  });
+
+  test('"Restore in a new incognito window" says so when a collection has no web pages (Chromium)', { skip: kind === 'firefox' }, async (t) => {
+    const { control } = await setup(t);
+    await seed(control, 'file:///etc/hosts | hosts\n');
+    await control.waitForSelector('.collection');
+    await menu(control, 'restore-private-window');
+    await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'None of these tabs can open in an incognito window.');
+  });
+
+  test('"Restore in a new private window" explains how to allow private windows (Firefox)', { skip: kind !== 'firefox' }, async (t) => {
+    const { control, site } = await setup(t);
+    await seed(control, `${site.url('a')} | a\n`);
+    await control.waitForSelector('.collection');
+    assert.equal(await control.$eval('[data-action="restore-private-window"]', (el) => el.textContent), 'Restore in a new private window');
+    const windows = async () => (await inExtension(control, ({ api }) => api.windows.getAll())).length;
+    const before = await windows();
+    await menu(control, 'restore-private-window');
+    await until(async () => (await control.$eval('#status', (el) => el.textContent)).includes('“Run in Private Windows” to Allow'));
+    assert.equal(await windows(), before);
+    assert.equal((await collectionsOf(control))[0].tabs.length, 1);
+  });
+
   test('"Copy links" copies the collection as "url | title" lines', async (t) => {
     const { control } = await setup(t);
     await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\n');
@@ -574,5 +619,107 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await until(async () => (await page.$eval('#search', (el) => el.value).catch(() => '')) === 'apple');
     assert.deepEqual(await shown(page), [['apple']]);
     assert.equal((await windowState(control, win)).tabs.length, 2);
+  });
+
+  const menuItem = (page, action) =>
+    page.$eval(`#more-menu [data-action="${action}"]`, (el) => ({ text: el.textContent, disabled: el.disabled }));
+
+  test('a locked collection keeps its tabs when restored, and can\'t be renamed, changed or deleted until unlocked', async (t) => {
+    const { control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('a'), site.url('a')]));
+    await focus(control);
+    await control.waitForSelector('.collection');
+    const [before] = await collectionsOf(control);
+
+    await menu(control, 'lock');
+    await until(async () => (await collectionsOf(control))[0].locked === true);
+    assert.ok((await collectionsOf(control))[0].updatedAt > before.updatedAt, 'locking bumps updatedAt');
+    await control.waitForSelector('.collection.locked .locked-badge:not([hidden])');
+    assert.equal(await control.$eval('.collection .name', (el) => el.readOnly), true);
+    assert.equal(await control.$$eval('.collection .remove', (els) => els.length), 0, 'no tab delete buttons');
+    assert.equal(await control.$eval('#tree .node .lock', (el) => el.hasAttribute('hidden')), false, 'the sidebar shows the lock');
+
+    await control.click('#more');
+    await control.waitForSelector('#more-menu:popover-open');
+    assert.deepEqual(await menuItem(control, 'lock'), { text: 'Unlock', disabled: false });
+    for (const action of ['rename', 'dedupe', 'delete']) assert.equal((await menuItem(control, action)).disabled, true, action);
+    await control.click('#more-menu [data-action="delete"]');
+    assert.equal((await menuItem(control, 'delete')).text, 'Delete', 'a disabled delete never arms');
+    await control.keyboard.press('Escape');
+
+    const tabCount = async () => (await windowState(control, await controlWindow(control))).tabs.length;
+    const open = await tabCount();
+    await control.click('#restore');
+    await control.click('.collection .open');
+    await until(async () => (await tabCount()) === open + 3);
+    assert.equal((await collectionsOf(control))[0].tabs.length, 2, 'restoring and opening keep every tab');
+
+    await menu(control, 'lock');
+    await until(async () => (await collectionsOf(control))[0].locked === false);
+    await control.waitForSelector('.collection .remove');
+    await menu(control, 'delete');
+    await control.click('#more-menu [data-action="delete"]');
+    await until(async () => (await collectionsOf(control)).length === 0);
+  });
+
+  test('a starred collection moves to the top of the sidebar with a star, and back when unstarred', async (t) => {
+    const { control } = await setup(t);
+    await seed(control, 'https://a.test/ | A\n\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n');
+    await until(async () => (await tree(control)).length === 3);
+    const counts = () => control.$$eval('#tree .node', (els) => els.map((el) => [el.textContent, !el.querySelector('.star').hasAttribute('hidden')]));
+    await control.click('#tree li:nth-child(3) .node');
+    assert.deepEqual(await shown(control), [['A']]);
+
+    await menu(control, 'star');
+    await until(async () => (await counts())[0][1]);
+    assert.equal((await tree(control)).length, 3);
+    assert.equal(await control.$eval('#tree li:first-child', (el) => el.getAttribute('aria-selected')), 'true', 'it stays selected');
+    assert.equal((await collectionsOf(control)).find((c) => c.tabs[0].title === 'A').starred, true);
+    await control.click('#more');
+    await control.waitForSelector('#more-menu:popover-open');
+    assert.equal((await menuItem(control, 'star')).text, 'Unstar');
+    await control.click('#more-menu [data-action="star"]');
+    await until(async () => !(await counts()).some(([, starred]) => starred));
+    assert.equal(await control.$eval('#tree li:nth-child(3)', (el) => el.getAttribute('aria-selected')), 'true', 'back in date order');
+  });
+
+  test('queued Lock clicks stay locked, and unlocking mid-restore still keeps the locked collection', async (t) => {
+    const { control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('a'), site.url('b'), site.url('c')]));
+    await focus(control);
+    await control.waitForSelector('.collection');
+
+    await control.click('#more');
+    await control.waitForSelector('#more-menu:popover-open');
+    await control.evaluate(() => {
+      const item = document.querySelector('#more-menu [data-action="lock"]');
+      item.click();
+      item.click();
+    });
+    await until(async () => (await collectionsOf(control))[0].locked === true);
+    // Wait for every queued collection write to finish before checking the final state.
+    await control.evaluate(() => navigator.locks.request('tabstore-collections', () => {}));
+    assert.equal((await collectionsOf(control))[0].locked, true, 'two clicks labelled Lock leave it locked');
+
+    const winId = await controlWindow(control);
+    const [{ id }] = await collectionsOf(control);
+    await inExtension(
+      control,
+      async ({ actions, api, store }, { collectionId, targetWindow }) => {
+        const { setLocked } = await import('/lib/collections.js');
+        let unlocked;
+        const onCreated = () => {
+          api.tabs.onCreated.removeListener(onCreated);
+          unlocked = store.updateCollection(collectionId, (c) => setLocked(c, false));
+        };
+        api.tabs.onCreated.addListener(onCreated);
+        await actions.restoreCollection(collectionId, targetWindow);
+        await unlocked;
+      },
+      { collectionId: id, targetWindow: winId },
+    );
+    const [after] = await collectionsOf(control);
+    assert.equal(after.locked, false);
+    assert.equal(after.tabs.length, 3, 'restoring a locked collection keeps its tabs even if unlocked mid-restore');
   });
 });
