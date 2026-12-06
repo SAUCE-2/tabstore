@@ -25,6 +25,10 @@ import {
   folderPath,
   buildTree,
   flattenFolders,
+  matchesQuery,
+  findTabs,
+  findTabByUrl,
+  omniboxDescription,
 } from '../src/lib/collections.js';
 
 const EXTENSION = 'moz-extension://abc/';
@@ -274,4 +278,41 @@ test('deleting a folder moves what was in it up to its parent', () => {
   assert.deepEqual(changedFolders.map((f) => [f.id, f.parentId, f.updatedAt]), [['c', 'a', 9]]);
   const top = deleteFolder(folders, collections, 'a', 9);
   assert.deepEqual([top.changed[0].folderId, top.changedFolders[0].parentId], [null, null]);
+});
+
+test('search matches when every word of the query is in the title or URL, ignoring case', () => {
+  const saved = { url: 'https://docs.test/omnibox', title: 'Address Bar API' };
+  assert.ok(matchesQuery(saved, ''), 'an empty query matches everything');
+  assert.ok(matchesQuery(saved, '  bar  '));
+  assert.ok(matchesQuery(saved, 'OMNIBOX address'), 'words can match in the URL and the title');
+  assert.ok(!matchesQuery(saved, 'address tabs'), 'every word has to match');
+  assert.ok(!matchesQuery(saved, 'bar api zzz'));
+});
+
+test('finding tabs searches the newest collection first, keeps one tab per URL and stops at the limit', () => {
+  const older = { ...newCollection([tab('https://a.test/1'), tab('https://a.test/2')], { now: 1, id: ids }) };
+  const newer = { ...newCollection([tab('https://a.test/2'), tab('https://b.test/')], { now: 2, id: ids }) };
+  const found = findTabs([older, newer], 'test');
+  assert.deepEqual(found.map(({ tab }) => tab.url), ['https://a.test/2', 'https://b.test/', 'https://a.test/1']);
+  assert.equal(found[0].collection, newer, 'a duplicate URL comes from the newest collection');
+  assert.deepEqual(findTabs([older, newer], 'a.test').map(({ tab }) => tab.url), ['https://a.test/2', 'https://a.test/1']);
+  assert.equal(findTabs([older, newer], 'test', 2).length, 2);
+  assert.deepEqual(findTabs([older, newer], 'nothing'), []);
+});
+
+test('finding a tab by URL takes exact matches only, from the newest collection', () => {
+  const older = newCollection([tab('https://a.test/')], { now: 1, id: ids });
+  const newer = newCollection([tab('https://a.test/')], { now: 2, id: ids });
+  assert.equal(findTabByUrl([older, newer], 'https://a.test/').collection, newer);
+  assert.equal(findTabByUrl([older, newer], 'https://a.test'), undefined);
+});
+
+test('address bar suggestions are XML for Chromium and plain text for Firefox', () => {
+  const saved = { url: 'https://a.test/?x=1&y=2', title: 'Tom & Jerry <3' };
+  assert.equal(
+    omniboxDescription(saved, { markup: true }),
+    'Tom &amp; Jerry &lt;3 <dim>-</dim> <url>https://a.test/?x=1&amp;y=2</url>',
+  );
+  assert.equal(omniboxDescription(saved, { markup: false }), 'Tom & Jerry <3 - https://a.test/?x=1&y=2');
+  assert.equal(omniboxDescription({ url: 'https://a.test/', title: '' }, { markup: false }), 'https://a.test/ - https://a.test/');
 });

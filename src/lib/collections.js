@@ -49,6 +49,45 @@ export function tabsInScope(scope, tabs, tab) {
   return [...tabs].sort((a, b) => a.index - b.index).filter((t) => SCOPES[scope](t, tab));
 }
 
+// Search, shared by the TabStore page and the address bar: a tab matches when every word of the
+// query appears in its title or URL, ignoring case. An empty query matches every tab.
+export function matchesQuery(tab, query) {
+  const text = `${tab.title}\n${tab.url}`.toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
+}
+
+const byNewest = (collections) => [...collections].sort((a, b) => b.createdAt - a.createdAt);
+
+// Saved tabs that match, as { collection, tab }, newest collection first, one per URL, at most `limit`.
+export function findTabs(collections, query, limit = Infinity) {
+  const found = new Map();
+  for (const collection of byNewest(collections)) {
+    for (const tab of collection.tabs) {
+      if (found.size >= limit) return [...found.values()];
+      if (!found.has(tab.url) && matchesQuery(tab, query)) found.set(tab.url, { collection, tab });
+    }
+  }
+  return [...found.values()];
+}
+
+// The saved tab with exactly this URL, as { collection, tab }, from the newest collection that has one.
+export function findTabByUrl(collections, url) {
+  for (const collection of byNewest(collections)) {
+    const tab = collection.tabs.find((t) => t.url === url);
+    if (tab) return { collection, tab };
+  }
+}
+
+// An address bar suggestion's text. Chromium parses it as XML, so it gets <dim> and <url> and its
+// own text escaped; Firefox shows it as plain text, so markup would show up literally.
+export function omniboxDescription(tab, { markup }) {
+  const title = tab.title || tab.url;
+  return markup ? `${escapeXml(title)} <dim>-</dim> <url>${escapeXml(tab.url)}</url>` : `${title} - ${tab.url}`;
+}
+
+const XML_ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
+export const escapeXml = (text) => text.replace(/[&<>"']/g, (c) => XML_ENTITIES[c]);
+
 export function removeTabs(collection, tabIds, now = Date.now()) {
   return { ...collection, tabs: collection.tabs.filter((t) => !tabIds.has(t.id)), updatedAt: now };
 }

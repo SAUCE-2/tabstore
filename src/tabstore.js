@@ -10,6 +10,7 @@ import {
   flattenFolders,
   folderPath,
   limitSelection,
+  matchesQuery,
   moveCollection,
   moveFolder,
   moveTabs,
@@ -45,6 +46,14 @@ let selectedId = location.hash.slice(1);
 // The tree item that takes Tab focus (roving tabindex), and the folders that are open.
 let focusedId = '';
 const expanded = loadExpanded();
+
+// The address bar opens the page with ?search=<text>. It fills the search box once, then leaves
+// the URL, so a reload doesn't bring back a search that was since cleared.
+const params = new URLSearchParams(location.search);
+if (params.has('search')) {
+  $('#search').value = params.get('search');
+  history.replaceState(null, '', location.pathname + location.hash);
+}
 
 const selected = () => collections.find((c) => c.id === selectedId) ?? folders.find((f) => f.id === selectedId);
 const isFolder = (id) => folders.some((f) => f.id === id);
@@ -126,10 +135,6 @@ function select(id) {
 function setSelected(id) {
   selectedId = id;
   history.replaceState(null, '', id ? `#${id}` : location.pathname);
-}
-
-function matches(tab, query) {
-  return !query || tab.title.toLowerCase().includes(query) || tab.url.toLowerCase().includes(query);
 }
 
 function collectionSection(collection, tabs) {
@@ -232,7 +237,7 @@ const visibleItems = () => [...$('#tree').querySelectorAll('[role="treeitem"]')]
 const itemOf = (id) => visibleItems().find((li) => li.dataset.id === id);
 
 function render() {
-  const query = $('#search').value.trim().toLowerCase();
+  const query = $('#search').value.trim();
   // Keep whatever is being typed into a name, since a re-render would reset it.
   const focused = document.activeElement?.matches('#collections .name') && document.activeElement;
   const editing = focused && {
@@ -248,7 +253,7 @@ function render() {
 
   // While searching, every collection with a match is shown; otherwise only the selected one.
   const shown = collections
-    .map((collection) => ({ collection, tabs: collection.tabs.filter((t) => matches(t, query)) }))
+    .map((collection) => ({ collection, tabs: collection.tabs.filter((t) => matchesQuery(t, query)) }))
     .filter(({ collection, tabs }) => (query ? tabs.length : collection.id === selectedId));
 
   $('#tree').replaceChildren(...treeItems(tree));

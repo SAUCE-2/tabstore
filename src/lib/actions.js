@@ -6,11 +6,13 @@ import { api, getCollection, getSettings, putCollections, updateCollection, upda
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
 
 // Switch to this window's TabStore tab, or open a new pinned one. Each window gets its own.
-export async function openPage(windowId) {
+// With `search`, the page (re)loads with that text in its search box.
+export async function openPage(windowId, search) {
   // Filtered here: extension URLs aren't valid match patterns for tabs.query in Chromium.
   const existing = (await api.tabs.query({ windowId })).find((t) => t.url?.startsWith(pageUrl()));
-  const page = existing ?? (await api.tabs.create({ windowId, url: pageUrl(), pinned: true, index: 0, active: false }));
-  await api.tabs.update(page.id, { active: true });
+  const url = search === undefined ? pageUrl() : `${pageUrl()}?${new URLSearchParams({ search })}`;
+  const page = existing ?? (await api.tabs.create({ windowId, url, pinned: true, index: 0, active: false }));
+  await api.tabs.update(page.id, existing && search !== undefined ? { active: true, url } : { active: true });
   await api.windows.update(windowId, { focused: true });
   return page;
 }
@@ -44,15 +46,27 @@ export async function excludeSiteOf(url) {
   await updateSettings((s) => ({ excludedSites: excludeSite(s.excludedSites, url) }));
 }
 
+// Where a restored tab opens, named after the address bar's onInputEntered dispositions. The
+// TabStore page itself is never replaced: a tab meant for it opens next to it instead.
+const OPEN = {
+  newBackgroundTab: (url, windowId) => api.tabs.create({ windowId, url, active: false }),
+  newForegroundTab: (url, windowId) => api.tabs.create({ windowId, url, active: true }),
+  currentTab: async (url, windowId) => {
+    const [current] = await api.tabs.query({ windowId, active: true });
+    if (!current || current.url?.startsWith(pageUrl())) return OPEN.newForegroundTab(url, windowId);
+    return api.tabs.update(current.id, { url });
+  },
+};
+
 // Opens the tabs in order and returns the browser tabs it opened. A URL the browser refuses to open
 // (about:newtab in Firefox, file:, javascript:) is skipped and stays in the collection, so nothing
 // is lost. The tabs that opened leave the collection unless "Keep collections after restoring" is on.
-async function restoreTabs(collectionId, tabs, windowId) {
+async function restoreTabs(collectionId, tabs, windowId, where = 'newBackgroundTab') {
   const opened = new Set();
   const created = [];
   for (const tab of tabs) {
     try {
-      created.push(await api.tabs.create({ windowId, url: tab.url, active: false }));
+      created.push(await OPEN[where](tab.url, windowId));
       opened.add(tab.id);
     } catch {
       // Refused by the browser: leave it in the collection.
@@ -80,7 +94,11 @@ export async function restoreCollectionInNewWindow(collectionId) {
 }
 
 // Opens some of a collection's tabs, in the collection's order.
-export async function openTabs(collectionId, tabIds, windowId) {
+// `where` is one of OPEN's keys: a background tab from the TabStore page, any of them from the
+// address bar.
+export async function openTabs(collectionId, tabIds, windowId, where) {
   const tabs = (await getCollection(collectionId))?.tabs.filter((t) => tabIds.has(t.id)) ?? [];
-  if (tabs.length) await restoreTabs(collectionId, tabs, windowId);
+  if (tabs.length) await restoreTabs(collectionId, tabs, windowId, where);
 }
+
+export const openTab = (collectionId, tabId, windowId, where) => openTabs(collectionId, new Set([tabId]), windowId, where);
