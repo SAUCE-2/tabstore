@@ -125,13 +125,33 @@ textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
   padding: 1rem 0.5rem;
   border-right: 1px solid var(--border);
 }
-#sidebar h2 { margin: 0 0.5rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 0 0.5rem; }
+#sidebar h2 { margin: 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+#new-folder { border-color: transparent; background: none; color: var(--muted); }
+#new-folder:hover { color: var(--text); }
 #total { margin: 0.1rem 0.5rem 0.75rem; color: var(--muted); font-size: 0.85rem; }
-#tree { list-style: none; margin: 0; padding: 0; }
-.node { display: flex; width: 100%; gap: 0.5rem; text-align: left; border-color: transparent; background: none; }
+
+/* The sidebar tree. Each item is indented by its --depth, so the highlight spans the full width. */
+#tree, #tree [role="group"] { list-style: none; margin: 0; padding: 0; }
+[role="treeitem"] { outline: none; }
+.node {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.5rem 0.3rem calc(0.25rem + var(--depth, 0) * 1.1rem);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.node:hover { background: color-mix(in srgb, var(--selected) 60%, transparent); }
+[role="treeitem"]:focus-visible > .node { outline: 2px solid var(--accent); outline-offset: -2px; }
+[aria-selected="true"] > .node { background: var(--selected); font-weight: 600; }
+.node .chevron { visibility: hidden; color: var(--muted); transition: rotate 0.1s; }
+[aria-expanded] > .node .chevron { visibility: visible; }
+[aria-expanded="true"] > .node .chevron { rotate: 90deg; }
+.node .kind { color: var(--muted); }
+.is-folder > .node .kind { color: var(--accent); }
 .node .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.node .count { color: var(--muted); font-size: 0.85em; }
-.node[aria-current] { background: var(--selected); font-weight: 600; }
+.node .count { color: var(--muted); font-size: 0.85em; font-weight: 400; }
 
 #collections { grid-area: main; overflow-y: auto; padding: 1rem 1.5rem 4rem; }
 #empty { grid-area: main; display: flex; flex-direction: column; align-items: center; gap: 0.75rem; color: var(--muted); text-align: center; padding: 3rem 1rem; }
@@ -151,7 +171,7 @@ textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
 }
 #status:empty { display: none; }
 
-.collection {
+.collection, .folder {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -162,6 +182,31 @@ textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
 }
 
 .collection-head { display: flex; align-items: center; gap: 0.5rem; }
+.folder .collection-head > .icon { color: var(--accent); }
+
+/* A folder's contents in the main pane. */
+.contents { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.item { display: flex; width: 100%; gap: 0.5rem; text-align: left; border-color: transparent; background: none; }
+.item:hover { background: var(--selected); }
+.item .icon { color: var(--muted); }
+.item .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .count { color: var(--muted); font-size: 0.85em; }
+.folder .hint { color: var(--muted); margin: 0.75rem 0 0.25rem; }
+
+#move-dialog {
+  min-width: min(22rem, calc(100vw - 32px));
+  padding: 1rem 1.25rem;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #0003;
+}
+#move-dialog::backdrop { background: #0004; }
+#move-dialog h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#move-dialog label { display: grid; gap: 0.3rem; color: var(--muted); }
+#move-target { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.35rem 0.6rem; }
+#move-dialog .row { justify-content: flex-end; margin-top: 1rem; }
 .name { flex: 1 1 14rem; font-weight: 600; border-color: transparent; }
 .name:hover, .name:focus { border-color: var(--border); }
 .collection-head .count { color: var(--muted); }

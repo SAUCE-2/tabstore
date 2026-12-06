@@ -1,36 +1,86 @@
 import { openTabs, restoreCollection, restoreCollectionInNewWindow } from './lib/actions.js';
 import {
+  buildTree,
   clickSelection,
   dedupeAll,
   dedupeCollection,
+  deleteFolder,
   deleteTabs,
   exportText,
+  flattenFolders,
+  folderPath,
   limitSelection,
+  moveCollection,
+  moveFolder,
   moveTabs,
+  newFolder,
   pickTabs,
   removeTab,
   renameCollection,
+  renameFolder,
 } from './lib/collections.js';
-import { api, getCollections, onStorageChanged, updateCollection, withAllCollections } from './lib/store.js';
+import { api, getCollections, getFolders, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
 
 const $ = (selector) => document.querySelector(selector);
 const collectionTemplate = $('#collection-template').content;
 const tabTemplate = $('#tab-template').content;
 const nodeTemplate = $('#node-template').content;
 const moveItemTemplate = $('#move-item-template').content;
+const folderTemplate = $('#folder-template').content;
+const contentTemplate = $('#content-template').content;
 const menu = $('#more-menu');
 const moveMenu = $('#move-menu');
+const moveDialog = $('#move-dialog');
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const windowId = async () => (await api.windows.getCurrent()).id;
 const label = (collection) => collection.name || dateFormat.format(collection.createdAt);
 
 let collections = [];
-// The collection shown in the main pane, and the one Restore and More act on. Kept in the URL
-// hash, so a reload shows the same collection.
+let folders = [];
+let tree = buildTree([], []);
+// The collection or folder shown in the main pane, and the one Restore and More act on. Kept in
+// the URL hash, so a reload shows the same one.
 let selectedId = location.hash.slice(1);
+// The tree item that takes Tab focus (roving tabindex), and the folders that are open.
+let focusedId = '';
+const expanded = loadExpanded();
 
-const selected = () => collections.find((c) => c.id === selectedId);
+const selected = () => collections.find((c) => c.id === selectedId) ?? folders.find((f) => f.id === selectedId);
+const isFolder = (id) => folders.some((f) => f.id === id);
+const folderOfSelected = () => {
+  if (isFolder(selectedId)) return selectedId;
+  const folderId = selected()?.folderId;
+  return folderId && isFolder(folderId) ? folderId : null;
+};
+
+// Which folders are open is this browser's own view of the tree, so it stays out of
+// storage.local (and out of sync). localStorage can be unavailable, so every use is guarded.
+function loadExpanded() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem('tabstore-expanded')) ?? []);
+  } catch {
+    return new Set();
+  }
+}
+
+function setExpanded(id, open) {
+  if (open) expanded.add(id);
+  else expanded.delete(id);
+  try {
+    localStorage.setItem('tabstore-expanded', JSON.stringify([...expanded]));
+  } catch {
+    // Not remembered, which only costs re-opening folders after a reload.
+  }
+}
+
+// Opens the folders above an item, so the tree shows it.
+function reveal(id) {
+  const collection = collections.find((c) => c.id === id);
+  const folderId = collection ? collection.folderId : id;
+  if (!folderId || !isFolder(folderId)) return;
+  for (const ancestor of [...folderPath(folders, folderId), ...(collection ? [folderId] : [])]) setExpanded(ancestor, true);
+}
 
 // The tabs picked with the checkboxes or Ctrl/Cmd/Shift+click, which the selection bar acts on.
 // Not to be confused with the selected collection above. Only tabs on screen stay picked, so while
@@ -68,6 +118,8 @@ function paintPicked() {
 
 function select(id) {
   setSelected(id);
+  reveal(id);
+  focusedId = id;
   render();
 }
 
@@ -102,56 +154,143 @@ function collectionSection(collection, tabs) {
   return section;
 }
 
+// A folder in the main pane: its name, then its folders and collections, each one opening on click.
+function folderSection(node) {
+  const section = folderTemplate.cloneNode(true).firstElementChild;
+  section.dataset.id = node.folder.id;
+  section.querySelector('.name').value = node.folder.name;
+  const items = node.folders.length + node.collections.length;
+  section.querySelector('.count').textContent = `${plural(items, 'item')}, ${plural(node.tabCount, 'tab')}`;
+  const content = (id, text, count, icon) => {
+    const li = contentTemplate.cloneNode(true).firstElementChild;
+    const button = li.querySelector('.item');
+    button.dataset.id = id;
+    button.querySelector('use').setAttribute('href', icon);
+    button.querySelector('.label').textContent = text;
+    button.querySelector('.count').textContent = plural(count, 'tab');
+    return li;
+  };
+  section.querySelector('.contents').append(
+    ...node.folders.map((child) => content(child.folder.id, child.folder.name, child.tabCount, '#i-folder')),
+    ...node.collections.map((c) => content(c.id, label(c), c.tabs.length, '#i-tabs')),
+  );
+  section.querySelector('.hint').hidden = items > 0;
+  return section;
+}
+
+// The tree node for a folder id, or the top level for none.
+function findNode(id, level = tree) {
+  if (!id) return level;
+  for (const child of level.folders) {
+    const found = child.folder.id === id ? child : findNode(id, child);
+    if (found) return found;
+  }
+  return null;
+}
+
+function treeItem({ id, text, count, depth, folder, children }) {
+  const li = nodeTemplate.cloneNode(true).firstElementChild;
+  li.dataset.id = id;
+  li.style.setProperty('--depth', depth);
+  const labelEl = li.querySelector('.label');
+  labelEl.id = `label-${id}`;
+  labelEl.textContent = text;
+  // Named by its label alone; otherwise a folder's name would include everything inside it.
+  li.setAttribute('aria-labelledby', labelEl.id);
+  li.querySelector('.count').textContent = count;
+  if (id === selectedId) li.setAttribute('aria-selected', 'true');
+  if (folder) {
+    li.classList.add('is-folder');
+    li.querySelector('.kind use').setAttribute('href', '#i-folder');
+  }
+  if (children) {
+    const open = expanded.has(id);
+    li.setAttribute('aria-expanded', String(open));
+    // Closed folders render no children, so every rendered item is a visible one.
+    if (open) {
+      const group = document.createElement('ul');
+      group.setAttribute('role', 'group');
+      group.append(...children());
+      li.append(group);
+    }
+  }
+  return li;
+}
+
+function treeItems(level, depth = 0) {
+  return [
+    ...level.folders.map((node) => {
+      const hasChildren = node.folders.length + node.collections.length > 0;
+      const children = hasChildren && (() => treeItems(node, depth + 1));
+      return treeItem({ id: node.folder.id, text: node.folder.name, count: node.tabCount, depth, folder: true, children });
+    }),
+    ...level.collections.map((c) => treeItem({ id: c.id, text: label(c), count: c.tabs.length, depth })),
+  ];
+}
+
+const visibleItems = () => [...$('#tree').querySelectorAll('[role="treeitem"]')];
+const itemOf = (id) => visibleItems().find((li) => li.dataset.id === id);
+
 function render() {
   const query = $('#search').value.trim().toLowerCase();
-  // Keep whatever is being typed into a collection name, since a re-render would reset it.
-  const focused = document.activeElement?.matches('.collection .name') && document.activeElement;
-  const editing = focused && { id: focused.closest('.collection').dataset.id, value: focused.value };
-  const focusedNode = document.activeElement?.matches('.node') && document.activeElement.dataset.id;
+  // Keep whatever is being typed into a name, since a re-render would reset it.
+  const focused = document.activeElement?.matches('#collections .name') && document.activeElement;
+  const editing = focused && {
+    id: sectionId(focused),
+    value: focused.value,
+    start: focused.selectionStart,
+    end: focused.selectionEnd,
+  };
+  const treeFocused = $('#tree').contains(document.activeElement);
 
-  if (!selected()) setSelected(collections[0]?.id ?? '');
+  if (!selected()) setSelected(collections[0]?.id ?? tree.folders[0]?.folder.id ?? '');
+  const folderNode = isFolder(selectedId) && findNode(selectedId);
 
   // While searching, every collection with a match is shown; otherwise only the selected one.
   const shown = collections
     .map((collection) => ({ collection, tabs: collection.tabs.filter((t) => matches(t, query)) }))
     .filter(({ collection, tabs }) => (query ? tabs.length : collection.id === selectedId));
 
-  $('#tree').replaceChildren(...collections.map(node));
-  $('#collections').replaceChildren(...shown.map(({ collection, tabs }) => collectionSection(collection, tabs)));
+  $('#tree').replaceChildren(...treeItems(tree));
+  // One item takes Tab focus: the last one focused if it is still visible, else the selected one.
+  const tabStop = itemOf(focusedId) ?? itemOf(selectedId) ?? visibleItems()[0];
+  if (tabStop) {
+    tabStop.tabIndex = 0;
+    focusedId = tabStop.dataset.id;
+    if (treeFocused) tabStop.focus();
+  }
+
+  $('#collections').replaceChildren(
+    ...(folderNode && !query ? [folderSection(folderNode)] : []),
+    ...shown.map(({ collection, tabs }) => collectionSection(collection, tabs)),
+  );
 
   const total = collections.reduce((sum, c) => sum + c.tabs.length, 0);
   $('#total').textContent = collections.length ? `${plural(total, 'tab')} in ${plural(collections.length, 'collection')}` : '';
-  $('#empty').hidden = collections.length > 0;
-  // While a search hides the selected collection, there is nothing on screen to act on.
-  const actionable = shown.some(({ collection }) => collection.id === selectedId);
-  $('#restore').disabled = $('#more').disabled = !actionable;
+  $('#empty').hidden = collections.length + folders.length > 0;
+  // While a search hides the selected item, there is nothing on screen to act on.
+  const actionable = folderNode ? !query : shown.some(({ collection }) => collection.id === selectedId);
+  $('#more').disabled = !actionable;
+  $('#restore').disabled = !actionable || Boolean(folderNode);
   if (!actionable || menu.dataset.target !== selectedId) menu.hidePopover();
-  if (focusedNode) $(`.node[data-id="${focusedNode}"]`)?.focus();
   // Its list of collections would be out of date.
   moveMenu.hidePopover();
   pick(limitSelection(picked, shownTabIds()));
+  if (moveDialog.open && moveDialog.dataset.target !== selectedId) moveDialog.close();
 
   if (editing) {
-    const input = $(`.collection[data-id="${editing.id}"] .name`);
+    const input = $(`#collections [data-id="${editing.id}"] .name`);
     if (input) {
       input.value = editing.value;
       input.focus();
+      input.setSelectionRange(editing.start, editing.end);
     }
   }
 }
 
-function node(collection) {
-  const li = nodeTemplate.cloneNode(true).firstElementChild;
-  const button = li.querySelector('.node');
-  button.dataset.id = collection.id;
-  if (collection.id === selectedId) button.setAttribute('aria-current', 'true');
-  button.querySelector('.label').textContent = label(collection);
-  button.querySelector('.count').textContent = collection.tabs.length;
-  return li;
-}
-
 async function refresh() {
-  collections = await getCollections();
+  [collections, folders] = await Promise.all([getCollections(), getFolders()]);
+  tree = buildTree(folders, collections);
   render();
 }
 
@@ -161,14 +300,91 @@ function showStatus(text) {
   showStatus.timer = setTimeout(() => ($('#status').textContent = ''), 4000);
 }
 
-const collectionId = (el) => el.closest('.collection').dataset.id;
+// The collection or folder a control in the main pane belongs to.
+const sectionId = (el) => el.closest('section[data-id]').dataset.id;
 
-// Picking a collection in the sidebar opens it, which ends a search.
-$('#tree').addEventListener('click', (event) => {
-  const button = event.target.closest('.node');
-  if (!button) return;
+// Opening an item from the sidebar or a folder ends a search.
+function open(id) {
   $('#search').value = '';
-  select(button.dataset.id);
+  select(id);
+}
+
+function toggle(id, open = !expanded.has(id)) {
+  setExpanded(id, open);
+  focusedId = id;
+  render();
+}
+
+// Clicking an item opens it; the chevron opens or closes a folder without opening it. Opening a
+// folder also expands it.
+$('#tree').addEventListener('click', (event) => {
+  const item = event.target.closest('[role="treeitem"]');
+  if (!item) return;
+  const { id } = item.dataset;
+  if (event.target.closest('.chevron') && item.hasAttribute('aria-expanded')) return toggle(id);
+  if (isFolder(id)) setExpanded(id, true);
+  open(id);
+});
+
+// Keyboard use follows the WAI-ARIA tree pattern: arrows move, Right and Left open, close and
+// step in and out of folders, Home and End jump, Enter or Space opens, and typing a letter jumps to
+// the next item whose name starts with it.
+const typeahead = { text: '', timer: 0 };
+$('#tree').addEventListener('keydown', (event) => {
+  const item = event.target.closest('[role="treeitem"]');
+  if (!item || event.altKey || event.ctrlKey || event.metaKey) return;
+  const items = visibleItems();
+  const index = items.indexOf(item);
+  const { id } = item.dataset;
+  const isOpen = item.getAttribute('aria-expanded') === 'true';
+  const move = (to) => {
+    if (!to) return;
+    focusedId = to.dataset.id;
+    for (const li of items) li.tabIndex = li === to ? 0 : -1;
+    to.focus();
+  };
+  const keys = {
+    ArrowDown: () => move(items[index + 1]),
+    ArrowUp: () => move(items[index - 1]),
+    Home: () => move(items[0]),
+    End: () => move(items.at(-1)),
+    ArrowRight: () => {
+      if (item.getAttribute('aria-expanded') === 'false') toggle(id, true);
+      else if (isOpen) move(items[index + 1]);
+    },
+    ArrowLeft: () => (isOpen ? toggle(id, false) : move(item.parentElement.closest('[role="treeitem"]'))),
+    Enter: () => open(id),
+    ' ': () => open(id),
+  };
+  if (keys[event.key]) {
+    event.preventDefault();
+    keys[event.key]();
+  } else if (event.key.length === 1 && event.key.trim()) {
+    clearTimeout(typeahead.timer);
+    typeahead.text += event.key.toLowerCase();
+    typeahead.timer = setTimeout(() => (typeahead.text = ''), 600);
+    // A repeated single letter cycles through the items that start with it.
+    const start = typeahead.text.length === 1 ? index + 1 : index;
+    const ordered = [...items.slice(start), ...items.slice(0, start)];
+    move(ordered.find((li) => li.querySelector('.label').textContent.toLowerCase().startsWith(typeahead.text)));
+  }
+});
+
+$('#tree').addEventListener('focusin', (event) => {
+  const item = event.target.closest('[role="treeitem"]');
+  if (item) focusedId = item.dataset.id;
+});
+
+// A new folder goes where you are: inside the open folder, or beside the open collection. It opens
+// with its name selected, ready to type over.
+$('#new-folder').addEventListener('click', async () => {
+  const folder = newFolder('New folder', folderOfSelected());
+  await updateTree(() => ({ changedFolders: [folder] }));
+  await refresh();
+  select(folder.id);
+  const input = $(`#collections .folder[data-id="${folder.id}"] .name`);
+  input.focus();
+  input.select();
 });
 
 // A click on a tab's title opens it. Its checkbox toggles it; anywhere else on the row picks it, with
@@ -176,10 +392,14 @@ $('#tree').addEventListener('click', (event) => {
 $('#collections').addEventListener('click', async (event) => {
   // closest(), because a click on a button's icon lands on the <svg> inside it.
   const target = event.target.closest('a, button, input');
+  if (target?.matches('.item')) {
+    open(target.dataset.id);
+    return;
+  }
   const row = event.target.closest('.tabs li');
   if (!row) return;
   if (target?.matches('.remove')) {
-    await updateCollection(collectionId(target), (c) => removeTab(c, row.dataset.id));
+    await updateCollection(sectionId(target), (c) => removeTab(c, row.dataset.id));
     return;
   }
   const toggle = event.ctrlKey || event.metaKey;
@@ -188,7 +408,7 @@ $('#collections').addEventListener('click', async (event) => {
   // The checkbox ticks itself; preventing that would undo the tick paintPicked() makes.
   if (!checkbox) event.preventDefault();
   if (target?.matches('.open') && !toggle && !range) {
-    await openTabs(collectionId(target), new Set([row.dataset.id]), await windowId());
+    await openTabs(sectionId(target), new Set([row.dataset.id]), await windowId());
     return;
   }
   pick(clickSelection(picked, shownTabIds(), row.dataset.id, { range, toggle: toggle || checkbox }));
@@ -202,7 +422,7 @@ $('#collections').addEventListener('mousedown', (event) => {
 // Esc clears the picked tabs and Ctrl/Cmd+A picks every tab on screen, except while typing.
 addEventListener('keydown', (event) => {
   if (event.target.matches?.('input:not(.pick), textarea')) return;
-  if (event.key === 'Escape' && picked.selected.size && !document.querySelector(':popover-open')) {
+  if (event.key === 'Escape' && picked.selected.size && !document.querySelector(':popover-open') && !moveDialog.open) {
     clearPicked();
   } else if (event.key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
     const order = shownTabIds();
@@ -239,7 +459,7 @@ $('#delete-selected').addEventListener('click', async () => {
   }
   const ids = picked.selected;
   clearPicked();
-  await withAllCollections((all) => deleteTabs(all, ids));
+  await updateTree(({ collections }) => deleteTabs(collections, ids));
   showStatus(`Deleted ${plural(ids.size, 'tab')}.`);
 });
 
@@ -275,11 +495,27 @@ moveMenu.addEventListener('click', async (event) => {
   const moved = pickTabs(collections.filter((c) => c.id !== targetId), ids).reduce((n, c) => n + c.tabs.length, 0);
   moveMenu.hidePopover();
   clearPicked();
-  await withAllCollections((all) => moveTabs(all, ids, targetId));
+  await updateTree(({ collections }) => moveTabs(collections, ids, targetId));
   showStatus(`Moved ${plural(moved, 'tab')} to ${name}.`);
 });
 
-const rename = (input) => updateCollection(collectionId(input), (c) => renameCollection(c, input.value));
+function renameFolderTo(id, name) {
+  return updateTree(({ folders }) => {
+    const folder = folders.find((f) => f.id === id);
+    const after = folder && renameFolder(folder, name);
+    return { changedFolders: after && after !== folder ? [after] : [] };
+  });
+}
+
+function rename(input) {
+  const id = sectionId(input);
+  if (input.closest('.folder')) {
+    // An emptied folder name goes back to the old one.
+    if (!input.value.trim()) input.value = folders.find((f) => f.id === id)?.name ?? '';
+    return renameFolderTo(id, input.value);
+  }
+  return updateCollection(id, (c) => renameCollection(c, input.value));
+}
 
 $('#collections').addEventListener('change', (event) => {
   if (event.target.matches('.name')) rename(event.target);
@@ -295,7 +531,7 @@ $('#search').addEventListener('input', render);
 
 $('#restore').addEventListener('click', async () => restoreCollection(selectedId, await windowId()));
 
-$('#dedupe-all').addEventListener('click', () => withAllCollections((all) => dedupeAll(all)));
+$('#dedupe-all').addEventListener('click', () => updateTree(({ collections }) => dedupeAll(collections)));
 
 $('#options').addEventListener('click', () => api.runtime.openOptionsPage());
 
@@ -314,12 +550,15 @@ function placeUnder(popover, button) {
   }
 }
 
-// The More menu remembers the collection it opened for and closes if the selection changes under it.
+// The More menu remembers the item it opened for and closes if the selection changes under it.
 const deleteItem = menu.querySelector('[data-action="delete"]');
-// Placed before it shows, so it never flashes in the wrong spot.
+// Placed before it shows, so it never flashes in the wrong spot. A folder gets only the items
+// that apply to folders.
 menu.addEventListener('beforetoggle', (event) => {
   if (event.newState !== 'open') return;
   menu.dataset.target = selectedId;
+  const folder = isFolder(selectedId);
+  for (const el of menu.querySelectorAll('[data-for="collection"]')) el.hidden = folder;
   placeUnder(menu, $('#more'));
 });
 menu.addEventListener('toggle', (event) => {
@@ -327,6 +566,43 @@ menu.addEventListener('toggle', (event) => {
     delete deleteItem.dataset.armedFor;
     deleteItem.querySelector('.label').textContent = 'Delete';
   }
+});
+
+// The "Move to" dialog lists the top level and every folder, indented, except the item itself
+// and, for a folder, the folders inside it.
+function openMoveDialog(id) {
+  const folder = folders.find((f) => f.id === id);
+  const collectionFolder = collections.find((c) => c.id === id)?.folderId;
+  const current = folder ? (folderPath(folders, id).at(-1) ?? '') : (collectionFolder && isFolder(collectionFolder) ? collectionFolder : '');
+  const inside = (f) => f.id === id || folderPath(folders, f.id).includes(id);
+  const option = (value, text) => Object.assign(document.createElement('option'), { value, textContent: text, selected: value === current });
+  $('#move-target').replaceChildren(
+    option('', 'Top level'),
+    ...flattenFolders(tree)
+      .filter(({ folder: f }) => !folder || !inside(f))
+      .map(({ folder: f, depth }) => option(f.id, `${'   '.repeat(depth + 1)}${f.name}`)),
+  );
+  $('#move-title').textContent = `Move “${folder ? folder.name : label(selected())}”`;
+  moveDialog.dataset.target = id;
+  moveDialog.returnValue = '';
+  moveDialog.showModal();
+}
+
+moveDialog.addEventListener('close', async () => {
+  const id = moveDialog.dataset.target;
+  if (moveDialog.returnValue !== 'move' || !id) return;
+  const target = $('#move-target').value || null;
+  if (isFolder(id)) {
+    await updateTree(({ folders }) => {
+      const before = folders.find((f) => f.id === id);
+      const after = moveFolder(folders, id, target);
+      return { changedFolders: after && after !== before ? [after] : [] };
+    });
+  } else {
+    await updateCollection(id, (c) => moveCollection(c, target));
+  }
+  await refresh();
+  if (selectedId === id) select(id);
 });
 
 const menuActions = {
@@ -342,19 +618,34 @@ const menuActions = {
     }
   },
   rename: () => {
-    const input = $(`.collection[data-id="${selectedId}"] .name`);
+    const input = $(`#collections [data-id="${selectedId}"] .name`);
     input.focus();
     input.select();
   },
+  move: (id) => openMoveDialog(id),
   dedupe: (id) => updateCollection(id, (c) => dedupeCollection(c)),
-  delete: (id) => updateCollection(id, () => null),
+  // A deleted item's place in the main pane goes to the folder it was in.
+  delete: async (id) => {
+    const folder = folders.find((f) => f.id === id);
+    if (!folder) {
+      setSelected(selected()?.folderId ?? '');
+      return updateCollection(id, () => null);
+    }
+    const parent = folders.find((f) => f.id === folderPath(folders, id).at(-1));
+    const node = findNode(id);
+    setSelected(parent?.id ?? '');
+    await updateTree((all) => deleteFolder(all.folders, all.collections, id));
+    if (node.folders.length + node.collections.length) {
+      showStatus(`Deleted “${folder.name}”. What was in it moved to ${parent ? `“${parent.name}”` : 'the top level'}.`);
+    }
+  },
 };
 
 menu.addEventListener('click', (event) => {
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (!action || menu.dataset.target !== selectedId || $('#more').disabled) return;
   // Two clicks instead of confirm(): the first arms the item, and the menu stays open.
-  // Armed for one collection, so a selection that changes in between never deletes another.
+  // Armed for one item, so a selection that changes in between never deletes another.
   if (action === 'delete' && deleteItem.dataset.armedFor !== selectedId) {
     deleteItem.dataset.armedFor = selectedId;
     deleteItem.querySelector('.label').textContent = 'Confirm delete';
@@ -374,8 +665,10 @@ addEventListener('resize', () => {
 addEventListener('hashchange', () => select(location.hash.slice(1)));
 
 onStorageChanged(async (changes) => {
-  if (Object.keys(changes).some((k) => k.startsWith('list:'))) await refresh();
+  if (touchesTree(changes)) await refresh();
 });
 
 await refresh();
+reveal(selectedId);
+render();
 document.documentElement.dataset.ready = 'true';

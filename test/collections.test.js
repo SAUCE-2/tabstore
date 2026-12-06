@@ -17,6 +17,14 @@ import {
   pickTabs,
   deleteTabs,
   moveTabs,
+  newFolder,
+  renameFolder,
+  moveCollection,
+  moveFolder,
+  deleteFolder,
+  folderPath,
+  buildTree,
+  flattenFolders,
 } from '../src/lib/collections.js';
 
 const EXTENSION = 'moz-extension://abc/';
@@ -201,4 +209,69 @@ test('moving nothing, or into a collection that is gone, changes nothing', () =>
   const collections = [pile('one', ['a']), pile('two', ['b'])];
   assert.deepEqual(moveTabs(collections, new Set(['b']), 'two'), { changed: [], deleted: [] });
   assert.deepEqual(moveTabs(collections, new Set(['a']), 'gone'), { changed: [], deleted: [] });
+});
+
+// Folders.
+const folder = (id, parentId = null, name = id) => ({ id, name, parentId, createdAt: 1, updatedAt: 1 });
+const saved = (id, folderId, createdAt = 1) => ({ id, name: '', createdAt, updatedAt: 1, folderId, tabs: [{ id: `${id}t`, url: `https://${id}.test/`, title: id }] });
+// A tree as nested arrays of names, so a test reads like the sidebar.
+const shape = (level) => [...level.folders.map((n) => [n.folder.name, shape(n)]), ...level.collections.map((c) => c.id)];
+
+test('a new folder has a trimmed name and a parent, and a rename never empties it', () => {
+  const f = newFolder('  Work ', 'p1', { now: 5, id: ids });
+  assert.deepEqual({ ...f, id: 'x' }, { id: 'x', name: 'Work', parentId: 'p1', createdAt: 5, updatedAt: 5 });
+  assert.equal(renameFolder(f, '   ', 9), f, 'an empty name keeps the old one');
+  assert.equal(renameFolder(f, 'Work', 9), f);
+  assert.deepEqual(renameFolder(f, ' Play ', 9), { ...f, name: 'Play', updatedAt: 9 });
+});
+
+test('the tree nests folders and collections, folders first by name, then collections newest first', () => {
+  const folders = [folder('b', null, 'Beta'), folder('a', null, 'alpha'), folder('c', 'a', 'Child')];
+  const collections = [saved('top1', undefined, 1), saved('top2', null, 2), saved('inA', 'a'), saved('inC', 'c')];
+  const tree = buildTree(folders, collections);
+  assert.deepEqual(shape(tree), [['alpha', [['Child', ['inC']], 'inA']], ['Beta', []], 'top2', 'top1']);
+  assert.equal(tree.tabCount, 4);
+  assert.equal(tree.folders[0].tabCount, 2, 'a folder counts the tabs in the folders inside it');
+  assert.deepEqual(flattenFolders(tree).map(({ folder, depth }) => [folder.id, depth]), [['a', 0], ['c', 1], ['b', 0]]);
+});
+
+test('a collection or folder whose parent is gone shows at the top level', () => {
+  const tree = buildTree([folder('a', 'gone')], [saved('x', 'deleted')]);
+  assert.deepEqual(shape(tree), [['a', []], 'x']);
+});
+
+test('folders that two devices moved into each other show at the top level, and nothing is lost', () => {
+  // a and b form a loop; c sits inside a and stays there.
+  const folders = [folder('a', 'b'), folder('b', 'a'), folder('c', 'a'), folder('self', 'self')];
+  assert.deepEqual(shape(buildTree(folders, [saved('x', 'c')])), [['a', [['c', ['x']]]], ['b', []], ['self', []]]);
+  assert.deepEqual(folderPath(folders, 'c'), ['a']);
+});
+
+test('moving a collection sets its folder and touches nothing when it stays put', () => {
+  const c = saved('x', undefined);
+  assert.equal(moveCollection(c, null, 9), c, 'no folder and the top level are the same place');
+  assert.deepEqual(moveCollection(c, 'f', 9), { ...c, folderId: 'f', updatedAt: 9 });
+  assert.equal(moveCollection(moveCollection(c, 'f', 9), 'f', 10).updatedAt, 9);
+  assert.equal(moveCollection(moveCollection(c, 'f', 9), '', 10).folderId, null);
+});
+
+test('a folder can move anywhere except into itself or a folder inside it', () => {
+  const folders = [folder('a'), folder('b', 'a'), folder('c', 'b'), folder('d')];
+  assert.deepEqual(moveFolder(folders, 'a', 'd', 9), { ...folders[0], parentId: 'd', updatedAt: 9 });
+  assert.equal(moveFolder(folders, 'a', 'a', 9), folders[0]);
+  assert.equal(moveFolder(folders, 'a', 'c', 9), folders[0], 'c is inside a');
+  assert.equal(moveFolder(folders, 'b', 'a', 9), folders[1], 'already there');
+  assert.deepEqual(moveFolder(folders, 'c', null, 9), { ...folders[2], parentId: null, updatedAt: 9 });
+  assert.deepEqual(folderPath(folders, 'c'), ['a', 'b']);
+});
+
+test('deleting a folder moves what was in it up to its parent', () => {
+  const folders = [folder('a'), folder('b', 'a'), folder('c', 'b'), folder('d')];
+  const collections = [saved('x', 'b'), saved('y', 'a'), saved('z', 'd')];
+  const { changed, changedFolders, deletedFolders } = deleteFolder(folders, collections, 'b', 9);
+  assert.deepEqual(deletedFolders, ['b']);
+  assert.deepEqual(changed.map((c) => [c.id, c.folderId, c.updatedAt]), [['x', 'a', 9]]);
+  assert.deepEqual(changedFolders.map((f) => [f.id, f.parentId, f.updatedAt]), [['c', 'a', 9]]);
+  const top = deleteFolder(folders, collections, 'a', 9);
+  assert.deepEqual([top.changed[0].folderId, top.changedFolders[0].parentId], [null, null]);
 });

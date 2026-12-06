@@ -67,8 +67,9 @@ const controlWindow = (control) => inExtension(control, async ({ api }) => (awai
 const focus = (page) => inExtension(page, async ({ api }) => api.tabs.update((await api.tabs.getCurrent()).id, { active: true }));
 const collectionsOf = (control) => inExtension(control, ({ store }) => store.getCollections());
 const shown = (page) => page.$$eval('.collection', (els) => els.map((el) => [...el.querySelectorAll('.open')].map((a) => a.textContent)));
-// The sidebar: each collection's label and tab count, newest first.
-const tree = (page) => page.$$eval('#tree .node', (els) => els.map((el) => [el.querySelector('.label').textContent, Number(el.querySelector('.count').textContent)]));
+// The sidebar: each visible item's label and tab count, in tree order.
+const tree = (page) =>
+  page.$$eval('#tree [role="treeitem"] > .node', (els) => els.map((el) => [el.querySelector('.label').textContent, Number(el.querySelector('.count').textContent)]));
 const titles = (collections) => collections.map((c) => c.tabs.map((x) => x.title));
 // Picks an item from the More menu.
 async function menu(page, action) {
@@ -222,7 +223,7 @@ test('search filters tabs by title or URL and hides collections with no match', 
   await control.type('#search', 'cherry');
   assert.equal((await tree(control)).length, 2, 'the sidebar always lists every collection');
   assert.equal(await control.$eval('#restore', (el) => el.disabled), true, 'the selected collection has no match');
-  await control.click('#tree li:nth-child(2) .node');
+  await control.click('#tree > li:nth-child(2) > .node');
   assert.equal(await control.$eval('#search', (el) => el.value), '', 'picking a collection ends the search');
   assert.equal((await shown(control)).length, 1);
 });
@@ -233,10 +234,10 @@ test('the sidebar lists every collection, newest first, and picking one shows on
   await until(async () => (await tree(control)).length === 2);
   assert.deepEqual((await tree(control)).map(([, count]) => count), [1, 2]);
   assert.deepEqual(await shown(control), [['C']], 'the newest collection opens first');
-  assert.equal(await control.$eval('#tree .node[aria-current]', (el) => el.querySelector('.count').textContent), '1');
-  await control.click('#tree li:nth-child(2) .node');
+  assert.equal(await control.$eval('#tree [aria-selected="true"] > .node', (el) => el.querySelector('.count').textContent), '1');
+  await control.click('#tree > li:nth-child(2) > .node');
   assert.deepEqual(await shown(control), [['A', 'B']]);
-  assert.equal(await control.$eval('#tree .node[aria-current]', (el) => el.querySelector('.count').textContent), '2');
+  assert.equal(await control.$eval('#tree [aria-selected="true"] > .node', (el) => el.querySelector('.count').textContent), '2');
   await menu(control, 'rename');
   await control.keyboard.type('Letters');
   await control.keyboard.press('Enter');

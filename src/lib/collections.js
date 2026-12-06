@@ -1,6 +1,8 @@
 // The collection model. Pure functions only: no browser APIs, so node:test covers all of it.
-// A collection is { id, name, createdAt, updatedAt, tabs: [{ id, url, title }] }. An empty name
-// means "show the date and time". Functions never mutate; they return a new collection.
+// A collection is { id, name, createdAt, updatedAt, folderId?, tabs: [{ id, url, title }] }. An
+// empty name means "show the date and time". A folder is { id, name, parentId, createdAt,
+// updatedAt }. A missing folderId or parentId, or a null one, means the top level. Functions never
+// mutate; they return new objects.
 
 export const randomId = () => crypto.randomUUID();
 
@@ -136,8 +138,8 @@ export function pickTabs(collections, tabIds) {
   return collections.map((c) => ({ ...c, tabs: c.tabs.filter((t) => tabIds.has(t.id)) })).filter((c) => c.tabs.length);
 }
 
-// Removes the tabs from every collection, in the { changed, deleted } shape withAllCollections
-// takes. Collections left empty are deleted.
+// Removes the tabs from every collection, in the { changed, deleted } shape updateTree takes.
+// Collections left empty are deleted.
 export function deleteTabs(collections, tabIds, now = Date.now()) {
   const changed = [];
   const deleted = [];
@@ -162,4 +164,98 @@ export function moveTabs(collections, tabIds, targetId, { now = Date.now(), id =
   const { changed, deleted } = deleteTabs(sources, tabIds, now);
   const into = target ? { ...target, tabs: [...target.tabs, ...moving], updatedAt: now } : { ...newCollection([], { now, id }), tabs: moving };
   return { changed: [...changed, into], deleted };
+}
+
+// Folders. Each folder and each collection only records its own parent, so moving something
+// rewrites one record and sync can merge records one at a time. Two devices can still produce a
+// parent that no longer exists or a loop (each moved a folder into the other): buildTree shows
+// both at the top level rather than lose them.
+
+export function newFolder(name, parentId = null, { now = Date.now(), id = randomId } = {}) {
+  return { id: id(), name: name.trim(), parentId, createdAt: now, updatedAt: now };
+}
+
+// A folder always has a name, so an empty one keeps the old name.
+export function renameFolder(folder, name, now = Date.now()) {
+  name = name.trim();
+  return !name || name === folder.name ? folder : { ...folder, name, updatedAt: now };
+}
+
+export function moveCollection(collection, folderId, now = Date.now()) {
+  folderId ||= null;
+  return folderId === (collection.folderId ?? null) ? collection : { ...collection, folderId, updatedAt: now };
+}
+
+// The folder's ancestors, top level first, as the tree shows them.
+export function folderPath(folders, id) {
+  const parents = effectiveParents(folders);
+  const path = [];
+  for (let at = parents.get(id); at; at = parents.get(at)) path.unshift(at);
+  return path;
+}
+
+// A folder can't move into itself or into a folder inside it.
+export function moveFolder(folders, id, parentId, now = Date.now()) {
+  parentId ||= null;
+  const folder = folders.find((f) => f.id === id);
+  if (!folder || parentId === (folder.parentId ?? null)) return folder;
+  if (parentId && (parentId === id || folderPath(folders, parentId).includes(id))) return folder;
+  return { ...folder, parentId, updatedAt: now };
+}
+
+// Deleting a folder keeps what was in it: its folders and collections move up to its parent.
+export function deleteFolder(folders, collections, id, now = Date.now()) {
+  const parentId = effectiveParents(folders).get(id) ?? null;
+  return {
+    changed: collections.filter((c) => c.folderId === id).map((c) => moveCollection(c, parentId, now)),
+    changedFolders: folders.filter((f) => f.parentId === id && f.id !== id).map((f) => ({ ...f, parentId, updatedAt: now })),
+    deletedFolders: [id],
+  };
+}
+
+// Each folder's parent as shown: null for the top level, and also when the parent is gone or the
+// folder is part of a loop.
+function effectiveParents(folders) {
+  const stored = new Map(folders.map((f) => [f.id, f.parentId ?? null]));
+  const parents = new Map();
+  for (const { id } of folders) {
+    // Walk up until the top level, a missing folder, this folder again (a loop through it), or a
+    // loop further up, which leaves this folder where it is.
+    const seen = new Set();
+    let at = stored.get(id);
+    while (at && stored.has(at) && at !== id && !seen.has(at)) {
+      seen.add(at);
+      at = stored.get(at);
+    }
+    const parent = stored.get(id);
+    parents.set(id, at === id || !stored.has(parent) ? null : parent);
+  }
+  return parents;
+}
+
+// The sidebar tree: { folders, collections } at each level, where each folder node is
+// { folder, folders, collections, tabCount }. Folders sort by name, collections newest first.
+export function buildTree(folders, collections) {
+  const parents = effectiveParents(folders);
+  const nodes = new Map(folders.map((folder) => [folder.id, { folder, folders: [], collections: [], tabCount: 0 }]));
+  const root = { folders: [], collections: [] };
+  const levelOf = (id) => (id && nodes.has(id) ? nodes.get(id) : root);
+  for (const node of nodes.values()) levelOf(parents.get(node.folder.id)).folders.push(node);
+  for (const collection of collections) levelOf(collection.folderId).collections.push(collection);
+  const byName = (a, b) => a.folder.name.localeCompare(b.folder.name) || a.folder.createdAt - b.folder.createdAt;
+  const sort = (level) => {
+    level.folders.sort(byName);
+    level.collections.sort((a, b) => b.createdAt - a.createdAt);
+    let tabs = level.collections.reduce((sum, c) => sum + c.tabs.length, 0);
+    for (const child of level.folders) tabs += sort(child);
+    level.tabCount = tabs;
+    return tabs;
+  };
+  sort(root);
+  return root;
+}
+
+// Every folder in tree order with its depth (0 for the top level), for a "Move to" list.
+export function flattenFolders(level, depth = 0) {
+  return level.folders.flatMap((node) => [{ folder: node.folder, depth }, ...flattenFolders(node, depth + 1)]);
 }
