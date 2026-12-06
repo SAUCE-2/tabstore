@@ -1,0 +1,253 @@
+// Folders in the TabStore page: creating, renaming, moving and deleting them, and the sidebar tree
+// with its keyboard use. Each test starts its own browser, so no state leaks between tests.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { inExtension, launch, openTabStore } from './harness.js';
+
+async function setup(t) {
+  const env = await launch();
+  t.after(() => env.browser.close());
+  const page = await openTabStore(env.browser, env.pageUrl);
+  for (const other of await env.browser.pages()) if (other !== page) await other.close();
+  return { ...env, page };
+}
+
+const until = async (check, what = check.toString()) => {
+  for (let i = 0; i < 100; i++) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+};
+
+// Collections from import text, put straight into storage, optionally inside a folder.
+const seed = (page, text, folderId) =>
+  inExtension(
+    page,
+    async ({ store }, { text, folderId }) => {
+      const imported = (await import('/lib/collections.js')).importText(text);
+      await store.putCollections(imported.map((c) => ({ ...c, folderId })));
+    },
+    { text, folderId },
+  );
+// Folders as [id, name, parentId], put straight into storage.
+const seedFolders = (page, folders) =>
+  inExtension(
+    page,
+    ({ store }, folders) => store.putFolders(folders.map(([id, name, parentId = null]) => ({ id, name, parentId, createdAt: 1, updatedAt: 1 }))),
+    folders,
+  );
+const focus = (page) => inExtension(page, async ({ api }) => api.tabs.update((await api.tabs.getCurrent()).id, { active: true }));
+const stored = (page) => inExtension(page, async ({ store }) => ({ collections: await store.getCollections(), folders: await store.getFolders() }));
+// The visible tree as indented lines: "  name (count)", with + for a closed folder, - for an
+// open one, and * for the selected item.
+const outline = (page) =>
+  page.$$eval('#tree [role="treeitem"]', (items) =>
+    items.map((li) => {
+      const depth = Number(li.style.getPropertyValue('--depth'));
+      const state = { true: '-', false: '+' }[li.getAttribute('aria-expanded')] ?? ' ';
+      const label = li.querySelector(':scope > .node .label').textContent;
+      return `${'  '.repeat(depth)}${state}${label}${li.getAttribute('aria-selected') === 'true' ? ' *' : ''}`;
+    }),
+  );
+const focusedLabel = (page) => page.evaluate(() => document.activeElement.closest('[role="treeitem"]')?.querySelector(':scope > .node .label').textContent);
+const treeItem = (page, name) =>
+  page.evaluateHandle((name) => [...document.querySelectorAll('#tree [role="treeitem"]')].find((li) => li.querySelector(':scope > .node .label').textContent === name), name);
+async function clickItem(page, name, part = '.label') {
+  const item = await treeItem(page, name);
+  await (await item.$(`:scope > .node ${part}`)).click();
+}
+async function menu(page, action) {
+  await page.click('#more');
+  await page.waitForSelector('#more-menu:popover-open');
+  await page.click(`#more-menu [data-action="${action}"]`);
+}
+async function moveTo(page, folderName) {
+  await menu(page, 'move');
+  await page.waitForSelector('#move-dialog[open]');
+  const value = await page.$eval('#move-target', (select, name) => [...select.options].find((o) => o.textContent.trim() === name).value, folderName);
+  await page.select('#move-target', value);
+  await page.click('#move-dialog button[value="move"]');
+}
+
+test('"New folder" makes a folder ready to rename, inside the open folder, and stores one key per folder', async (t) => {
+  const { page } = await setup(t);
+  await page.click('#new-folder');
+  await until(async () => (await page.evaluate(() => document.activeElement.matches('.folder .name'))) === true, 'the name field to take focus');
+  await page.keyboard.type('Work');
+  await page.keyboard.press('Enter');
+  await until(async () => (await stored(page)).folders[0]?.name === 'Work');
+  assert.deepEqual(await outline(page), [' Work *']);
+  assert.equal(await page.$eval('#empty', (el) => el.hidden), true, 'a folder is something to show');
+  assert.equal(await page.$eval('#restore', (el) => el.disabled), true, 'a folder has no tabs of its own to restore');
+
+  // With Work open, the next folder goes inside it.
+  await page.click('#new-folder');
+  await until(
+    () => page.evaluate(() => document.activeElement.matches('.folder .name') && document.activeElement.value === 'New folder'),
+    'the new folder name to take focus',
+  );
+  await page.keyboard.type('Reading');
+  await page.keyboard.press('Enter');
+  await until(async () => (await outline(page)).join('|') === '-Work|   Reading *');
+
+  const keys = await inExtension(page, async ({ api }) => Object.keys(await api.storage.local.get(null)));
+  const { folders } = await stored(page);
+  const work = folders.find((f) => f.name === 'Work');
+  assert.deepEqual(keys.filter((k) => k.startsWith('folder:')).sort(), folders.map((f) => `folder:${f.id}`).sort());
+  assert.equal(folders.find((f) => f.name === 'Reading').parentId, work.id);
+});
+
+test('"Move to" puts a collection in a folder, and the folder shows and opens what is in it', async (t) => {
+  const { page } = await setup(t);
+  await seed(page, 'https://a.test/ | A\n');
+  await page.waitForSelector('.collection');
+  await seedFolders(page, [['f1', 'Work'], ['f2', 'Inner', 'f1']]);
+  await until(async () => (await outline(page)).length === 2);
+  await moveTo(page, 'Inner');
+  await until(async () => (await stored(page)).collections[0].folderId === 'f2');
+  await until(async () => (await outline(page)).length === 3);
+  const [name] = (await outline(page))[2].trim().split(' *');
+  assert.deepEqual(await outline(page), ['-Work', '  -Inner', `     ${name} *`], 'the folders open to show the moved collection, still open');
+
+  await clickItem(page, 'Work');
+  assert.deepEqual(await page.$$eval('.folder .item .label', (els) => els.map((el) => el.textContent)), ['Inner']);
+  assert.equal(await page.$eval('.folder .count', (el) => el.textContent), '1 item, 1 tab');
+  await page.click('.folder .item');
+  assert.deepEqual(await page.$$eval('.folder .item .label', (els) => els.map((el) => el.textContent)), [name]);
+  await page.click('.folder .item');
+  await page.waitForSelector('.collection');
+  assert.deepEqual(await page.$$eval('.collection .open', (els) => els.map((el) => el.textContent)), ['A']);
+
+  // And back out to the top level.
+  await moveTo(page, 'Top level');
+  await until(async () => (await stored(page)).collections[0].folderId === null);
+});
+
+test('a folder moves into another folder but never into itself or a folder inside it', async (t) => {
+  const { page } = await setup(t);
+  await seedFolders(page, [['a', 'A'], ['b', 'B', 'a'], ['c', 'C']]);
+  await until(async () => (await outline(page)).length === 2);
+  await clickItem(page, 'A');
+  await menu(page, 'move');
+  await page.waitForSelector('#move-dialog[open]');
+  const options = await page.$$eval('#move-target option', (els) => els.map((el) => el.textContent.trim()));
+  assert.deepEqual(options, ['Top level', 'C'], 'A itself and B inside it are not offered');
+  await page.keyboard.press('Escape');
+  await until(async () => !(await page.$eval('#move-dialog', (el) => el.open)));
+  assert.equal((await stored(page)).folders.find((f) => f.id === 'a').parentId, null, 'Escape moves nothing');
+
+  await moveTo(page, 'C');
+  await until(async () => (await stored(page)).folders.find((f) => f.id === 'a').parentId === 'c');
+  assert.deepEqual(await outline(page), ['-C', '  -A *', '     B']);
+});
+
+test('renaming a folder in the main pane renames it in every open TabStore tab', async (t) => {
+  const { browser, pageUrl, page } = await setup(t);
+  await seedFolders(page, [['a', 'Old']]);
+  const other = await openTabStore(browser, pageUrl);
+  await focus(page);
+  await until(async () => (await outline(page)).length === 1);
+  await clickItem(page, 'Old');
+  await menu(page, 'rename');
+  await page.keyboard.type('New');
+  await page.keyboard.press('Enter');
+  await until(async () => (await outline(other)).join() === ' New *');
+  // An empty name is not a name: the old one stays.
+  await menu(page, 'rename');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.$eval('.folder .name', (el) => el.value), 'New');
+  assert.equal((await stored(page)).folders[0].name, 'New');
+});
+
+test('deleting a folder takes two clicks and moves what was in it up a level', async (t) => {
+  const { page } = await setup(t);
+  await seedFolders(page, [['a', 'Outer'], ['b', 'Middle', 'a'], ['c', 'Inner', 'b']]);
+  await seed(page, 'https://x.test/ | X\n', 'b');
+  await until(async () => (await outline(page)).length === 1);
+  await clickItem(page, 'Outer');
+  await clickItem(page, 'Middle');
+  await menu(page, 'delete');
+  assert.deepEqual(
+    await page.$$eval('#more-menu > :not([hidden])', (els) => els.map((el) => el.dataset.action)),
+    ['rename', 'move', 'delete'],
+    'a folder gets only the actions that apply to folders',
+  );
+  assert.equal((await stored(page)).folders.length, 3, 'the first click only asks for confirmation');
+  await page.click('#more-menu [data-action="delete"]');
+  await until(async () => (await stored(page)).folders.length === 2);
+  const { collections, folders } = await stored(page);
+  assert.equal(collections[0].folderId, 'a');
+  assert.equal(folders.find((f) => f.id === 'c').parentId, 'a');
+  await until(async () => (await outline(page)).length === 3);
+  assert.deepEqual((await outline(page)).slice(0, 2), ['-Outer *', '   Inner'], 'the folder it was in opens');
+  assert.equal(await page.$eval('#status', (el) => el.textContent), 'Deleted “Middle”. What was in it moved to “Outer”.');
+});
+
+test('the tree follows the WAI-ARIA tree pattern from the keyboard', async (t) => {
+  const { page } = await setup(t);
+  await seed(page, 'https://x.test/ | X\n', 'b');
+  await page.waitForSelector('.collection');
+  await seedFolders(page, [['a', 'Alpha'], ['b', 'Bravo', 'a'], ['c', 'Charlie']]);
+  await until(async () => (await outline(page)).length === 2);
+  assert.deepEqual(await page.$eval('#tree', (el) => [el.getAttribute('role'), el.getAttribute('aria-label')]), ['tree', 'Collections and folders']);
+  assert.equal(await page.$$eval('#tree [tabindex="0"]', (els) => els.length), 1, 'one item is the Tab stop');
+
+  await page.focus('#tree [tabindex="0"]');
+  const press = async (...keys) => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  await press('Home');
+  assert.equal(await focusedLabel(page), 'Alpha');
+  await press('ArrowRight');
+  assert.deepEqual(await outline(page), ['-Alpha', '  +Bravo', ' Charlie'], 'Right opens a closed folder and keeps focus');
+  assert.equal(await focusedLabel(page), 'Alpha');
+  await press('ArrowRight');
+  assert.equal(await focusedLabel(page), 'Bravo', 'Right on an open folder moves to its first child');
+  await press('ArrowRight', 'ArrowRight');
+  assert.match(await focusedLabel(page), /\d/, 'into the collection, which is named by its date');
+  await press('ArrowRight');
+  assert.match(await focusedLabel(page), /\d/, 'Right on a collection does nothing');
+  await press('ArrowLeft');
+  assert.equal(await focusedLabel(page), 'Bravo', 'Left on a collection moves to its folder');
+  await press('ArrowLeft');
+  assert.deepEqual(await outline(page), ['-Alpha', '  +Bravo', ' Charlie'], 'Left closes an open folder');
+  await press('ArrowLeft');
+  assert.equal(await focusedLabel(page), 'Alpha', 'Left on a closed folder moves to its parent');
+  await press('End');
+  assert.equal(await focusedLabel(page), 'Charlie');
+  await press('ArrowUp', 'ArrowUp');
+  assert.equal(await focusedLabel(page), 'Alpha');
+  await press('ArrowDown');
+  assert.equal(await focusedLabel(page), 'Bravo');
+  await press('c');
+  assert.equal(await focusedLabel(page), 'Charlie', 'typing a letter jumps to the next item starting with it');
+  await press('Enter');
+  assert.deepEqual(await page.$$eval('.folder .name', (els) => els.map((el) => el.value)), ['Charlie'], 'Enter opens the item');
+  assert.equal(await focusedLabel(page), 'Charlie', 'focus stays in the tree');
+  assert.deepEqual(await page.$$eval('#tree [tabindex="0"]', (els) => els.map((el) => el.querySelector('.label').textContent)), ['Charlie']);
+});
+
+test('the chevron opens and closes a folder without opening it, and open folders stay open after a reload', async (t) => {
+  const { browser, pageUrl, page } = await setup(t);
+  await seed(page, 'https://x.test/ | X\n');
+  await page.waitForSelector('.collection');
+  await seedFolders(page, [['a', 'Alpha'], ['b', 'Bravo', 'a']]);
+  await until(async () => (await outline(page)).length === 2);
+  await clickItem(page, 'Alpha', '.chevron');
+  assert.deepEqual((await outline(page)).slice(0, 2), ['-Alpha', '   Bravo']);
+  assert.equal(await page.$('.folder'), null, 'the collection is still the open item');
+  const reopened = await openTabStore(browser, pageUrl);
+  assert.deepEqual((await outline(reopened)).slice(0, 2), ['-Alpha', '   Bravo']);
+  await clickItem(reopened, 'Alpha', '.chevron');
+  assert.deepEqual((await outline(reopened)).slice(0, 1), ['+Alpha']);
+});
+
+test('a collection whose folder is gone, as after a sync, shows at the top level', async (t) => {
+  const { page } = await setup(t);
+  await seed(page, 'https://x.test/ | X\n', 'deleted-elsewhere');
+  await seedFolders(page, [['a', 'Alpha', 'b'], ['b', 'Bravo', 'a']]);
+  await until(async () => (await outline(page)).length === 3);
+  assert.deepEqual((await outline(page)).slice(0, 2), [' Alpha', ' Bravo'], 'folders in a loop show at the top level');
+});
