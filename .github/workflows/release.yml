@@ -56,17 +56,38 @@ jobs:
     needs: [release-please, build]
     if: vars.CWS_EXTENSION_ID != ''
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # workload identity federation: no long-lived Google keys
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: release
-      - run: npx chrome-webstore-upload-cli@4 --source tabstore-*.zip
+      - id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.CWS_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.CWS_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+      # Chrome Web Store API v2: upload, wait for processing, submit for review.
+      - run: |
+          api=https://chromewebstore.googleapis.com
+          item="publishers/$PUBLISHER_ID/items/$EXTENSION_ID"
+          call() { curl --fail-with-body -sS -H "Authorization: Bearer $TOKEN" "$@"; }
+          state=$(call -X POST -H 'X-Goog-Upload-Protocol: raw' -H 'X-Goog-Upload-File-Name: extension.zip' \
+            --data-binary @"$(ls tabstore-*.zip)" "$api/upload/v2/$item:upload" | tee /dev/stderr | jq -r .uploadState)
+          for _ in $(seq 60); do
+            [ "$state" = IN_PROGRESS ] || break
+            sleep 5
+            state=$(call "$api/v2/$item:fetchStatus" | jq -r .lastAsyncUploadState)
+          done
+          [ "$state" = SUCCEEDED ] || { echo "Upload ended in state $state" >&2; exit 1; }
+          call -X POST -H 'Content-Type: application/json' -d '{"publishType":"DEFAULT_PUBLISH"}' "$api/v2/$item:publish"
         env:
+          TOKEN: ${{ steps.auth.outputs.access_token }}
           EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
           PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
-          CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
-          CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
-          REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
 
   publish-firefox:
     needs: [release-please, build]

@@ -34,10 +34,10 @@ The store jobs are skipped until these exist in the repo settings:
 
 | Store | Variables | Secrets |
 | --- | --- | --- |
-| Chrome Web Store | `CWS_EXTENSION_ID`, `CWS_PUBLISHER_ID` | `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET`, `CWS_REFRESH_TOKEN` |
+| Chrome Web Store | `CWS_EXTENSION_ID`, `CWS_PUBLISHER_ID`, `CWS_WORKLOAD_IDENTITY_PROVIDER`, `CWS_SERVICE_ACCOUNT` | none |
 | addons.mozilla.org | `AMO_PUBLISH` = `true` | `AMO_JWT_ISSUER`, `AMO_JWT_SECRET` |
 
-The first Chrome upload has to be done by hand in the developer dashboard to get the extension ID. Add a `RELEASE_PLEASE_TOKEN` secret (a fine-grained token with contents and pull-request write) so CI runs on the release PR; without it the release PR has no checks.
+Chrome uploads use a Google Cloud service account through workload identity federation, not an OAuth refresh token (Google accounts with Advanced Protection can't authorise unverified OAuth apps). The service account is added under Account in the Chrome Web Store dashboard, and the identity provider only accepts workflow runs on `main` of this repo. The first Chrome upload has to be done by hand in the developer dashboard to get the extension ID. Add a `RELEASE_PLEASE_TOKEN` secret (a fine-grained token with contents and pull-request write) so CI runs on the release PR; without it the release PR has no checks.
 
 ## Before you open a PR
 
