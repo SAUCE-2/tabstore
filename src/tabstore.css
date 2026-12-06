@@ -105,5 +105,8 @@ textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
 #settings summary .icon:first-child { color: var(--muted); }
 #settings[open] summary .icon:first-child { transform: rotate(90deg); }
 #settings label { display: block; margin: 0.75rem 0; }
+/* A grid of site and remove button, so the buttons line up. */
+#excluded-sites { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content max-content; gap: 0.2rem 0.75rem; align-items: center; }
+#excluded-sites li { display: contents; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; margin-top: 0.5rem; }
 #settings .file { margin: 0; display: inline-flex; align-items: center; gap: 0.4rem; }

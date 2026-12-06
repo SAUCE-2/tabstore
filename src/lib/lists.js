@@ -10,9 +10,41 @@ export function newList(tabs, { now = Date.now(), id = randomId } = {}) {
   return { id: id(), name: '', createdAt: now, updatedAt: now, tabs: tabs.map((t) => toTab(t, id)) };
 }
 
-// Pinned tabs stay open on purpose, and TabStore's own page is never saved.
-export function tabsToSave(tabs, pageUrl) {
-  return tabs.filter((t) => !t.pinned && !t.url.startsWith(pageUrl));
+// Pinned tabs stay open on purpose, TabStore's own page is never saved, and neither are tabs
+// from excluded sites.
+export function tabsToSave(tabs, pageUrl, excludedSites = []) {
+  return tabs.filter((t) => !t.pinned && !t.url.startsWith(pageUrl) && !excludedSites.includes(siteOf(t.url)));
+}
+
+// The host name of an http(s) URL, or '' for anything else.
+export function siteOf(url) {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return protocol === 'http:' || protocol === 'https:' ? hostname : '';
+  } catch {
+    return '';
+  }
+}
+
+export function excludeSite(sites, url) {
+  const site = siteOf(url);
+  return !site || sites.includes(site) ? sites : [...sites, site].sort();
+}
+
+// Which of a window's tabs each "Save ..." menu item takes, relative to the tab it was used on.
+// `tabs` are the window's tabs; a tab with no group has groupId -1 (or none in older browsers).
+const SCOPES = {
+  window: () => true,
+  group: (t, tab) => tab.groupId > -1 && t.groupId === tab.groupId,
+  selected: (t) => t.highlighted,
+  this: (t, tab) => t.id === tab.id,
+  others: (t, tab) => t.id !== tab.id,
+  left: (t, tab) => t.index < tab.index,
+  right: (t, tab) => t.index > tab.index,
+};
+
+export function tabsInScope(scope, tabs, tab) {
+  return [...tabs].sort((a, b) => a.index - b.index).filter((t) => SCOPES[scope](t, tab));
 }
 
 export function removeTabs(list, tabIds, now = Date.now()) {

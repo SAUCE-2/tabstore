@@ -1,7 +1,7 @@
 // Everything that touches browser tabs. The background script and the TabStore page both call
 // these, and the browser tests call them directly where a real toolbar click isn't possible.
-import { newList, removeTabs, tabsToSave } from './lists.js';
-import { api, getList, getSettings, putLists, updateList } from './store.js';
+import { excludeSite, newList, removeTabs, tabsInScope, tabsToSave } from './lists.js';
+import { api, getList, getSettings, putLists, updateList, updateSettings } from './store.js';
 
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
 
@@ -17,7 +17,7 @@ export async function openPage(windowId) {
 
 // The page opens first, so the window still has a tab once the saved ones close.
 async function saveAndClose(windowId, tabs) {
-  const toSave = tabsToSave(tabs, pageUrl());
+  const toSave = tabsToSave(tabs, pageUrl(), (await getSettings()).excludedSites);
   await openPage(windowId);
   if (!toSave.length) return null;
   const list = newList(toSave);
@@ -28,6 +28,15 @@ async function saveAndClose(windowId, tabs) {
 
 export async function saveWindow(windowId) {
   return saveAndClose(windowId, await api.tabs.query({ windowId }));
+}
+
+// Saves part of a window, relative to `tab`: see tabsInScope for the scopes.
+export async function saveTabs(scope, tab) {
+  return saveAndClose(tab.windowId, tabsInScope(scope, await api.tabs.query({ windowId: tab.windowId }), tab));
+}
+
+export async function excludeSiteOf(url) {
+  await updateSettings((s) => ({ excludedSites: excludeSite(s.excludedSites, url) }));
 }
 
 export async function saveAllWindows(windowId) {

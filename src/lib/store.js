@@ -6,7 +6,7 @@ export const api = globalThis.browser ?? globalThis.chrome;
 const PREFIX = 'list:';
 const key = (id) => PREFIX + id;
 
-export const DEFAULT_SETTINGS = { keepAfterRestore: false };
+export const DEFAULT_SETTINGS = { keepAfterRestore: false, excludedSites: [] };
 
 export async function getLists() {
   const all = await api.storage.local.get(null);
@@ -55,8 +55,13 @@ export async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...settings };
 }
 
-export async function setSettings(patch) {
-  await api.storage.local.set({ settings: { ...(await getSettings()), ...patch } });
+// Read-modify-write of the settings, serialised like updateList. `change` gets the current
+// settings and returns the fields to change.
+export function updateSettings(change) {
+  return navigator.locks.request('tabstore-settings', async () => {
+    const settings = await getSettings();
+    await api.storage.local.set({ settings: { ...settings, ...change(settings) } });
+  });
 }
 
 export function onStorageChanged(callback) {
