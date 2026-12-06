@@ -8,8 +8,8 @@
   <link rel="stylesheet" href="tabstore.css">
   <script type="module" src="tabstore.js"></script>
 </head>
-<body>
-  <!-- Icon paths from Lucide (https://lucide.dev), ISC licence. -->
+<body class="app">
+  <!-- Icon paths from Lucide (https://lucide.dev), ISC licence; some derive from Feather, MIT licence. Notices: licences/lucide.txt -->
   <svg hidden>
     <defs>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
@@ -23,49 +23,47 @@
       <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
       <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
       <symbol id="i-empty" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+      <symbol id="i-rename" viewBox="0 0 24 24"><path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></symbol>
+      <symbol id="i-window" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4M2 8h20M6 4v4"/></symbol>
     </defs>
   </svg>
-  <header>
+  <header class="topbar">
     <h1>TabStore</h1>
-    <p id="total"></p>
     <div class="toolbar">
       <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search titles and URLs" aria-label="Search titles and URLs" autocomplete="off"></label>
-      <button id="dedupe-all" type="button" title="Remove duplicates in all lists"><svg class="icon" aria-hidden="true"><use href="#i-dedupe"/></svg><span>Remove duplicates</span></button>
+      <button id="restore" class="primary" type="button"><svg class="icon" aria-hidden="true"><use href="#i-restore"/></svg>Restore tabs</button>
+      <button id="more" type="button" popovertarget="more-menu">More<svg class="icon" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+      <button id="dedupe-all" class="icon-only" type="button" title="Remove duplicates in all collections" aria-label="Remove duplicates in all collections"><svg class="icon" aria-hidden="true"><use href="#i-dedupe"/></svg></button>
+      <div id="more-menu" class="menu" popover aria-label="More actions">
+        <button type="button" data-action="restore-here"><svg class="icon" aria-hidden="true"><use href="#i-restore"/></svg>Restore in this window</button>
+        <button type="button" data-action="restore-new-window"><svg class="icon" aria-hidden="true"><use href="#i-window"/></svg>Restore in a new window</button>
+        <button type="button" data-action="copy"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy links</button>
+        <hr>
+        <button type="button" data-action="rename"><svg class="icon" aria-hidden="true"><use href="#i-rename"/></svg>Rename</button>
+        <button type="button" data-action="dedupe"><svg class="icon" aria-hidden="true"><use href="#i-dedupe"/></svg>Remove duplicates</button>
+        <button type="button" data-action="delete" class="danger"><svg class="icon" aria-hidden="true"><use href="#i-delete"/></svg><span class="label">Delete</span></button>
+      </div>
     </div>
+    <button id="options" class="icon-only" type="button" title="Options" aria-label="Options"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></button>
   </header>
 
-  <main id="lists" aria-live="polite"></main>
+  <nav id="sidebar" aria-label="Collections">
+    <h2>Collections</h2>
+    <p id="total"></p>
+    <ul id="tree"></ul>
+  </nav>
+
+  <main id="collections" aria-live="polite"></main>
   <p id="empty" hidden><svg class="icon" aria-hidden="true"><use href="#i-empty"/></svg>No saved tabs. Click the TabStore button in the toolbar to save this window's tabs.</p>
+  <p id="status" role="status"></p>
 
-  <details id="settings">
-    <summary><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</summary>
-    <label><input id="keep-after-restore" type="checkbox"> Keep lists after restoring</label>
-
-    <h2>Sites never saved</h2>
-    <p id="no-excluded-sites">None. Right-click a page and choose TabStore → "Never save tabs from this site" to add one.</p>
-    <ul id="excluded-sites"></ul>
-
-    <h2>Export as text</h2>
-    <button id="export" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</button>
-
-    <h2>Import from text</h2>
-    <p>One <code>url | title</code> per line, with a blank line between lists.</p>
-    <textarea id="import-text" rows="6" aria-label="Text to import"></textarea>
-    <div class="row">
-      <button id="import" type="button"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>Import</button>
-      <label class="file"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>Or choose a file <input id="import-file" type="file" accept=".txt,text/plain"></label>
-    </div>
-    <p id="import-result" role="status"></p>
-  </details>
-
-  <template id="list-template">
-    <section class="list">
-      <div class="list-head">
-        <input class="name" aria-label="List name" maxlength="200">
+  <template id="collection-template">
+    <section class="collection">
+      <div class="collection-head">
+        <input class="name" aria-label="Collection name" maxlength="200">
         <span class="count"></span>
-        <button class="restore" type="button" title="Open every tab in this list"><svg class="icon" aria-hidden="true"><use href="#i-restore"/></svg>Restore all</button>
-        <button class="dedupe icon-only" type="button" title="Remove duplicates" aria-label="Remove duplicates"><svg class="icon" aria-hidden="true"><use href="#i-dedupe"/></svg></button>
-        <button class="delete icon-only" type="button" title="Delete list" aria-label="Delete list"><svg class="icon" aria-hidden="true"><use href="#i-delete"/></svg><span class="confirm"></span></button>
       </div>
       <ul class="tabs"></ul>
     </section>
@@ -77,6 +75,10 @@
       <span class="url"></span>
       <button class="remove icon-only" type="button" title="Delete tab" aria-label="Delete tab"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </li>
+  </template>
+
+  <template id="node-template">
+    <li><button class="node" type="button"><span class="label"></span><span class="count"></span></button></li>
   </template>
 </body>
 </html>

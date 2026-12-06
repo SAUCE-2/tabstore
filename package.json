@@ -2,7 +2,7 @@
   "name": "tabstore",
   "version": "0.1.0",
   "private": true,
-  "description": "Save your open tabs into lists with one click and restore them later. Your lists stay in your browser.",
+  "description": "Save your open tabs into collections with one click and restore them later. Your collections stay in your browser.",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "engines": {

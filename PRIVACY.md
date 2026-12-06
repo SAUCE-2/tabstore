@@ -2,7 +2,7 @@
 
 _Last updated: 6 December 2026_
 
-TabStore is a browser extension that saves your open tabs into lists. This policy covers the extension as published on the Chrome Web Store, Firefox Add-ons and Microsoft Edge Add-ons.
+TabStore is a browser extension that saves your open tabs into collections. This policy covers the extension as published on the Chrome Web Store, Firefox Add-ons and Microsoft Edge Add-ons.
 
 ## The short version
 
@@ -10,8 +10,8 @@ TabStore has no servers and no analytics. We (the developers) never receive, see
 
 ## What the extension stores, and where
 
-- **Your tab lists**: the titles and URLs of the tabs you save, plus the names you give your lists. They are kept in your browser's extension storage on your own device.
-- **Your settings**, such as whether restored lists are kept and the sites whose tabs are never saved. They are kept in the same place.
+- **Your tab collections**: the titles and URLs of the tabs you save, plus the names you give your collections. They are kept in your browser's extension storage on your own device.
+- **Your settings**, such as whether restored collections are kept and the sites whose tabs are never saved. They are kept in the same place.
 
 TabStore doesn't send any of this anywhere. It makes no network requests of its own; the only pages it loads are the tabs you restore.
 
