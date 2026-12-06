@@ -3,6 +3,7 @@ import {
   clickSelection,
   dedupeAll,
   dedupeCollection,
+  deleteCollection,
   deleteTabs,
   exportText,
   limitSelection,
@@ -10,6 +11,9 @@ import {
   pickTabs,
   removeTab,
   renameCollection,
+  setLocked,
+  setStarred,
+  starredFirst,
 } from './lib/collections.js';
 import { api, getCollections, onStorageChanged, updateCollection, withAllCollections } from './lib/store.js';
 
@@ -60,6 +64,14 @@ function paintPicked() {
   $('#selection-bar').hidden = !count;
   for (const button of ['#restore', '#more', '#dedupe-all']) $(button).hidden = count > 0;
   $('#selection-count').textContent = `${count} selected`;
+  const editable = pickedCollections()
+    .filter((c) => !c.locked)
+    .reduce((n, c) => n + c.tabs.length, 0);
+  if (!editable) deleteArmed = false;
+  for (const id of ['#move-selected', '#delete-selected']) {
+    $(id).disabled = !editable;
+    $(id).title = !editable && count ? 'Unlock the collection first' : '';
+  }
   $('#delete-selected .label').textContent = deleteArmed ? 'Confirm delete' : 'Delete';
   $('#delete-selected').toggleAttribute('data-armed', deleteArmed);
   if (count) menu.hidePopover();
@@ -86,6 +98,10 @@ function collectionSection(collection, tabs) {
   const name = section.querySelector('.name');
   name.value = collection.name;
   name.placeholder = dateFormat.format(collection.createdAt);
+  // Locked: the name is read-only, there are no delete buttons, and the badge says why.
+  name.readOnly = Boolean(collection.locked);
+  section.classList.toggle('locked', Boolean(collection.locked));
+  section.querySelector('.locked-badge').hidden = !collection.locked;
   section.querySelector('.count').textContent = plural(collection.tabs.length, 'tab');
   section.querySelector('.tabs').append(
     ...tabs.map((tab) => {
@@ -96,6 +112,7 @@ function collectionSection(collection, tabs) {
       link.textContent = tab.title || tab.url;
       li.querySelector('.pick').setAttribute('aria-label', `Select ${link.textContent}`);
       li.querySelector('.url').textContent = tab.url;
+      if (collection.locked) li.querySelector('.remove').remove();
       return li;
     }),
   );
@@ -126,6 +143,7 @@ function render() {
   const actionable = shown.some(({ collection }) => collection.id === selectedId);
   $('#restore').disabled = $('#more').disabled = !actionable;
   if (!actionable || menu.dataset.target !== selectedId) menu.hidePopover();
+  updateMenu();
   if (focusedNode) $(`.node[data-id="${focusedNode}"]`)?.focus();
   // Its list of collections would be out of date.
   moveMenu.hidePopover();
@@ -133,7 +151,7 @@ function render() {
 
   if (editing) {
     const input = $(`.collection[data-id="${editing.id}"] .name`);
-    if (input) {
+    if (input && !input.readOnly) {
       input.value = editing.value;
       input.focus();
     }
@@ -146,12 +164,18 @@ function node(collection) {
   button.dataset.id = collection.id;
   if (collection.id === selectedId) button.setAttribute('aria-current', 'true');
   button.querySelector('.label').textContent = label(collection);
+  // toggleAttribute, because SVG elements have no `hidden` property.
+  button.querySelector('.star').toggleAttribute('hidden', !collection.starred);
+  button.querySelector('.lock').toggleAttribute('hidden', !collection.locked);
+  if (collection.starred || collection.locked) {
+    button.title = [collection.starred && 'Starred', collection.locked && 'Locked'].filter(Boolean).join(', ');
+  }
   button.querySelector('.count').textContent = collection.tabs.length;
   return li;
 }
 
 async function refresh() {
-  collections = await getCollections();
+  collections = starredFirst(await getCollections());
   render();
 }
 
@@ -238,9 +262,12 @@ $('#delete-selected').addEventListener('click', async () => {
     return;
   }
   const ids = picked.selected;
+  const deletedCount = pickedCollections()
+    .filter((c) => !c.locked)
+    .reduce((n, c) => n + c.tabs.length, 0);
   clearPicked();
   await withAllCollections((all) => deleteTabs(all, ids));
-  showStatus(`Deleted ${plural(ids.size, 'tab')}.`);
+  showStatus(`Deleted ${plural(deletedCount, 'tab')}.`);
 });
 
 // Lists "New collection" and every collection. One that already holds every picked tab is disabled.
@@ -258,7 +285,8 @@ moveMenu.addEventListener('beforetoggle', (event) => {
   const targets = collections.map((c) => {
     const button = item(label(c), 'i-move');
     button.dataset.target = c.id;
-    button.disabled = [...picked.selected].every((id) => c.tabs.some((t) => t.id === id));
+    button.disabled = Boolean(c.locked) || [...picked.selected].every((id) => c.tabs.some((t) => t.id === id));
+    if (c.locked) button.title = 'Unlock the collection first';
     return button;
   });
   moveMenu.replaceChildren(fresh, document.createElement('hr'), ...targets);
@@ -272,7 +300,10 @@ moveMenu.addEventListener('click', async (event) => {
   if (targetId && !target) return;
   const name = target ? label(target) : 'a new collection';
   const ids = picked.selected;
-  const moved = pickTabs(collections.filter((c) => c.id !== targetId), ids).reduce((n, c) => n + c.tabs.length, 0);
+  const moved = pickTabs(
+    collections.filter((c) => c.id !== targetId && !c.locked),
+    ids,
+  ).reduce((n, c) => n + c.tabs.length, 0);
   moveMenu.hidePopover();
   clearPicked();
   await withAllCollections((all) => moveTabs(all, ids, targetId));
@@ -329,6 +360,21 @@ menu.addEventListener('toggle', (event) => {
   }
 });
 
+// The Star and Lock items say what they'll do, and a locked collection's Rename, Remove duplicates
+// and Delete are disabled.
+function updateMenu() {
+  const collection = selected();
+  const item = (action) => menu.querySelector(`[data-action="${action}"]`);
+  item('star').querySelector('.label').textContent = collection?.starred ? 'Unstar' : 'Star';
+  const lock = item('lock');
+  lock.querySelector('.label').textContent = collection?.locked ? 'Unlock' : 'Lock';
+  lock.querySelector('use').setAttribute('href', collection?.locked ? '#i-unlock' : '#i-lock');
+  for (const action of ['rename', 'dedupe', 'delete']) {
+    item(action).disabled = Boolean(collection?.locked);
+    item(action).title = collection?.locked ? 'Unlock the collection first' : '';
+  }
+}
+
 const menuActions = {
   'restore-here': async (id) => restoreCollection(id, await windowId()),
   'restore-new-window': (id) => restoreCollectionInNewWindow(id),
@@ -346,13 +392,23 @@ const menuActions = {
     input.focus();
     input.select();
   },
+  star: (id) => {
+    const starred = !selected()?.starred;
+    return updateCollection(id, (c) => setStarred(c, starred));
+  },
+  lock: (id) => {
+    const locked = !selected()?.locked;
+    return updateCollection(id, (c) => setLocked(c, locked));
+  },
   dedupe: (id) => updateCollection(id, (c) => dedupeCollection(c)),
-  delete: (id) => updateCollection(id, () => null),
+  delete: (id) => updateCollection(id, (c) => deleteCollection(c)),
 };
 
 menu.addEventListener('click', (event) => {
-  const action = event.target.closest('[data-action]')?.dataset.action;
-  if (!action || menu.dataset.target !== selectedId || $('#more').disabled) return;
+  const item = event.target.closest('[data-action]');
+  const action = item?.dataset.action;
+  // A click on the icon inside a disabled item can still reach here in some browsers.
+  if (!action || item.disabled || menu.dataset.target !== selectedId || $('#more').disabled) return;
   // Two clicks instead of confirm(): the first arms the item, and the menu stays open.
   // Armed for one collection, so a selection that changes in between never deletes another.
   if (action === 'delete' && deleteItem.dataset.armedFor !== selectedId) {

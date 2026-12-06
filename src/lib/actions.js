@@ -46,8 +46,9 @@ export async function excludeSiteOf(url) {
 
 // Opens the tabs in order and returns the browser tabs it opened. A URL the browser refuses to open
 // (about:newtab in Firefox, file:, javascript:) is skipped and stays in the collection, so nothing
-// is lost. The tabs that opened leave the collection unless "Keep collections after restoring" is on.
-async function restoreTabs(collectionId, tabs, windowId) {
+// is lost. The tabs that opened leave the collection unless it is locked or "Keep collections after
+// restoring" is on.
+async function restoreTabs(collection, tabs, windowId) {
   const opened = new Set();
   const created = [];
   for (const tab of tabs) {
@@ -58,13 +59,15 @@ async function restoreTabs(collectionId, tabs, windowId) {
       // Refused by the browser: leave it in the collection.
     }
   }
-  if (opened.size && !(await getSettings()).keepAfterRestore) await updateCollection(collectionId, (c) => removeTabs(c, opened));
+  if (opened.size && !collection.locked && !(await getSettings()).keepAfterRestore) {
+    await updateCollection(collection.id, (c) => removeTabs(c, opened));
+  }
   return created;
 }
 
 export async function restoreCollection(collectionId, windowId) {
   const collection = await getCollection(collectionId);
-  if (collection) await restoreTabs(collectionId, collection.tabs, windowId);
+  if (collection) await restoreTabs(collection, collection.tabs, windowId);
 }
 
 // The new window starts with the browser's new tab page, which closes once a tab has restored.
@@ -73,7 +76,7 @@ export async function restoreCollectionInNewWindow(collectionId) {
   if (!collection) return;
   const { id, tabs } = await api.windows.create({ focused: true });
   const [start] = tabs ?? (await api.tabs.query({ windowId: id }));
-  const [first] = await restoreTabs(collectionId, collection.tabs, id);
+  const [first] = await restoreTabs(collection, collection.tabs, id);
   if (!first) return;
   await api.tabs.update(first.id, { active: true });
   await api.tabs.remove(start.id);
@@ -81,6 +84,7 @@ export async function restoreCollectionInNewWindow(collectionId) {
 
 // Opens some of a collection's tabs, in the collection's order.
 export async function openTabs(collectionId, tabIds, windowId) {
-  const tabs = (await getCollection(collectionId))?.tabs.filter((t) => tabIds.has(t.id)) ?? [];
-  if (tabs.length) await restoreTabs(collectionId, tabs, windowId);
+  const collection = await getCollection(collectionId);
+  const tabs = collection?.tabs.filter((t) => tabIds.has(t.id)) ?? [];
+  if (tabs.length) await restoreTabs(collection, tabs, windowId);
 }

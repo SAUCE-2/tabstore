@@ -17,6 +17,10 @@ import {
   pickTabs,
   deleteTabs,
   moveTabs,
+  setLocked,
+  setStarred,
+  starredFirst,
+  deleteCollection,
 } from '../src/lib/collections.js';
 
 const EXTENSION = 'moz-extension://abc/';
@@ -201,4 +205,50 @@ test('moving nothing, or into a collection that is gone, changes nothing', () =>
   const collections = [pile('one', ['a']), pile('two', ['b'])];
   assert.deepEqual(moveTabs(collections, new Set(['b']), 'two'), { changed: [], deleted: [] });
   assert.deepEqual(moveTabs(collections, new Set(['a']), 'gone'), { changed: [], deleted: [] });
+});
+
+test('locking and starring set the field and bump updatedAt, and setting it again changes nothing', () => {
+  const collection = newCollection([tab('https://a.test/')], { now: 1, id: ids });
+  const locked = setLocked(collection, true, 5);
+  assert.equal(locked.locked, true);
+  assert.equal(locked.updatedAt, 5);
+  assert.equal(setLocked(locked, true, 9), locked);
+  assert.equal(setLocked(collection, false, 9), collection, 'a collection with no field is unlocked');
+  assert.equal(setLocked(locked, false, 7).locked, false);
+  const starred = setStarred(collection, true, 6);
+  assert.deepEqual([starred.starred, starred.updatedAt], [true, 6]);
+  assert.equal(setStarred(starred, true, 9), starred);
+  assert.equal(setStarred(starred, false, 8).starred, false);
+  assert.equal(collection.locked, undefined, 'collections are not mutated');
+});
+
+test('a locked collection can\'t be renamed, deleted or lose tabs until it is unlocked', () => {
+  const collection = newCollection([tab('https://a.test/'), tab('https://a.test/')], { now: 1, id: ids });
+  const locked = setLocked(collection, true, 2);
+  assert.equal(removeTab(locked, locked.tabs[0].id, 3), locked, 'restoring or deleting a tab keeps it');
+  assert.equal(renameCollection(locked, 'Reading', 3), locked);
+  assert.equal(dedupeCollection(locked, 3), locked);
+  assert.equal(deleteCollection(locked), locked);
+  assert.deepEqual(deleteTabs([locked], new Set([locked.tabs[0].id]), 3), { changed: [], deleted: [] });
+  const other = newCollection([tab('https://b.test/')], { now: 2, id: ids });
+  assert.deepEqual(moveTabs([locked, other], new Set([locked.tabs[0].id]), other.id, { now: 3 }), { changed: [], deleted: [] });
+  assert.deepEqual(moveTabs([locked, other], new Set([other.tabs[0].id]), locked.id, { now: 3 }), { changed: [], deleted: [] });
+  const unlocked = setLocked(locked, false, 4);
+  assert.equal(removeTab(unlocked, unlocked.tabs[0].id, 5).tabs.length, 1);
+  assert.equal(renameCollection(unlocked, 'Reading', 5).name, 'Reading');
+  assert.equal(deleteCollection(unlocked), null);
+});
+
+test('removing duplicates in all collections never changes a locked one, and its copy wins', () => {
+  const older = newCollection([tab('https://a.test/'), tab('https://b.test/')], { now: 10, id: ids });
+  const locked = setLocked(newCollection([tab('https://a.test/'), tab('https://a.test/')], { now: 20, id: ids }), true, 20);
+  const { changed, deleted } = dedupeAll([older, locked], 99);
+  assert.deepEqual(deleted, []);
+  assert.deepEqual(changed.map((c) => [c.id, c.tabs.map((t) => t.url)]), [[older.id, ['https://b.test/']]]);
+});
+
+test('starred collections come first in the sidebar, each group keeping its order', () => {
+  const [a, b, c, d] = [1, 2, 3, 4].map((now) => newCollection([tab('https://a.test/')], { now, id: ids }));
+  const order = starredFirst([a, setStarred(b, true), c, setStarred(d, true)]).map((x) => x.createdAt);
+  assert.deepEqual(order, [2, 4, 1, 3]);
 });

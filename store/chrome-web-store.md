@@ -19,8 +19,9 @@ This is the listing for the local-only release. Sync isn't built yet, so nothing
 > • Click the TabStore button to save the window's unpinned tabs into a new collection and close them. Pinned tabs stay open and aren't saved.
 > • Right-click a page to save only part of the window: just this tab, every tab except this one, the tabs to its left or right, the selected tabs or the tab group. You can also save the tabs from all windows at once, or open TabStore without saving. The button's right-click menu has the most used of these.
 > • Choose "Never save tabs from this site" to keep a site's tabs open whenever you save.
-> • Find your collections in the sidebar. Restore a whole collection, in this window or a new one, or a single tab. Restored tabs leave the collection, unless you turn on "Keep collections after restoring".
+> • Find your collections in the sidebar. Restore a whole collection, in this window or a new one, or a single tab. Restored tabs leave the collection, unless the collection is locked or you turn on "Keep collections after restoring".
 > • Rename, delete and copy collections, search saved tabs by title or URL, and remove duplicate tabs from one collection or from all of them.
+> • Star the collections you use most to keep them at the top of the sidebar. Lock a collection to keep it as it is: restoring it keeps its tabs, and it can't be renamed, changed or deleted until you unlock it.
 > • Export your collections as text and import them again, one "url | title" per line.
 >
 > Source code and issue tracker: https://github.com/SAUCE-2/tabstore

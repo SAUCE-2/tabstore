@@ -1,6 +1,11 @@
 // The collection model. Pure functions only: no browser APIs, so node:test covers all of it.
-// A collection is { id, name, createdAt, updatedAt, tabs: [{ id, url, title }] }. An empty name
-// means "show the date and time". Functions never mutate; they return a new collection.
+// A collection is { id, name, createdAt, updatedAt, tabs: [{ id, url, title }], locked?, starred? }.
+// An empty name means "show the date and time". Functions never mutate; they return a new
+// collection, or the same one when nothing changes.
+//
+// A locked collection can't be renamed, deleted or have tabs removed, by hand, by removing
+// duplicates or by restoring it: restoring a locked collection always keeps its tabs. Only
+// unlocking (and starring) changes it. A starred collection is listed first in the sidebar.
 
 export const randomId = () => crypto.randomUUID();
 
@@ -47,7 +52,22 @@ export function tabsInScope(scope, tabs, tab) {
   return [...tabs].sort((a, b) => a.index - b.index).filter((t) => SCOPES[scope](t, tab));
 }
 
+export function setLocked(collection, locked, now = Date.now()) {
+  return Boolean(collection.locked) === locked ? collection : { ...collection, locked, updatedAt: now };
+}
+
+export function setStarred(collection, starred, now = Date.now()) {
+  return Boolean(collection.starred) === starred ? collection : { ...collection, starred, updatedAt: now };
+}
+
+// Starred collections first; otherwise the order is kept (sort() is stable).
+export const starredFirst = (collections) => [...collections].sort((a, b) => Boolean(b.starred) - Boolean(a.starred));
+
+// What store.updateCollection takes as "delete it": null, unless the collection is locked.
+export const deleteCollection = (collection) => (collection.locked ? collection : null);
+
 export function removeTabs(collection, tabIds, now = Date.now()) {
+  if (collection.locked) return collection;
   return { ...collection, tabs: collection.tabs.filter((t) => !tabIds.has(t.id)), updatedAt: now };
 }
 
@@ -55,11 +75,16 @@ export const removeTab = (collection, tabId, now) => removeTabs(collection, new 
 
 export function renameCollection(collection, name, now = Date.now()) {
   name = name.trim();
-  return name === collection.name ? collection : { ...collection, name, updatedAt: now };
+  return collection.locked || name === collection.name ? collection : { ...collection, name, updatedAt: now };
 }
 
 // Duplicates are exact URL matches; the first copy wins.
+// A locked collection keeps its duplicates but still marks its URLs as seen.
 function keepFirst(collection, seen, now) {
+  if (collection.locked) {
+    for (const t of collection.tabs) seen.add(t.url);
+    return collection;
+  }
   const tabs = collection.tabs.filter((t) => !seen.has(t.url) && seen.add(t.url));
   return tabs.length === collection.tabs.length ? collection : { ...collection, tabs, updatedAt: now };
 }
@@ -68,12 +93,14 @@ export function dedupeCollection(collection, now = Date.now()) {
   return keepFirst(collection, new Set(), now);
 }
 
-// Across all collections the copy in the oldest one wins. Collections left empty are deleted.
+// Across all collections the copy in a locked collection wins, then the copy in the oldest one.
+// Collections left empty are deleted.
 export function dedupeAll(collections, now = Date.now()) {
   const seen = new Set();
   const changed = [];
   const deleted = [];
-  for (const collection of byAge(collections)) {
+  const lockedFirst = byAge(collections).sort((a, b) => Boolean(b.locked) - Boolean(a.locked));
+  for (const collection of lockedFirst) {
     const after = keepFirst(collection, seen, now);
     if (after === collection) continue;
     if (after.tabs.length) changed.push(after);
@@ -136,13 +163,13 @@ export function pickTabs(collections, tabIds) {
   return collections.map((c) => ({ ...c, tabs: c.tabs.filter((t) => tabIds.has(t.id)) })).filter((c) => c.tabs.length);
 }
 
-// Removes the tabs from every collection, in the { changed, deleted } shape withAllCollections
-// takes. Collections left empty are deleted.
+// Removes the tabs from every unlocked collection, in the { changed, deleted } shape
+// withAllCollections takes. Collections left empty are deleted.
 export function deleteTabs(collections, tabIds, now = Date.now()) {
   const changed = [];
   const deleted = [];
   for (const collection of collections) {
-    if (!collection.tabs.some((t) => tabIds.has(t.id))) continue;
+    if (collection.locked || !collection.tabs.some((t) => tabIds.has(t.id))) continue;
     const after = removeTabs(collection, tabIds, now);
     if (after.tabs.length) changed.push(after);
     else deleted.push(collection.id);
@@ -150,13 +177,13 @@ export function deleteTabs(collections, tabIds, now = Date.now()) {
   return { changed, deleted };
 }
 
-// Moves the tabs to the end of collection `targetId`, in the order of `collections`, or into a new
-// collection when `targetId` is null. Tabs already in the target stay where they are. Collections
-// left empty are deleted.
+// Moves the tabs from unlocked collections to the end of unlocked collection `targetId`, in the
+// order of `collections`, or into a new collection when `targetId` is null. Tabs already in the
+// target stay where they are. Collections left empty are deleted.
 export function moveTabs(collections, tabIds, targetId, { now = Date.now(), id = randomId } = {}) {
   const target = collections.find((c) => c.id === targetId);
-  if (targetId !== null && !target) return { changed: [], deleted: [] };
-  const sources = collections.filter((c) => c.id !== targetId);
+  if (targetId !== null && (!target || target.locked)) return { changed: [], deleted: [] };
+  const sources = collections.filter((c) => c.id !== targetId && !c.locked);
   const moving = pickTabs(sources, tabIds).flatMap((c) => c.tabs);
   if (!moving.length) return { changed: [], deleted: [] };
   const { changed, deleted } = deleteTabs(sources, tabIds, now);

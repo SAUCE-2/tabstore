@@ -508,3 +508,105 @@ test('opening picked tabs opens them in this window and takes them out of their 
     return urls.includes(site.url('b')) && urls.includes(site.url('c'));
   }, 'the picked tabs to open');
 });
+
+const menuItem = (page, action) =>
+  page.$eval(`#more-menu [data-action="${action}"]`, (el) => ({ text: el.textContent, disabled: el.disabled }));
+
+test('a locked collection keeps its tabs when restored, and can\'t be renamed, changed or deleted until unlocked', async (t) => {
+  const { control, site } = await setup(t);
+  await save(control, await newWindow(control, [site.url('a'), site.url('a')]));
+  await focus(control);
+  await control.waitForSelector('.collection');
+  const [before] = await collectionsOf(control);
+
+  await menu(control, 'lock');
+  await until(async () => (await collectionsOf(control))[0].locked === true);
+  assert.ok((await collectionsOf(control))[0].updatedAt > before.updatedAt, 'locking bumps updatedAt');
+  await control.waitForSelector('.collection.locked .locked-badge:not([hidden])');
+  assert.equal(await control.$eval('.collection .name', (el) => el.readOnly), true);
+  assert.equal(await control.$$eval('.collection .remove', (els) => els.length), 0, 'no tab delete buttons');
+  assert.equal(await control.$eval('#tree .node .lock', (el) => el.hasAttribute('hidden')), false, 'the sidebar shows the lock');
+
+  await control.click('#more');
+  await control.waitForSelector('#more-menu:popover-open');
+  assert.deepEqual(await menuItem(control, 'lock'), { text: 'Unlock', disabled: false });
+  for (const action of ['rename', 'dedupe', 'delete']) assert.equal((await menuItem(control, action)).disabled, true, action);
+  await control.click('#more-menu [data-action="delete"]');
+  assert.equal((await menuItem(control, 'delete')).text, 'Delete', 'a disabled delete never arms');
+  await control.keyboard.press('Escape');
+
+  const tabCount = async () => (await windowState(control, await controlWindow(control))).tabs.length;
+  const open = await tabCount();
+  await control.click('#restore');
+  await control.click('.collection .open');
+  await until(async () => (await tabCount()) === open + 3);
+  assert.equal((await collectionsOf(control))[0].tabs.length, 2, 'restoring and opening keep every tab');
+
+  await menu(control, 'lock');
+  await until(async () => (await collectionsOf(control))[0].locked === false);
+  await control.waitForSelector('.collection .remove');
+  await menu(control, 'delete');
+  await control.click('#more-menu [data-action="delete"]');
+  await until(async () => (await collectionsOf(control)).length === 0);
+});
+
+test('a starred collection moves to the top of the sidebar with a star, and back when unstarred', async (t) => {
+  const { control } = await setup(t);
+  await seed(control, 'https://a.test/ | A\n\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n');
+  await until(async () => (await tree(control)).length === 3);
+  const counts = () => control.$$eval('#tree .node', (els) => els.map((el) => [el.textContent, !el.querySelector('.star').hasAttribute('hidden')]));
+  await control.click('#tree li:nth-child(3) .node');
+  assert.deepEqual(await shown(control), [['A']]);
+
+  await menu(control, 'star');
+  await until(async () => (await counts())[0][1]);
+  assert.equal((await tree(control)).length, 3);
+  assert.equal(await control.$eval('#tree li:first-child .node', (el) => el.getAttribute('aria-current')), 'true', 'it stays selected');
+  assert.equal((await collectionsOf(control)).find((c) => c.tabs[0].title === 'A').starred, true);
+  await control.click('#more');
+  await control.waitForSelector('#more-menu:popover-open');
+  assert.equal((await menuItem(control, 'star')).text, 'Unstar');
+  await control.click('#more-menu [data-action="star"]');
+  await until(async () => !(await counts()).some(([, starred]) => starred));
+  assert.equal(await control.$eval('#tree li:nth-child(3) .node', (el) => el.getAttribute('aria-current')), 'true', 'back in date order');
+});
+
+test('queued Lock clicks stay locked, and unlocking mid-restore still keeps the locked collection', async (t) => {
+  const { control, site } = await setup(t);
+  await save(control, await newWindow(control, [site.url('a'), site.url('b'), site.url('c')]));
+  await focus(control);
+  await control.waitForSelector('.collection');
+
+  await control.click('#more');
+  await control.waitForSelector('#more-menu:popover-open');
+  await control.evaluate(() => {
+    const item = document.querySelector('#more-menu [data-action="lock"]');
+    item.click();
+    item.click();
+  });
+  await until(async () => (await collectionsOf(control))[0].locked === true);
+  // Wait for every queued collection write to finish before checking the final state.
+  await control.evaluate(() => navigator.locks.request('tabstore-collections', () => {}));
+  assert.equal((await collectionsOf(control))[0].locked, true, 'two clicks labelled Lock leave it locked');
+
+  const winId = await controlWindow(control);
+  const [{ id }] = await collectionsOf(control);
+  await inExtension(
+    control,
+    async ({ actions, api, store }, { collectionId, targetWindow }) => {
+      const { setLocked } = await import('/lib/collections.js');
+      let unlocked;
+      const onCreated = () => {
+        api.tabs.onCreated.removeListener(onCreated);
+        unlocked = store.updateCollection(collectionId, (c) => setLocked(c, false));
+      };
+      api.tabs.onCreated.addListener(onCreated);
+      await actions.restoreCollection(collectionId, targetWindow);
+      await unlocked;
+    },
+    { collectionId: id, targetWindow: winId },
+  );
+  const [after] = await collectionsOf(control);
+  assert.equal(after.locked, false);
+  assert.equal(after.tabs.length, 3, 'restoring a locked collection keeps its tabs even if unlocked mid-restore');
+});
