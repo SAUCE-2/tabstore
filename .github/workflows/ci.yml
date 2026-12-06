@@ -60,6 +60,24 @@ jobs:
       - run: npm ci
         env:
           PUPPETEER_SKIP_DOWNLOAD: 'true'
+      # Chrome is pinned by Puppeteer in package-lock.json, Firefox ESR by version; Firefox
+      # stable floats, so its cache rotates weekly.
+      - name: Compute browser cache key
+        id: browser-cache
+        env:
+          BROWSER: ${{ matrix.install }}
+          LOCK_HASH: ${{ hashFiles('package-lock.json') }}
+        run: |
+          case "$BROWSER" in
+            chrome) key="chrome-$LOCK_HASH" ;;
+            firefox@stable) key="firefox-stable-$(date -u +%G-W%V)" ;;
+            *) key="$BROWSER" ;;
+          esac
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/puppeteer
+          key: puppeteer-${{ runner.os }}-${{ steps.browser-cache.outputs.key }}
       - name: Install ${{ matrix.install }}
         run: |
           path=$(npx puppeteer browsers install "$BROWSER" | tail -n 1 | cut -d' ' -f2-)

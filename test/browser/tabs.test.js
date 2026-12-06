@@ -1,6 +1,8 @@
 // Saving, restoring and managing collections in a real browser with the real extension loaded.
-// Each test starts its own browser, so no state leaks between tests.
-import { test } from 'node:test';
+// Each test starts its own browser, so no state leaks between tests; they run concurrently up to
+// four at a time to keep the suite fast without overloading CI runners.
+import { availableParallelism } from 'node:os';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inExtension, kind, launch, openTabStore, startSite } from './harness.js';
 
@@ -88,487 +90,489 @@ const until = async (check, what = check.toString()) => {
   assert.fail(`timed out waiting for ${what}`);
 };
 
-test('saving a window stores its unpinned tabs in order, closes them and switches to a pinned TabStore tab', async (t) => {
-  const { control, site } = await setup(t);
-  const win = await newWindow(control, [site.url('pinned'), site.url('a'), site.url('b')], [0]);
-  await save(control, win);
+describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () => {
+  test('saving a window stores its unpinned tabs in order, closes them and switches to a pinned TabStore tab', async (t) => {
+    const { control, site } = await setup(t);
+    const win = await newWindow(control, [site.url('pinned'), site.url('a'), site.url('b')], [0]);
+    await save(control, win);
 
-  const { collections, tabs } = await windowState(control, win);
-  assert.equal(collections.length, 1);
-  assert.deepEqual(collections[0].tabs.map((x) => [x.url, x.title]), [[site.url('a'), 'a'], [site.url('b'), 'b']]);
-  assert.deepEqual(
-    tabs.map((x) => [x.page ? 'tabstore' : x.url, x.pinned, x.active]),
-    [['tabstore', true, true], [site.url('pinned'), true, false]],
-    'the pinned tab stays, the TabStore tab is pinned first and active',
-  );
-});
-
-test('saving again reuses the window\'s TabStore tab, and saving nothing adds no collection', async (t) => {
-  const { control, site } = await setup(t);
-  const win = await newWindow(control, [site.url('a')]);
-  await save(control, win);
-  await save(control, win);
-  const { collections, tabs } = await windowState(control, win);
-  assert.equal(collections.length, 1);
-  assert.equal(tabs.filter((x) => x.page).length, 1);
-});
-
-test('"Open TabStore" opens a pinned TabStore tab in a window without saving anything', async (t) => {
-  const { control, site } = await setup(t);
-  const win = await newWindow(control, [site.url('a')]);
-  await inExtension(control, ({ actions }, id) => actions.openPage(id), win);
-  const { collections, tabs } = await windowState(control, win);
-  assert.equal(collections.length, 0);
-  assert.deepEqual(tabs.map((x) => [x.page, x.pinned, x.active]), [[true, true, true], [false, false, false]]);
-});
-
-test('"Save tabs from all windows" saves every window into one collection', async (t) => {
-  const { control, site } = await setup(t);
-  const one = await newWindow(control, [site.url('a')]);
-  const two = await newWindow(control, [site.url('b'), site.url('c')]);
-  await inExtension(control, ({ actions }, id) => actions.saveAllWindows(id), two);
-  const [collection] = await collectionsOf(control);
-  const urls = collection.tabs.map((x) => x.url);
-  for (const name of ['a', 'b', 'c']) assert.ok(urls.includes(site.url(name)), name);
-  assert.equal((await windowState(control, two)).tabs.filter((x) => !x.page).length, 0);
-  assert.equal((await inExtension(control, ({ api }) => api.windows.getAll())).some((w) => w.id === one), false, 'an emptied window closes');
-});
-
-test('"Restore tabs" opens the tabs in the TabStore window and removes the collection', async (t) => {
-  const { control, site } = await setup(t);
-  await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
-  await focus(control);
-  await control.waitForSelector('.collection');
-  await control.click('#restore');
-  await until(async () => (await collectionsOf(control)).length === 0);
-  // Firefox reports a new tab as about:blank until it starts loading, so wait for the URLs.
-  await until(async () => {
-    const urls = (await windowState(control, await controlWindow(control))).tabs.map((x) => x.url);
-    return urls.includes(site.url('a')) && urls.includes(site.url('b'));
-  });
-});
-
-test('a URL the browser refuses to open stays in the collection, and the rest still restore', async (t) => {
-  const { control, site } = await setup(t);
-  await seed(control, `${site.url('a')} | a\njavascript:void(0) | Refused\n${site.url('b')} | b\n`);
-  await control.waitForSelector('.collection');
-  await control.click('#restore');
-  await until(async () => (await collectionsOf(control))[0]?.tabs.length === 1);
-  assert.deepEqual((await collectionsOf(control))[0].tabs.map((x) => x.title), ['Refused']);
-  await until(async () => {
-    const urls = (await windowState(control, await controlWindow(control))).tabs.map((x) => x.url);
-    return urls.includes(site.url('a')) && urls.includes(site.url('b'));
-  }, 'the tabs around the refused one to open');
-});
-
-test('with "Keep collections after restoring" on, restoring keeps the collection and its tabs', async (t) => {
-  const { control, site } = await setup(t);
-  await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
-  await inExtension(control, ({ store }) => store.updateSettings(() => ({ keepAfterRestore: true })));
-  await focus(control);
-  await control.waitForSelector('.collection');
-  const tabCount = async () => (await windowState(control, await controlWindow(control))).tabs.length;
-  const before = await tabCount();
-  await control.click('#restore');
-  await control.click('.collection .open');
-  await until(async () => (await tabCount()) === before + 3);
-  assert.equal((await collectionsOf(control))[0].tabs.length, 2);
-});
-
-test('the TabStore page opens, deletes, renames and de-duplicates, and every open TabStore tab updates', async (t) => {
-  const { browser, pageUrl, control, site } = await setup(t);
-  await save(control, await newWindow(control, [site.url('a'), site.url('b'), site.url('a'), site.url('c')]));
-  const other = await openTabStore(browser, pageUrl);
-  await focus(control);
-  await control.waitForSelector('.collection');
-  assert.deepEqual(await shown(control), [['a', 'b', 'a', 'c']]);
-
-  await menu(control, 'dedupe');
-  await until(async () => (await shown(other)).flat().length === 3);
-
-  await control.click('.collection li:nth-child(1) .open');
-  await until(async () => (await shown(other)).flat().join() === 'b,c');
-  assert.ok((await windowState(control, await controlWindow(control))).tabs.some((x) => x.url === site.url('a')), 'the tab opened');
-
-  await control.click('.collection li:nth-child(1) .remove');
-  await until(async () => (await shown(other)).flat().join() === 'c');
-
-  await menu(control, 'rename');
-  await control.keyboard.type('Reading');
-  await control.keyboard.press('Enter');
-  await until(async () => (await collectionsOf(control))[0].name === 'Reading');
-  assert.equal(await other.$eval('.collection .name', (el) => el.value), 'Reading');
-
-  await menu(control, 'delete');
-  assert.equal(await control.$eval('#more-menu [data-action="delete"]', (el) => el.textContent), 'Confirm delete');
-  assert.equal((await collectionsOf(control)).length, 1, 'the first click only asks for confirmation');
-  await control.click('#more-menu [data-action="delete"]');
-  await until(async () => (await collectionsOf(control)).length === 0);
-  await until(() => other.$eval('#empty', (el) => !el.hidden));
-});
-
-test('search filters tabs by title or URL and hides collections with no match', async (t) => {
-  const { control, site } = await setup(t);
-  await save(control, await newWindow(control, [site.url('apple'), site.url('banana')]));
-  await save(control, await newWindow(control, [site.url('cherry')]));
-  await focus(control);
-  await control.waitForSelector('.collection');
-  await control.type('#search', 'an');
-  assert.deepEqual(await shown(control), [['banana']]);
-  await control.$eval('#search', (el) => (el.value = ''));
-  await control.type('#search', 'BAN 127');
-  assert.deepEqual(await shown(control), [['banana']], 'every word has to match, in the title or the URL');
-  await control.$eval('#search', (el) => (el.value = ''));
-  await control.type('#search', '127.0.0.1');
-  assert.equal((await shown(control)).length, 2);
-  await control.$eval('#search', (el) => (el.value = ''));
-  // The page opened before the second save, so the older collection is still the selected one.
-  await control.type('#search', 'cherry');
-  assert.equal((await tree(control)).length, 2, 'the sidebar always lists every collection');
-  assert.equal(await control.$eval('#restore', (el) => el.disabled), true, 'the selected collection has no match');
-  await control.click('#tree > li:nth-child(2) > .node');
-  assert.equal(await control.$eval('#search', (el) => el.value), '', 'picking a collection ends the search');
-  assert.equal((await shown(control)).length, 1);
-});
-
-test('the sidebar lists every collection, newest first, and picking one shows only that one', async (t) => {
-  const { control } = await setup(t);
-  await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n');
-  await until(async () => (await tree(control)).length === 2);
-  assert.deepEqual((await tree(control)).map(([, count]) => count), [1, 2]);
-  assert.deepEqual(await shown(control), [['C']], 'the newest collection opens first');
-  assert.equal(await control.$eval('#tree [aria-selected="true"] > .node', (el) => el.querySelector('.count').textContent), '1');
-  await control.click('#tree > li:nth-child(2) > .node');
-  assert.deepEqual(await shown(control), [['A', 'B']]);
-  assert.equal(await control.$eval('#tree [aria-selected="true"] > .node', (el) => el.querySelector('.count').textContent), '2');
-  await menu(control, 'rename');
-  await control.keyboard.type('Letters');
-  await control.keyboard.press('Enter');
-  await until(async () => (await tree(control))[1][0] === 'Letters');
-});
-
-test('a delete armed for one collection never deletes the next one selected', async (t) => {
-  const { control } = await setup(t);
-  await seed(control, 'https://a.test/ | A\n\nhttps://b.test/ | B\n');
-  await until(async () => (await tree(control)).length === 2);
-  await menu(control, 'delete');
-  // Another TabStore tab deletes the selected collection, so this page selects the other one.
-  const [newest] = await collectionsOf(control);
-  await inExtension(control, ({ store }, id) => store.deleteCollections([id]), newest.id);
-  await until(async () => (await tree(control)).length === 1);
-  assert.equal(await control.$eval('#more-menu', (el) => el.matches(':popover-open')), false, 'the menu closes when its collection goes');
-  await menu(control, 'delete');
-  assert.equal(await control.$eval('#more-menu [data-action="delete"]', (el) => el.textContent), 'Confirm delete');
-  assert.equal((await collectionsOf(control)).length, 1);
-});
-
-test('"Restore in a new window" opens the tabs in a window of their own', async (t) => {
-  const { control, site } = await setup(t);
-  await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
-  await focus(control);
-  await control.waitForSelector('.collection');
-  await menu(control, 'restore-new-window');
-  await until(async () => (await collectionsOf(control)).length === 0);
-  const windowsWith = () =>
-    inExtension(control, async ({ api }) => (await api.windows.getAll({ populate: true })).map((w) => w.tabs.map((x) => x.url)));
-  await until(
-    async () => (await windowsWith()).some((urls) => urls.join() === [site.url('a'), site.url('b')].join()),
-    'a window with only the restored tabs',
-  );
-});
-
-test('"Copy links" copies the collection as "url | title" lines', async (t) => {
-  const { control } = await setup(t);
-  await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\n');
-  await control.waitForSelector('.collection');
-  await control.evaluate(() => {
-    navigator.clipboard.writeText = async (text) => (document.body.dataset.copied = text);
-  });
-  await menu(control, 'copy');
-  await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'Copied 2 links.');
-  assert.equal(await control.$eval('body', (el) => el.dataset.copied), 'https://a.test/ | A\nhttps://b.test/ | B\n');
-});
-
-test('the options button opens the options page', async (t) => {
-  const { control, optionsUrl } = await setup(t);
-  await control.click('#options');
-  await until(async () => (await inExtension(control, ({ api }) => api.tabs.query({}))).some((x) => x.url === optionsUrl));
-});
-
-test('"Remove duplicates in all collections" keeps the copy in the oldest collection and drops emptied collections', async (t) => {
-  const { control, site } = await setup(t);
-  await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
-  await save(control, await newWindow(control, [site.url('a')]));
-  await save(control, await newWindow(control, [site.url('b'), site.url('c')]));
-  await focus(control);
-  await control.click('#dedupe-all');
-  await until(async () => (await collectionsOf(control)).length === 2);
-  assert.deepEqual(titles(await collectionsOf(control)), [['c'], ['a', 'b']]);
-  await until(async () => (await tree(control)).length === 2);
-});
-
-test('import from text adds collections, and export as text downloads the same format', async (t) => {
-  const { browser, optionsUrl } = await setup(t);
-  const control = await openTabStore(browser, optionsUrl);
-  await control.type('#import-text', 'https://a.test/ | A\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n');
-  await control.click('#import');
-  // Polled from here: waitForFunction uses Function(), which the extension's CSP blocks in Firefox.
-  await until(async () => (await control.$eval('#import-result', (el) => el.textContent)) === 'Imported 3 tabs in 2 collections.');
-  assert.deepEqual(titles(await collectionsOf(control)), [['C'], ['A', 'B']]);
-
-  const exported = await control.evaluate(
-    () =>
-      new Promise((resolve) => {
-        HTMLAnchorElement.prototype.click = function () {
-          fetch(this.href).then((r) => r.text()).then(resolve);
-        };
-        document.querySelector('#export').click();
-      }),
-  );
-  assert.equal(exported, 'https://a.test/ | A\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n');
-});
-
-test('the options page turns "Keep collections after restoring" on and off', async (t) => {
-  const { browser, optionsUrl } = await setup(t);
-  const options = await openTabStore(browser, optionsUrl);
-  const keep = async () => (await inExtension(options, ({ store }) => store.getSettings())).keepAfterRestore;
-  await options.click('#keep-after-restore');
-  await until(keep);
-  await options.click('#keep-after-restore');
-  await until(async () => !(await keep()));
-});
-
-test('clicking the toolbar button saves the window', { skip: kind !== 'chrome' && 'only Chromium can press the toolbar button from a test' }, async (t) => {
-  const { browser, id, control, site } = await setup(t);
-  const page = await browser.newPage();
-  await page.goto(site.url('clicked'));
-  await page.triggerExtensionAction((await browser.extensions()).get(id));
-  await until(async () => (await collectionsOf(control)).length === 1);
-  assert.ok((await collectionsOf(control))[0].tabs.some((x) => x.url === site.url('clicked')));
-});
-
-test('saving part of a window takes the tabs relative to the given tab', async (t) => {
-  const { control, site } = await setup(t);
-  const win = await newWindow(control, ['a', 'b', 'c', 'd'].map(site.url));
-  const tabOf = (name) =>
-    inExtension(control, async ({ api }, { win, url }) => (await api.tabs.query({ windowId: win })).find((x) => x.url === url), { win, url: site.url(name) });
-  const saveScope = async (scope, name) => inExtension(control, ({ actions }, { scope, tab }) => actions.saveTabs(scope, tab), { scope, tab: await tabOf(name) });
-
-  await saveScope('right', 'b');
-  assert.deepEqual(titles(await collectionsOf(control)), [['c', 'd']]);
-  await saveScope('this', 'a');
-  assert.deepEqual((await collectionsOf(control))[0].tabs.map((x) => x.title), ['a']);
-  const open = (await windowState(control, win)).tabs.filter((x) => !x.page).map((x) => x.url);
-  assert.deepEqual(open, [site.url('b')]);
-});
-
-test('tabs from a site that is never saved stay open, and the site can be removed in options', async (t) => {
-  const { browser, optionsUrl, control, site } = await setup(t);
-  const win = await newWindow(control, [site.url('a')]);
-  await inExtension(control, ({ actions }, url) => actions.excludeSiteOf(url), site.url('a'));
-  await save(control, win);
-  assert.equal((await collectionsOf(control)).length, 0);
-  assert.ok((await windowState(control, win)).tabs.some((x) => x.url === site.url('a')), 'the tab stayed open');
-
-  const options = await openTabStore(browser, optionsUrl);
-  await focus(options);
-  await options.waitForSelector('#excluded-sites .remove');
-  assert.equal(await options.$eval('#excluded-sites li', (el) => el.firstChild.textContent), '127.0.0.1');
-  await options.click('#excluded-sites .remove');
-  await until(async () => (await inExtension(options, ({ store }) => store.getSettings())).excludedSites.length === 0);
-  await until(() => options.$eval('#no-excluded-sites', (el) => !el.hidden));
-  await save(control, win);
-  assert.equal((await collectionsOf(control)).length, 1);
-});
-
-test('the browser accepts every right-click menu item', async (t) => {
-  const { control } = await setup(t);
-  const ids = ['open', 'save:window', 'save:group', 'save:selected', 'save:this', 'save:others', 'save:left', 'save:right', 'save-all', 'exclude'];
-  // There's no API to list menu items, but updating one that was never created fails.
-  const missing = () =>
-    inExtension(
-      control,
-      async ({ api }, ids) => {
-        const results = await Promise.allSettled(ids.map((id) => api.contextMenus.update(id, {})));
-        return ids.filter((_, i) => results[i].status === 'rejected');
-      },
-      ids,
+    const { collections, tabs } = await windowState(control, win);
+    assert.equal(collections.length, 1);
+    assert.deepEqual(collections[0].tabs.map((x) => [x.url, x.title]), [[site.url('a'), 'a'], [site.url('b'), 'b']]);
+    assert.deepEqual(
+      tabs.map((x) => [x.page ? 'tabstore' : x.url, x.pinned, x.active]),
+      [['tabstore', true, true], [site.url('pinned'), true, false]],
+      'the pinned tab stays, the TabStore tab is pinned first and active',
     );
-  await until(async () => (await missing()).length === 0, 'every menu item to exist');
-});
-
-test('excluding two sites at once keeps both', async (t) => {
-  const { control } = await setup(t);
-  const sites = await inExtension(control, async ({ actions, store }) => {
-    await Promise.all([actions.excludeSiteOf('https://a.test/'), actions.excludeSiteOf('https://b.test/')]);
-    return (await store.getSettings()).excludedSites;
-  });
-  assert.deepEqual(sites, ['a.test', 'b.test']);
-});
-
-// The rows on screen, as [title, picked] pairs, and the selection bar's count.
-const picks = (page) => page.$$eval('.tabs li', (els) => els.map((el) => [el.querySelector('.open').textContent, el.querySelector('.pick').checked]));
-const pickedTitles = async (page) => (await picks(page)).filter(([, on]) => on).map(([title]) => title);
-const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
-async function clickRow(page, title, key) {
-  const row = await page.evaluateHandle((title) => [...document.querySelectorAll('.tabs li')].find((li) => li.querySelector('.open').textContent === title), title);
-  if (key) await page.keyboard.down(key);
-  await (await row.$('.url')).click();
-  if (key) await page.keyboard.up(key);
-}
-
-test('tabs are picked by click, Ctrl/Cmd+click, Shift+click and checkbox, and the selection bar replaces Restore and More', async (t) => {
-  const { control } = await setup(t);
-  await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\nhttps://c.test/ | C\nhttps://d.test/ | D\n');
-  await control.waitForSelector('.collection');
-  assert.equal(await control.$eval('#selection-bar', (el) => el.hidden), true);
-
-  await clickRow(control, 'B');
-  assert.deepEqual(await pickedTitles(control), ['B']);
-  assert.equal(await control.$eval('#selection-count', (el) => el.textContent), '1 selected');
-  assert.deepEqual(await control.$$eval('#restore, #more', (els) => els.map((el) => el.checkVisibility())), [false, false]);
-
-  await clickRow(control, 'D', 'Shift');
-  assert.deepEqual(await pickedTitles(control), ['B', 'C', 'D']);
-  await clickRow(control, 'C', modifier);
-  assert.deepEqual(await pickedTitles(control), ['B', 'D']);
-  await control.click('.tabs li:nth-child(1) .pick');
-  assert.deepEqual(await pickedTitles(control), ['A', 'B', 'D']);
-  await clickRow(control, 'C');
-  assert.deepEqual(await pickedTitles(control), ['C'], 'a plain click picks only that tab');
-
-  await control.keyboard.press('Escape');
-  assert.deepEqual(await pickedTitles(control), []);
-  assert.equal(await control.$eval('#restore', (el) => el.checkVisibility()), true);
-  await control.keyboard.down(modifier);
-  await control.keyboard.press('a');
-  await control.keyboard.up(modifier);
-  assert.deepEqual(await pickedTitles(control), ['A', 'B', 'C', 'D'], 'Ctrl/Cmd+A picks every tab on screen');
-});
-
-test('picked tabs from several collections, found by search, are copied, moved and deleted together', async (t) => {
-  const { control } = await setup(t);
-  await seed(control, 'https://a.test/ | Apple\nhttps://b.test/ | Banana\n\nhttps://c.test/ | Avocado\nhttps://d.test/ | Cherry\n\nhttps://e.test/ | Elder\n');
-  await until(async () => (await tree(control)).length === 3);
-  await control.evaluate(() => {
-    navigator.clipboard.writeText = async (text) => (document.body.dataset.copied = text);
   });
 
-  await control.type('#search', 'a');
-  await clickRow(control, 'Avocado');
-  await clickRow(control, 'Banana', 'Shift');
-  assert.deepEqual(await pickedTitles(control), ['Avocado', 'Apple', 'Banana'], 'a range spans collections, in screen order');
+  test('saving again reuses the window\'s TabStore tab, and saving nothing adds no collection', async (t) => {
+    const { control, site } = await setup(t);
+    const win = await newWindow(control, [site.url('a')]);
+    await save(control, win);
+    await save(control, win);
+    const { collections, tabs } = await windowState(control, win);
+    assert.equal(collections.length, 1);
+    assert.equal(tabs.filter((x) => x.page).length, 1);
+  });
 
-  await control.click('#copy-selected');
-  await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'Copied 3 links.');
-  assert.equal(await control.$eval('body', (el) => el.dataset.copied), 'https://a.test/ | Apple\nhttps://b.test/ | Banana\n\nhttps://c.test/ | Avocado\n');
+  test('"Open TabStore" opens a pinned TabStore tab in a window without saving anything', async (t) => {
+    const { control, site } = await setup(t);
+    const win = await newWindow(control, [site.url('a')]);
+    await inExtension(control, ({ actions }, id) => actions.openPage(id), win);
+    const { collections, tabs } = await windowState(control, win);
+    assert.equal(collections.length, 0);
+    assert.deepEqual(tabs.map((x) => [x.page, x.pinned, x.active]), [[true, true, true], [false, false, false]]);
+  });
 
-  // Narrowing the search drops the tabs it hides from the selection.
-  await control.type('#search', 'pp');
-  assert.deepEqual(await pickedTitles(control), ['Apple']);
-  await control.$eval('#search', (el) => (el.value = ''));
-  await control.type('#search', 'a');
-  await clickRow(control, 'Avocado', modifier);
-  assert.deepEqual(await pickedTitles(control), ['Avocado', 'Apple']);
+  test('"Save tabs from all windows" saves every window into one collection', async (t) => {
+    const { control, site } = await setup(t);
+    const one = await newWindow(control, [site.url('a')]);
+    const two = await newWindow(control, [site.url('b'), site.url('c')]);
+    await inExtension(control, ({ actions }, id) => actions.saveAllWindows(id), two);
+    const [collection] = await collectionsOf(control);
+    const urls = collection.tabs.map((x) => x.url);
+    for (const name of ['a', 'b', 'c']) assert.ok(urls.includes(site.url(name)), name);
+    assert.equal((await windowState(control, two)).tabs.filter((x) => !x.page).length, 0);
+    assert.equal((await inExtension(control, ({ api }) => api.windows.getAll())).some((w) => w.id === one), false, 'an emptied window closes');
+  });
 
-  await control.click('#move-selected');
-  await control.waitForSelector('#move-menu:popover-open');
-  const elder = (await collectionsOf(control)).find((c) => c.tabs[0].title === 'Elder');
-  await control.click(`#move-menu [data-target="${elder.id}"]`);
-  await until(async () => (await collectionsOf(control)).find((c) => c.id === elder.id)?.tabs.length === 3);
-  assert.deepEqual(titles(await collectionsOf(control)), [['Elder', 'Avocado', 'Apple'], ['Cherry'], ['Banana']]);
-  assert.deepEqual(await pickedTitles(control), [], 'the selection clears after an action');
+  test('"Restore tabs" opens the tabs in the TabStore window and removes the collection', async (t) => {
+    const { control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
+    await focus(control);
+    await control.waitForSelector('.collection');
+    await control.click('#restore');
+    await until(async () => (await collectionsOf(control)).length === 0);
+    // Firefox reports a new tab as about:blank until it starts loading, so wait for the URLs.
+    await until(async () => {
+      const urls = (await windowState(control, await controlWindow(control))).tabs.map((x) => x.url);
+      return urls.includes(site.url('a')) && urls.includes(site.url('b'));
+    });
+  });
 
-  await clickRow(control, 'Banana');
-  await clickRow(control, 'Avocado', modifier);
-  await control.click('#move-selected');
-  await control.waitForSelector('#move-menu:popover-open');
-  await control.click('#move-menu [data-target=""]');
-  await until(async () => (await collectionsOf(control)).length === 3);
-  assert.deepEqual(titles(await collectionsOf(control)).sort(), [['Avocado', 'Banana'], ['Cherry'], ['Elder', 'Apple']].sort(), 'moved into a new collection, and the emptied one is gone');
+  test('a URL the browser refuses to open stays in the collection, and the rest still restore', async (t) => {
+    const { control, site } = await setup(t);
+    await seed(control, `${site.url('a')} | a\njavascript:void(0) | Refused\n${site.url('b')} | b\n`);
+    await control.waitForSelector('.collection');
+    await control.click('#restore');
+    await until(async () => (await collectionsOf(control))[0]?.tabs.length === 1);
+    assert.deepEqual((await collectionsOf(control))[0].tabs.map((x) => x.title), ['Refused']);
+    await until(async () => {
+      const urls = (await windowState(control, await controlWindow(control))).tabs.map((x) => x.url);
+      return urls.includes(site.url('a')) && urls.includes(site.url('b'));
+    }, 'the tabs around the refused one to open');
+  });
 
-  await clickRow(control, 'Avocado');
-  await clickRow(control, 'Apple', modifier);
-  await control.click('#delete-selected');
-  assert.equal(await control.$eval('#delete-selected', (el) => el.textContent), 'Confirm delete');
-  assert.equal((await collectionsOf(control)).flatMap((c) => c.tabs).length, 5, 'the first click only asks for confirmation');
-  await control.click('#delete-selected');
-  await until(async () => (await collectionsOf(control)).flatMap((c) => c.tabs).length === 3);
-  assert.deepEqual(titles(await collectionsOf(control)).sort(), [['Banana'], ['Cherry'], ['Elder']].sort());
-});
+  test('with "Keep collections after restoring" on, restoring keeps the collection and its tabs', async (t) => {
+    const { control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
+    await inExtension(control, ({ store }) => store.updateSettings(() => ({ keepAfterRestore: true })));
+    await focus(control);
+    await control.waitForSelector('.collection');
+    const tabCount = async () => (await windowState(control, await controlWindow(control))).tabs.length;
+    const before = await tabCount();
+    await control.click('#restore');
+    await control.click('.collection .open');
+    await until(async () => (await tabCount()) === before + 3);
+    assert.equal((await collectionsOf(control))[0].tabs.length, 2);
+  });
 
-test('opening picked tabs opens them in this window and takes them out of their collections', async (t) => {
-  const { control, site } = await setup(t);
-  await seed(control, `${site.url('a')} | a\n${site.url('b')} | b\n\n${site.url('c')} | c\n`);
-  await until(async () => (await tree(control)).length === 2);
-  await control.type('#search', '127.0.0.1');
-  await clickRow(control, 'c');
-  await clickRow(control, 'b', modifier);
-  await control.click('#open-selected');
-  await until(async () => (await collectionsOf(control)).flatMap((c) => c.tabs).length === 1);
-  assert.deepEqual(titles(await collectionsOf(control)), [['a']]);
-  await until(async () => {
-    const urls = (await windowState(control, await controlWindow(control))).tabs.map((x) => x.url);
-    return urls.includes(site.url('b')) && urls.includes(site.url('c'));
-  }, 'the picked tabs to open');
-});
+  test('the TabStore page opens, deletes, renames and de-duplicates, and every open TabStore tab updates', async (t) => {
+    const { browser, pageUrl, control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('a'), site.url('b'), site.url('a'), site.url('c')]));
+    const other = await openTabStore(browser, pageUrl);
+    await focus(control);
+    await control.waitForSelector('.collection');
+    assert.deepEqual(await shown(control), [['a', 'b', 'a', 'c']]);
 
-// The address bar itself can't be typed into from Puppeteer, so these call the functions the
-// background script hands to omnibox.onInputChanged and onInputEntered.
-const omnibox = (page, fn, arg) =>
-  page.evaluate(`(async () => {
-    const omnibox = await import('/lib/omnibox.js');
-    return (${fn})(omnibox, ${JSON.stringify(arg ?? null)});
-  })()`);
+    await menu(control, 'dedupe');
+    await until(async () => (await shown(other)).flat().length === 3);
 
-test('the address bar suggests matching saved tabs, and picking one opens it where the browser asks', async (t) => {
-  const { control, site } = await setup(t);
-  await save(control, await newWindow(control, [site.url('apple'), site.url('banana')]));
-  const win = await newWindow(control, [site.url('elsewhere')]);
-  await inExtension(control, ({ api }, win) => api.windows.update(win, { focused: true }), win);
+    await control.click('.collection li:nth-child(1) .open');
+    await until(async () => (await shown(other)).flat().join() === 'b,c');
+    assert.ok((await windowState(control, await controlWindow(control))).tabs.some((x) => x.url === site.url('a')), 'the tab opened');
 
-  const suggestions = await omnibox(control, (o) => o.suggestions(' BAN '));
-  assert.deepEqual(suggestions.map((s) => s.content), [site.url('banana')]);
-  assert.equal(
-    suggestions[0].description,
-    kind === 'firefox' ? `banana - ${site.url('banana')}` : `banana <dim>-</dim> <url>${site.url('banana')}</url>`,
-    'Firefox shows plain text, Chromium parses XML',
-  );
-  assert.equal((await omnibox(control, (o) => o.suggestions('127'))).length, 2);
+    await control.click('.collection li:nth-child(1) .remove');
+    await until(async () => (await shown(other)).flat().join() === 'c');
 
-  await omnibox(control, (o, url) => o.enter(url, 'newBackgroundTab'), site.url('apple'));
-  let state = await windowState(control, win);
-  assert.deepEqual(state.tabs.map((x) => [x.url, x.active]), [[site.url('elsewhere'), true], [site.url('apple'), false]]);
-  assert.deepEqual(titles(state.collections), [['banana']], 'an opened tab leaves its collection, as from the page');
+    await menu(control, 'rename');
+    await control.keyboard.type('Reading');
+    await control.keyboard.press('Enter');
+    await until(async () => (await collectionsOf(control))[0].name === 'Reading');
+    assert.equal(await other.$eval('.collection .name', (el) => el.value), 'Reading');
 
-  await omnibox(control, (o, url) => o.enter(url, 'currentTab'), site.url('banana'));
-  await until(async () => (await windowState(control, win)).tabs[0]?.url === site.url('banana'), 'currentTab to navigate');
-  state = await windowState(control, win);
-  assert.deepEqual(state.tabs.map((x) => [x.url, x.active]), [[site.url('banana'), true], [site.url('apple'), false]], 'currentTab replaces the active tab');
-  assert.deepEqual(state.collections, []);
-});
+    await menu(control, 'delete');
+    assert.equal(await control.$eval('#more-menu [data-action="delete"]', (el) => el.textContent), 'Confirm delete');
+    assert.equal((await collectionsOf(control)).length, 1, 'the first click only asks for confirmation');
+    await control.click('#more-menu [data-action="delete"]');
+    await until(async () => (await collectionsOf(control)).length === 0);
+    await until(() => other.$eval('#empty', (el) => !el.hidden));
+  });
 
-test('pressing Enter on typed words opens the TabStore page searching for them', async (t) => {
-  const { browser, control, site, pageUrl } = await setup(t);
-  // Seeded rather than saved, so the only other TabStore page is the one the search opens.
-  await seed(control, `${site.url('apple')} | apple\n${site.url('banana')} | banana\n`);
-  const win = await newWindow(control, [site.url('elsewhere')]);
-  await inExtension(control, ({ api }, win) => api.windows.update(win, { focused: true }), win);
+  test('search filters tabs by title or URL and hides collections with no match', async (t) => {
+    const { control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('apple'), site.url('banana')]));
+    await save(control, await newWindow(control, [site.url('cherry')]));
+    await focus(control);
+    await control.waitForSelector('.collection');
+    await control.type('#search', 'an');
+    assert.deepEqual(await shown(control), [['banana']]);
+    await control.$eval('#search', (el) => (el.value = ''));
+    await control.type('#search', 'BAN 127');
+    assert.deepEqual(await shown(control), [['banana']], 'every word has to match, in the title or the URL');
+    await control.$eval('#search', (el) => (el.value = ''));
+    await control.type('#search', '127.0.0.1');
+    assert.equal((await shown(control)).length, 2);
+    await control.$eval('#search', (el) => (el.value = ''));
+    // The page opened before the second save, so the older collection is still the selected one.
+    await control.type('#search', 'cherry');
+    assert.equal((await tree(control)).length, 2, 'the sidebar always lists every collection');
+    assert.equal(await control.$eval('#restore', (el) => el.disabled), true, 'the selected collection has no match');
+    await control.click('#tree > li:nth-child(2) > .node');
+    assert.equal(await control.$eval('#search', (el) => el.value), '', 'picking a collection ends the search');
+    assert.equal((await shown(control)).length, 1);
+  });
 
-  await omnibox(control, (o) => o.enter('banana', 'currentTab'));
-  const state = await windowState(control, win);
-  assert.deepEqual(state.tabs.map((x) => [x.page ? 'tabstore' : x.url, x.active]), [['tabstore', true], [site.url('elsewhere'), false]]);
-  let page;
-  await until(async () => (page = (await browser.pages()).find((p) => p.url().startsWith(pageUrl) && p !== control)));
-  await page.waitForSelector('html[data-ready]');
-  assert.equal(await page.$eval('#search', (el) => el.value), 'banana');
-  assert.deepEqual(await shown(page), [['banana']]);
-  assert.equal(new URL(page.url()).search, '', 'the search leaves the URL, so a reload starts afresh');
-  assert.equal(state.collections[0].tabs.length, 2, 'searching opens nothing');
+  test('the sidebar lists every collection, newest first, and picking one shows only that one', async (t) => {
+    const { control } = await setup(t);
+    await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n');
+    await until(async () => (await tree(control)).length === 2);
+    assert.deepEqual((await tree(control)).map(([, count]) => count), [1, 2]);
+    assert.deepEqual(await shown(control), [['C']], 'the newest collection opens first');
+    assert.equal(await control.$eval('#tree [aria-selected="true"] > .node', (el) => el.querySelector('.count').textContent), '1');
+    await control.click('#tree > li:nth-child(2) > .node');
+    assert.deepEqual(await shown(control), [['A', 'B']]);
+    assert.equal(await control.$eval('#tree [aria-selected="true"] > .node', (el) => el.querySelector('.count').textContent), '2');
+    await menu(control, 'rename');
+    await control.keyboard.type('Letters');
+    await control.keyboard.press('Enter');
+    await until(async () => (await tree(control))[1][0] === 'Letters');
+  });
 
-  // A second search reloads the same TabStore tab with the new words.
-  await omnibox(control, (o) => o.enter('apple', 'newForegroundTab'));
-  await until(async () => (await page.$eval('#search', (el) => el.value).catch(() => '')) === 'apple');
-  assert.deepEqual(await shown(page), [['apple']]);
-  assert.equal((await windowState(control, win)).tabs.length, 2);
+  test('a delete armed for one collection never deletes the next one selected', async (t) => {
+    const { control } = await setup(t);
+    await seed(control, 'https://a.test/ | A\n\nhttps://b.test/ | B\n');
+    await until(async () => (await tree(control)).length === 2);
+    await menu(control, 'delete');
+    // Another TabStore tab deletes the selected collection, so this page selects the other one.
+    const [newest] = await collectionsOf(control);
+    await inExtension(control, ({ store }, id) => store.deleteCollections([id]), newest.id);
+    await until(async () => (await tree(control)).length === 1);
+    assert.equal(await control.$eval('#more-menu', (el) => el.matches(':popover-open')), false, 'the menu closes when its collection goes');
+    await menu(control, 'delete');
+    assert.equal(await control.$eval('#more-menu [data-action="delete"]', (el) => el.textContent), 'Confirm delete');
+    assert.equal((await collectionsOf(control)).length, 1);
+  });
+
+  test('"Restore in a new window" opens the tabs in a window of their own', async (t) => {
+    const { control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
+    await focus(control);
+    await control.waitForSelector('.collection');
+    await menu(control, 'restore-new-window');
+    await until(async () => (await collectionsOf(control)).length === 0);
+    const windowsWith = () =>
+      inExtension(control, async ({ api }) => (await api.windows.getAll({ populate: true })).map((w) => w.tabs.map((x) => x.url)));
+    await until(
+      async () => (await windowsWith()).some((urls) => urls.join() === [site.url('a'), site.url('b')].join()),
+      'a window with only the restored tabs',
+    );
+  });
+
+  test('"Copy links" copies the collection as "url | title" lines', async (t) => {
+    const { control } = await setup(t);
+    await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\n');
+    await control.waitForSelector('.collection');
+    await control.evaluate(() => {
+      navigator.clipboard.writeText = async (text) => (document.body.dataset.copied = text);
+    });
+    await menu(control, 'copy');
+    await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'Copied 2 links.');
+    assert.equal(await control.$eval('body', (el) => el.dataset.copied), 'https://a.test/ | A\nhttps://b.test/ | B\n');
+  });
+
+  test('the options button opens the options page', async (t) => {
+    const { control, optionsUrl } = await setup(t);
+    await control.click('#options');
+    await until(async () => (await inExtension(control, ({ api }) => api.tabs.query({}))).some((x) => x.url === optionsUrl));
+  });
+
+  test('"Remove duplicates in all collections" keeps the copy in the oldest collection and drops emptied collections', async (t) => {
+    const { control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
+    await save(control, await newWindow(control, [site.url('a')]));
+    await save(control, await newWindow(control, [site.url('b'), site.url('c')]));
+    await focus(control);
+    await control.click('#dedupe-all');
+    await until(async () => (await collectionsOf(control)).length === 2);
+    assert.deepEqual(titles(await collectionsOf(control)), [['c'], ['a', 'b']]);
+    await until(async () => (await tree(control)).length === 2);
+  });
+
+  test('import from text adds collections, and export as text downloads the same format', async (t) => {
+    const { browser, optionsUrl } = await setup(t);
+    const control = await openTabStore(browser, optionsUrl);
+    await control.type('#import-text', 'https://a.test/ | A\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n');
+    await control.click('#import');
+    // Polled from here: waitForFunction uses Function(), which the extension's CSP blocks in Firefox.
+    await until(async () => (await control.$eval('#import-result', (el) => el.textContent)) === 'Imported 3 tabs in 2 collections.');
+    assert.deepEqual(titles(await collectionsOf(control)), [['C'], ['A', 'B']]);
+
+    const exported = await control.evaluate(
+      () =>
+        new Promise((resolve) => {
+          HTMLAnchorElement.prototype.click = function () {
+            fetch(this.href).then((r) => r.text()).then(resolve);
+          };
+          document.querySelector('#export').click();
+        }),
+    );
+    assert.equal(exported, 'https://a.test/ | A\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n');
+  });
+
+  test('the options page turns "Keep collections after restoring" on and off', async (t) => {
+    const { browser, optionsUrl } = await setup(t);
+    const options = await openTabStore(browser, optionsUrl);
+    const keep = async () => (await inExtension(options, ({ store }) => store.getSettings())).keepAfterRestore;
+    await options.click('#keep-after-restore');
+    await until(keep);
+    await options.click('#keep-after-restore');
+    await until(async () => !(await keep()));
+  });
+
+  test('clicking the toolbar button saves the window', { skip: kind !== 'chrome' && 'only Chromium can press the toolbar button from a test' }, async (t) => {
+    const { browser, id, control, site } = await setup(t);
+    const page = await browser.newPage();
+    await page.goto(site.url('clicked'));
+    await page.triggerExtensionAction((await browser.extensions()).get(id));
+    await until(async () => (await collectionsOf(control)).length === 1);
+    assert.ok((await collectionsOf(control))[0].tabs.some((x) => x.url === site.url('clicked')));
+  });
+
+  test('saving part of a window takes the tabs relative to the given tab', async (t) => {
+    const { control, site } = await setup(t);
+    const win = await newWindow(control, ['a', 'b', 'c', 'd'].map(site.url));
+    const tabOf = (name) =>
+      inExtension(control, async ({ api }, { win, url }) => (await api.tabs.query({ windowId: win })).find((x) => x.url === url), { win, url: site.url(name) });
+    const saveScope = async (scope, name) => inExtension(control, ({ actions }, { scope, tab }) => actions.saveTabs(scope, tab), { scope, tab: await tabOf(name) });
+
+    await saveScope('right', 'b');
+    assert.deepEqual(titles(await collectionsOf(control)), [['c', 'd']]);
+    await saveScope('this', 'a');
+    assert.deepEqual((await collectionsOf(control))[0].tabs.map((x) => x.title), ['a']);
+    const open = (await windowState(control, win)).tabs.filter((x) => !x.page).map((x) => x.url);
+    assert.deepEqual(open, [site.url('b')]);
+  });
+
+  test('tabs from a site that is never saved stay open, and the site can be removed in options', async (t) => {
+    const { browser, optionsUrl, control, site } = await setup(t);
+    const win = await newWindow(control, [site.url('a')]);
+    await inExtension(control, ({ actions }, url) => actions.excludeSiteOf(url), site.url('a'));
+    await save(control, win);
+    assert.equal((await collectionsOf(control)).length, 0);
+    assert.ok((await windowState(control, win)).tabs.some((x) => x.url === site.url('a')), 'the tab stayed open');
+
+    const options = await openTabStore(browser, optionsUrl);
+    await focus(options);
+    await options.waitForSelector('#excluded-sites .remove');
+    assert.equal(await options.$eval('#excluded-sites li', (el) => el.firstChild.textContent), '127.0.0.1');
+    await options.click('#excluded-sites .remove');
+    await until(async () => (await inExtension(options, ({ store }) => store.getSettings())).excludedSites.length === 0);
+    await until(() => options.$eval('#no-excluded-sites', (el) => !el.hidden));
+    await save(control, win);
+    assert.equal((await collectionsOf(control)).length, 1);
+  });
+
+  test('the browser accepts every right-click menu item', async (t) => {
+    const { control } = await setup(t);
+    const ids = ['open', 'save:window', 'save:group', 'save:selected', 'save:this', 'save:others', 'save:left', 'save:right', 'save-all', 'exclude'];
+    // There's no API to list menu items, but updating one that was never created fails.
+    const missing = () =>
+      inExtension(
+        control,
+        async ({ api }, ids) => {
+          const results = await Promise.allSettled(ids.map((id) => api.contextMenus.update(id, {})));
+          return ids.filter((_, i) => results[i].status === 'rejected');
+        },
+        ids,
+      );
+    await until(async () => (await missing()).length === 0, 'every menu item to exist');
+  });
+
+  test('excluding two sites at once keeps both', async (t) => {
+    const { control } = await setup(t);
+    const sites = await inExtension(control, async ({ actions, store }) => {
+      await Promise.all([actions.excludeSiteOf('https://a.test/'), actions.excludeSiteOf('https://b.test/')]);
+      return (await store.getSettings()).excludedSites;
+    });
+    assert.deepEqual(sites, ['a.test', 'b.test']);
+  });
+
+  // The rows on screen, as [title, picked] pairs, and the selection bar's count.
+  const picks = (page) => page.$$eval('.tabs li', (els) => els.map((el) => [el.querySelector('.open').textContent, el.querySelector('.pick').checked]));
+  const pickedTitles = async (page) => (await picks(page)).filter(([, on]) => on).map(([title]) => title);
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  async function clickRow(page, title, key) {
+    const row = await page.evaluateHandle((title) => [...document.querySelectorAll('.tabs li')].find((li) => li.querySelector('.open').textContent === title), title);
+    if (key) await page.keyboard.down(key);
+    await (await row.$('.url')).click();
+    if (key) await page.keyboard.up(key);
+  }
+
+  test('tabs are picked by click, Ctrl/Cmd+click, Shift+click and checkbox, and the selection bar replaces Restore and More', async (t) => {
+    const { control } = await setup(t);
+    await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\nhttps://c.test/ | C\nhttps://d.test/ | D\n');
+    await control.waitForSelector('.collection');
+    assert.equal(await control.$eval('#selection-bar', (el) => el.hidden), true);
+
+    await clickRow(control, 'B');
+    assert.deepEqual(await pickedTitles(control), ['B']);
+    assert.equal(await control.$eval('#selection-count', (el) => el.textContent), '1 selected');
+    assert.deepEqual(await control.$$eval('#restore, #more', (els) => els.map((el) => el.checkVisibility())), [false, false]);
+
+    await clickRow(control, 'D', 'Shift');
+    assert.deepEqual(await pickedTitles(control), ['B', 'C', 'D']);
+    await clickRow(control, 'C', modifier);
+    assert.deepEqual(await pickedTitles(control), ['B', 'D']);
+    await control.click('.tabs li:nth-child(1) .pick');
+    assert.deepEqual(await pickedTitles(control), ['A', 'B', 'D']);
+    await clickRow(control, 'C');
+    assert.deepEqual(await pickedTitles(control), ['C'], 'a plain click picks only that tab');
+
+    await control.keyboard.press('Escape');
+    assert.deepEqual(await pickedTitles(control), []);
+    assert.equal(await control.$eval('#restore', (el) => el.checkVisibility()), true);
+    await control.keyboard.down(modifier);
+    await control.keyboard.press('a');
+    await control.keyboard.up(modifier);
+    assert.deepEqual(await pickedTitles(control), ['A', 'B', 'C', 'D'], 'Ctrl/Cmd+A picks every tab on screen');
+  });
+
+  test('picked tabs from several collections, found by search, are copied, moved and deleted together', async (t) => {
+    const { control } = await setup(t);
+    await seed(control, 'https://a.test/ | Apple\nhttps://b.test/ | Banana\n\nhttps://c.test/ | Avocado\nhttps://d.test/ | Cherry\n\nhttps://e.test/ | Elder\n');
+    await until(async () => (await tree(control)).length === 3);
+    await control.evaluate(() => {
+      navigator.clipboard.writeText = async (text) => (document.body.dataset.copied = text);
+    });
+
+    await control.type('#search', 'a');
+    await clickRow(control, 'Avocado');
+    await clickRow(control, 'Banana', 'Shift');
+    assert.deepEqual(await pickedTitles(control), ['Avocado', 'Apple', 'Banana'], 'a range spans collections, in screen order');
+
+    await control.click('#copy-selected');
+    await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'Copied 3 links.');
+    assert.equal(await control.$eval('body', (el) => el.dataset.copied), 'https://a.test/ | Apple\nhttps://b.test/ | Banana\n\nhttps://c.test/ | Avocado\n');
+
+    // Narrowing the search drops the tabs it hides from the selection.
+    await control.type('#search', 'pp');
+    assert.deepEqual(await pickedTitles(control), ['Apple']);
+    await control.$eval('#search', (el) => (el.value = ''));
+    await control.type('#search', 'a');
+    await clickRow(control, 'Avocado', modifier);
+    assert.deepEqual(await pickedTitles(control), ['Avocado', 'Apple']);
+
+    await control.click('#move-selected');
+    await control.waitForSelector('#move-menu:popover-open');
+    const elder = (await collectionsOf(control)).find((c) => c.tabs[0].title === 'Elder');
+    await control.click(`#move-menu [data-target="${elder.id}"]`);
+    await until(async () => (await collectionsOf(control)).find((c) => c.id === elder.id)?.tabs.length === 3);
+    assert.deepEqual(titles(await collectionsOf(control)), [['Elder', 'Avocado', 'Apple'], ['Cherry'], ['Banana']]);
+    assert.deepEqual(await pickedTitles(control), [], 'the selection clears after an action');
+
+    await clickRow(control, 'Banana');
+    await clickRow(control, 'Avocado', modifier);
+    await control.click('#move-selected');
+    await control.waitForSelector('#move-menu:popover-open');
+    await control.click('#move-menu [data-target=""]');
+    await until(async () => (await collectionsOf(control)).length === 3);
+    assert.deepEqual(titles(await collectionsOf(control)).sort(), [['Avocado', 'Banana'], ['Cherry'], ['Elder', 'Apple']].sort(), 'moved into a new collection, and the emptied one is gone');
+
+    await clickRow(control, 'Avocado');
+    await clickRow(control, 'Apple', modifier);
+    await control.click('#delete-selected');
+    assert.equal(await control.$eval('#delete-selected', (el) => el.textContent), 'Confirm delete');
+    assert.equal((await collectionsOf(control)).flatMap((c) => c.tabs).length, 5, 'the first click only asks for confirmation');
+    await control.click('#delete-selected');
+    await until(async () => (await collectionsOf(control)).flatMap((c) => c.tabs).length === 3);
+    assert.deepEqual(titles(await collectionsOf(control)).sort(), [['Banana'], ['Cherry'], ['Elder']].sort());
+  });
+
+  test('opening picked tabs opens them in this window and takes them out of their collections', async (t) => {
+    const { control, site } = await setup(t);
+    await seed(control, `${site.url('a')} | a\n${site.url('b')} | b\n\n${site.url('c')} | c\n`);
+    await until(async () => (await tree(control)).length === 2);
+    await control.type('#search', '127.0.0.1');
+    await clickRow(control, 'c');
+    await clickRow(control, 'b', modifier);
+    await control.click('#open-selected');
+    await until(async () => (await collectionsOf(control)).flatMap((c) => c.tabs).length === 1);
+    assert.deepEqual(titles(await collectionsOf(control)), [['a']]);
+    await until(async () => {
+      const urls = (await windowState(control, await controlWindow(control))).tabs.map((x) => x.url);
+      return urls.includes(site.url('b')) && urls.includes(site.url('c'));
+    }, 'the picked tabs to open');
+  });
+
+  // The address bar itself can't be typed into from Puppeteer, so these call the functions the
+  // background script hands to omnibox.onInputChanged and onInputEntered.
+  const omnibox = (page, fn, arg) =>
+    page.evaluate(`(async () => {
+      const omnibox = await import('/lib/omnibox.js');
+      return (${fn})(omnibox, ${JSON.stringify(arg ?? null)});
+    })()`);
+
+  test('the address bar suggests matching saved tabs, and picking one opens it where the browser asks', async (t) => {
+    const { control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('apple'), site.url('banana')]));
+    const win = await newWindow(control, [site.url('elsewhere')]);
+    await inExtension(control, ({ api }, win) => api.windows.update(win, { focused: true }), win);
+
+    const suggestions = await omnibox(control, (o) => o.suggestions(' BAN '));
+    assert.deepEqual(suggestions.map((s) => s.content), [site.url('banana')]);
+    assert.equal(
+      suggestions[0].description,
+      kind === 'firefox' ? `banana - ${site.url('banana')}` : `banana <dim>-</dim> <url>${site.url('banana')}</url>`,
+      'Firefox shows plain text, Chromium parses XML',
+    );
+    assert.equal((await omnibox(control, (o) => o.suggestions('127'))).length, 2);
+
+    await omnibox(control, (o, url) => o.enter(url, 'newBackgroundTab'), site.url('apple'));
+    let state = await windowState(control, win);
+    assert.deepEqual(state.tabs.map((x) => [x.url, x.active]), [[site.url('elsewhere'), true], [site.url('apple'), false]]);
+    assert.deepEqual(titles(state.collections), [['banana']], 'an opened tab leaves its collection, as from the page');
+
+    await omnibox(control, (o, url) => o.enter(url, 'currentTab'), site.url('banana'));
+    await until(async () => (await windowState(control, win)).tabs[0]?.url === site.url('banana'), 'currentTab to navigate');
+    state = await windowState(control, win);
+    assert.deepEqual(state.tabs.map((x) => [x.url, x.active]), [[site.url('banana'), true], [site.url('apple'), false]], 'currentTab replaces the active tab');
+    assert.deepEqual(state.collections, []);
+  });
+
+  test('pressing Enter on typed words opens the TabStore page searching for them', async (t) => {
+    const { browser, control, site, pageUrl } = await setup(t);
+    // Seeded rather than saved, so the only other TabStore page is the one the search opens.
+    await seed(control, `${site.url('apple')} | apple\n${site.url('banana')} | banana\n`);
+    const win = await newWindow(control, [site.url('elsewhere')]);
+    await inExtension(control, ({ api }, win) => api.windows.update(win, { focused: true }), win);
+
+    await omnibox(control, (o) => o.enter('banana', 'currentTab'));
+    const state = await windowState(control, win);
+    assert.deepEqual(state.tabs.map((x) => [x.page ? 'tabstore' : x.url, x.active]), [['tabstore', true], [site.url('elsewhere'), false]]);
+    let page;
+    await until(async () => (page = (await browser.pages()).find((p) => p.url().startsWith(pageUrl) && p !== control)));
+    await page.waitForSelector('html[data-ready]');
+    assert.equal(await page.$eval('#search', (el) => el.value), 'banana');
+    assert.deepEqual(await shown(page), [['banana']]);
+    assert.equal(new URL(page.url()).search, '', 'the search leaves the URL, so a reload starts afresh');
+    assert.equal(state.collections[0].tabs.length, 2, 'searching opens nothing');
+
+    // A second search reloads the same TabStore tab with the new words.
+    await omnibox(control, (o) => o.enter('apple', 'newForegroundTab'));
+    await until(async () => (await page.$eval('#search', (el) => el.value).catch(() => '')) === 'apple');
+    assert.deepEqual(await shown(page), [['apple']]);
+    assert.equal((await windowState(control, win)).tabs.length, 2);
+  });
 });
