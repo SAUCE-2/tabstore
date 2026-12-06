@@ -215,7 +215,6 @@ test('"Remove duplicates in all lists" keeps the copy in the oldest list and dro
   await save(control, await newWindow(control, [site.url('a')]));
   await save(control, await newWindow(control, [site.url('b'), site.url('c')]));
   await control.waitForSelector('.list');
-  await control.click('#settings summary');
   await control.click('#dedupe-all');
   await until(async () => (await listsOf(control)).length === 2);
   assert.deepEqual(await shown(control), [['c'], ['a', 'b']]);

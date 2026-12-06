@@ -67,7 +67,9 @@ async function refresh() {
 const listId = (el) => el.closest('.list').dataset.id;
 
 $('#lists').addEventListener('click', async (event) => {
-  const target = event.target;
+  // closest(), because a click on a button's icon lands on the <svg> inside it.
+  const target = event.target.closest('a, button');
+  if (!target) return;
   if (target.matches('.open')) {
     event.preventDefault();
     await openTab(listId(target), target.closest('li').dataset.id, await windowId());
@@ -80,11 +82,14 @@ $('#lists').addEventListener('click', async (event) => {
   } else if (target.matches('.delete')) {
     // Two clicks instead of confirm(): the first arms the button for a few seconds.
     if (target.dataset.armed) return updateList(listId(target), () => null);
+    const label = target.querySelector('.confirm');
     target.dataset.armed = 'true';
-    target.textContent = 'Confirm delete';
+    label.textContent = 'Confirm delete';
+    target.setAttribute('aria-label', 'Confirm delete');
     setTimeout(() => {
       delete target.dataset.armed;
-      target.textContent = 'Delete';
+      label.textContent = '';
+      target.setAttribute('aria-label', 'Delete list');
     }, 4000);
   }
 });

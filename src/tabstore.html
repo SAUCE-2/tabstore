@@ -9,29 +9,47 @@
   <script type="module" src="tabstore.js"></script>
 </head>
 <body>
+  <!-- Icon paths from Lucide (https://lucide.dev), ISC licence. -->
+  <svg hidden>
+    <defs>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+      <symbol id="i-dedupe" viewBox="0 0 24 24"><path d="m12 12 6 6M12 18l6-6"/><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+      <symbol id="i-restore" viewBox="0 0 24 24"><path d="M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6M21 3l-9 9M15 3h6v6"/></symbol>
+      <symbol id="i-delete" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+      <symbol id="i-empty" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+    </defs>
+  </svg>
   <header>
     <h1>TabStore</h1>
     <p id="total"></p>
-    <input id="search" type="search" placeholder="Search titles and URLs" aria-label="Search titles and URLs" autocomplete="off">
+    <div class="toolbar">
+      <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search titles and URLs" aria-label="Search titles and URLs" autocomplete="off"></label>
+      <button id="dedupe-all" type="button" title="Remove duplicates in all lists"><svg class="icon" aria-hidden="true"><use href="#i-dedupe"/></svg><span>Remove duplicates</span></button>
+    </div>
   </header>
 
   <main id="lists" aria-live="polite"></main>
-  <p id="empty" hidden>No saved tabs. Click the TabStore button in the toolbar to save this window's tabs.</p>
+  <p id="empty" hidden><svg class="icon" aria-hidden="true"><use href="#i-empty"/></svg>No saved tabs. Click the TabStore button in the toolbar to save this window's tabs.</p>
 
   <details id="settings">
-    <summary>Settings</summary>
+    <summary><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>Settings</summary>
     <label><input id="keep-after-restore" type="checkbox"> Keep lists after restoring</label>
-    <button id="dedupe-all" type="button">Remove duplicates in all lists</button>
 
     <h2>Export as text</h2>
-    <button id="export" type="button">Download</button>
+    <button id="export" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</button>
 
     <h2>Import from text</h2>
     <p>One <code>url | title</code> per line, with a blank line between lists.</p>
     <textarea id="import-text" rows="6" aria-label="Text to import"></textarea>
     <div class="row">
-      <button id="import" type="button">Import</button>
-      <label class="file">Or choose a file <input id="import-file" type="file" accept=".txt,text/plain"></label>
+      <button id="import" type="button"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>Import</button>
+      <label class="file"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>Or choose a file <input id="import-file" type="file" accept=".txt,text/plain"></label>
     </div>
     <p id="import-result" role="status"></p>
   </details>
@@ -41,9 +59,9 @@
       <div class="list-head">
         <input class="name" aria-label="List name" maxlength="200">
         <span class="count"></span>
-        <button class="restore" type="button">Restore all</button>
-        <button class="dedupe" type="button">Remove duplicates</button>
-        <button class="delete" type="button">Delete</button>
+        <button class="restore" type="button" title="Open every tab in this list"><svg class="icon" aria-hidden="true"><use href="#i-restore"/></svg>Restore all</button>
+        <button class="dedupe icon-only" type="button" title="Remove duplicates" aria-label="Remove duplicates"><svg class="icon" aria-hidden="true"><use href="#i-dedupe"/></svg></button>
+        <button class="delete icon-only" type="button" title="Delete list" aria-label="Delete list"><svg class="icon" aria-hidden="true"><use href="#i-delete"/></svg><span class="confirm"></span></button>
       </div>
       <ul class="tabs"></ul>
     </section>
@@ -53,7 +71,7 @@
     <li>
       <a class="open" target="_blank"></a>
       <span class="url"></span>
-      <button class="remove" type="button" aria-label="Delete tab">×</button>
+      <button class="remove icon-only" type="button" title="Delete tab" aria-label="Delete tab"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </li>
   </template>
 </body>
