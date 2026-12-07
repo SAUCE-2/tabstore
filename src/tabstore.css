@@ -130,9 +130,19 @@ textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
   padding: 1rem 0.5rem;
   border-right: 1px solid var(--border);
 }
-.sidebar-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 0 0.5rem; }
+.sidebar-head { display: flex; align-items: center; gap: 0.4rem; margin: 0 0 0 0.5rem; }
 #sidebar h2 { margin: 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
-#new-folder { border-color: transparent; background: none; color: var(--muted); }
+.sidebar-head .count {
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#new-folder { margin-left: auto; border-color: transparent; background: none; color: var(--muted); }
 #new-folder:hover { color: var(--text); }
 /* Grows, so the empty space under the collections takes a drop for a new collection. */
 #collections-zone { flex: 1 0 auto; border-radius: 8px; }
