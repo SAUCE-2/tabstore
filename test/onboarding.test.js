@@ -12,17 +12,16 @@ import {
 } from '../src/lib/onboarding.js';
 
 test('step navigation stays within bounds and falls back to the first step', () => {
-  assert.equal(stepIndex('welcome'), 0);
+  assert.equal(stepIndex('preferences'), 0);
   assert.equal(stepIndex('done'), STEPS.length - 1);
   assert.equal(stepIndex('unknown'), 0);
 
-  assert.equal(nextStep('welcome'), 'preferences');
   assert.equal(nextStep('preferences'), 'sync');
   assert.equal(nextStep('sync'), 'done');
   assert.equal(nextStep('done'), 'done');
 
-  assert.equal(prevStep('welcome'), 'welcome');
-  assert.equal(prevStep('preferences'), 'welcome');
+  assert.equal(prevStep('preferences'), 'preferences');
+  assert.equal(prevStep('sync'), 'preferences');
   assert.equal(prevStep('done'), 'sync');
 });
 
@@ -44,8 +43,8 @@ test('detectProvider recognises common S3 endpoints and defaults cleanly', () =>
 test('summariseSetup reflects restore preference, imports and sync state', () => {
   const defaults = summariseSetup();
   assert.equal(defaults.length, 2);
-  assert.match(defaults[0], /removes it once opened/);
-  assert.match(defaults[1], /sync is off/);
+  assert.equal(defaults[0], 'Keep collections after restoring: off');
+  assert.equal(defaults[1], 'Sync: off');
 
   const configured = summariseSetup({
     keepAfterRestore: true,
@@ -55,7 +54,7 @@ test('summariseSetup reflects restore preference, imports and sync state', () =>
     syncBucket: 'my-tabs',
   });
   assert.equal(configured.length, 3);
-  assert.match(configured[0], /keeps it saved/);
+  assert.equal(configured[0], 'Keep collections after restoring: on');
   assert.equal(configured[1], 'Imported 5 tabs in 1 collection.');
-  assert.match(configured[2], /my-tabs/);
+  assert.equal(configured[2], 'Sync: on (my-tabs)');
 });

@@ -287,7 +287,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await control.waitForSelector('.collection');
     assert.equal(await control.$eval('[data-action="restore-private-window"]', (el) => el.textContent), 'Restore in a new incognito window');
     await menu(control, 'restore-private-window');
-    await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'Opened 2 tabs in an incognito window. They stay in this collection.');
+    await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'Opened 2 tabs in an incognito window.');
     // Chromium hides the window from an extension that isn't allowed in incognito, so look from
     // outside, through CDP: Puppeteer files the incognito pages under its default context, but CDP
     // gives them the incognito profile's own browserContextId.

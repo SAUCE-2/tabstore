@@ -31,20 +31,20 @@
 
   <section class="card">
     <h2>Sites never saved</h2>
-    <p id="no-excluded-sites">None. Right-click a page and choose TabStore → "Never save tabs from this site" to add one.</p>
+    <p id="no-excluded-sites">None.</p>
     <ul id="excluded-sites"></ul>
   </section>
 
   <section class="card">
     <h2>S3-compatible sync</h2>
-    <p class="hint">Sync collections through your own S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO). No CORS rules are needed; your browser will ask for permission to connect to the endpoint. Collections are uploaded unencrypted, so keep the bucket private.</p>
+    <p class="sync-warning">Collections are uploaded unencrypted, so keep the bucket private.</p>
     <form id="sync-form" class="sync-form">
       <label class="checkbox"><input id="sync-enabled" type="checkbox"> Enable sync</label>
       <div class="field-grid">
         <label>Endpoint<input id="sync-endpoint" type="url" placeholder="https://account.r2.cloudflarestorage.com" autocomplete="off"></label>
         <label>Region<input id="sync-region" type="text" placeholder="auto" autocomplete="off"></label>
-        <label>Bucket<input id="sync-bucket" type="text" placeholder="tabstore" autocomplete="off"></label>
-        <label>Folder (optional)<input id="sync-folder" type="text" placeholder="tabstore/" autocomplete="off"></label>
+        <label>Bucket<input id="sync-bucket" type="text" autocomplete="off"></label>
+        <label>Folder<input id="sync-folder" type="text" autocomplete="off"></label>
         <label>Access key ID<input id="sync-access-key" type="text" autocomplete="off"></label>
         <label>Secret access key<input id="sync-secret-key" type="password" autocomplete="off"></label>
         <label>Sync every (minutes)<input id="sync-interval" type="number" min="1" max="1440" step="1"></label>
@@ -65,11 +65,10 @@
 
   <section class="card">
     <h2>Import from text</h2>
-    <p>One <code>url | title</code> per line, with a blank line between collections.</p>
     <textarea id="import-text" rows="6" aria-label="Text to import"></textarea>
     <div class="row">
       <button id="import" type="button"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>Import</button>
-      <label class="file"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>Or choose a file <input id="import-file" type="file" accept=".txt,text/plain"></label>
+      <label class="file"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>Import file <input id="import-file" type="file" accept=".txt,text/plain"></label>
     </div>
     <p id="import-result" role="status"></p>
   </section>

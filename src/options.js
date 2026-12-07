@@ -110,7 +110,7 @@ function renderSyncStatus(status, conflicts) {
   } else if (status.state === 'error' && status.error) {
     setSyncMessage(`Sync error: ${status.error}`, true);
   } else if (conflictCount) {
-    setSyncMessage(`${plural(conflictCount, 'conflict')} waiting to be resolved on the TabStore page.`, true);
+    setSyncMessage(`${plural(conflictCount, 'sync conflict')}.`, true);
   } else if (status.lastSyncAt) {
     setSyncMessage(`Last synced ${dateFormat.format(status.lastSyncAt)}.`);
   } else {
@@ -149,7 +149,7 @@ $('#sync-form').addEventListener('submit', async (event) => {
     const result = await syncNow();
     if (!result.ok && result.error) setSyncMessage(`Sync error: ${result.error}`, true);
   } else {
-    setSyncMessage('Sync settings saved.');
+    setSyncMessage('Saved.');
   }
 });
 

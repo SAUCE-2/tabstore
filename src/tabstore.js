@@ -144,7 +144,6 @@ function paintPicked() {
   if (!editable) deleteArmed = false;
   for (const id of ['#move-selected', '#delete-selected']) {
     $(id).disabled = !editable;
-    $(id).title = !editable && count ? 'Unlock the collection first' : '';
   }
   $('#delete-selected .label').textContent = deleteArmed ? 'Confirm delete' : 'Delete';
   $('#delete-selected').toggleAttribute('data-armed', deleteArmed);
@@ -211,7 +210,7 @@ function folderSection(node) {
     ...node.folders.map((child) => content(child.folder.id, child.folder.name, child.tabCount, '#i-folder')),
     ...node.collections.map((c) => content(c.id, label(c), c.tabs.length, '#i-tabs')),
   );
-  section.querySelector('.hint').hidden = items > 0;
+  section.querySelector('.empty-folder').hidden = items > 0;
   return section;
 }
 
@@ -314,8 +313,6 @@ function render() {
     ...shown.map(({ collection, tabs }) => collectionSection(collection, tabs)),
   );
 
-  const total = collections.reduce((sum, c) => sum + c.tabs.length, 0);
-  $('#total').textContent = collections.length ? `${plural(total, 'tab')} in ${plural(collections.length, 'collection')}` : '';
   $('#empty').hidden = collections.length + folders.length > 0;
   // While a search hides the selected item, there is nothing on screen to act on.
   const actionable = folderNode ? !query : shown.some(({ collection }) => collection.id === selectedId);
@@ -386,8 +383,7 @@ async function restoreInPrivateWindow(id) {
   try {
     const opened = await restoreCollectionInPrivateWindow(id);
     if (opened === null) return;
-    const stay = opened === 1 ? 'It stays' : 'They stay';
-    showStatus(opened ? `Opened ${plural(opened, 'tab')} in ${aPrivateWindow}. ${stay} in this collection.` : `None of these tabs can open in ${aPrivateWindow}.`);
+    showStatus(opened ? `Opened ${plural(opened, 'tab')} in ${aPrivateWindow}.` : `None of these tabs can open in ${aPrivateWindow}.`);
   } catch (error) {
     showStatus(`Couldn’t open ${aPrivateWindow}: ${error.message}`, 10_000);
   }
@@ -770,10 +766,9 @@ moveMenu.addEventListener('beforetoggle', (event) => {
   const fresh = item('New collection', 'i-plus');
   fresh.dataset.target = '';
   const targets = collections.map((c) => {
-    const button = item(label(c), 'i-move');
+    const button = item(label(c), c.locked ? 'i-lock' : 'i-move');
     button.dataset.target = c.id;
     button.disabled = Boolean(c.locked) || [...picked.selected].every((id) => c.tabs.some((t) => t.id === id));
-    if (c.locked) button.title = 'Unlock the collection first';
     return button;
   });
   moveMenu.replaceChildren(fresh, document.createElement('hr'), ...targets);
@@ -907,7 +902,6 @@ function updateMenu() {
   lock.querySelector('use').setAttribute('href', collection?.locked ? '#i-unlock' : '#i-lock');
   for (const action of ['rename', 'dedupe', 'delete']) {
     item(action).disabled = Boolean(collection?.locked);
-    item(action).title = collection?.locked ? 'Unlock the collection first' : '';
   }
 }
 

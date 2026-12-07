@@ -21,11 +21,11 @@ test('fresh install opens the onboarding page automatically', async (t) => {
     tab = (await tabsSeenByExtension(options)).find((t) => t.url === onboardingUrl && t.status === 'complete');
     return Boolean(tab);
   }, 'onboarding tab to open on install');
-  assert.equal(tab.title, 'Welcome to TabStore');
+  assert.equal(tab.title, 'TabStore setup');
 
-  // The welcome step is the one showing.
+  // The first step is the one showing.
   const page = await openTabStore(browser, onboardingUrl);
-  assert.equal(await page.$eval('[data-step="welcome"]', (el) => el.hidden), false);
+  assert.equal(await page.$eval('[data-step="preferences"]', (el) => el.hidden), false);
 });
 
 test('walking through onboarding saves preferences, imports tabs, switches S3 presets and finishes to TabStore', async (t) => {
@@ -34,9 +34,6 @@ test('walking through onboarding saves preferences, imports tabs, switches S3 pr
 
   const page = await openTabStore(browser, onboardingUrl);
 
-  // Step 1 -> Step 2
-  await page.click('#onb-start');
-  assert.equal(await page.$eval('[data-step="welcome"]', (el) => el.hidden), true);
   assert.equal(await page.$eval('[data-step="preferences"]', (el) => el.hidden), false);
 
   // Toggle keep-after-restore and import two tabs.
@@ -49,11 +46,11 @@ test('walking through onboarding saves preferences, imports tabs, switches S3 pr
   await page.click('#onb-import');
   await until(() => page.$eval('#onb-import-result', (el) => el.textContent.includes('Imported 2 tabs in 1 collection.')));
 
-  // Step 2 -> Step 3 (S3 sync)
+  // Step 1 -> Step 2 (S3 sync)
   await page.click('[data-step="preferences"] [data-nav="next"]');
   assert.equal(await page.$eval('[data-step="sync"]', (el) => el.hidden), false);
 
-  // Switching S3 provider presets updates region, placeholder and help text.
+  // Switching S3 provider presets updates region and the endpoint placeholder.
   await page.click('#onb-providers button[data-provider="aws"]');
   assert.equal(await page.$eval('#onb-sync-region', (el) => el.value), 'us-east-1');
   assert.match(await page.$eval('#onb-sync-endpoint', (el) => el.placeholder), /amazonaws\.com/);
@@ -62,15 +59,13 @@ test('walking through onboarding saves preferences, imports tabs, switches S3 pr
   await page.click('#onb-sync-test');
   assert.match(await page.$eval('#onb-sync-status', (el) => el.textContent), /Enter an endpoint/);
 
-  // Step 3 -> Step 4 (Ready)
+  // Step 2 -> Step 3 (Ready)
   await page.click('#onb-sync-next');
   assert.equal(await page.$eval('[data-step="done"]', (el) => el.hidden), false);
 
   const summary = await page.$$eval('#onb-summary li', (els) => els.map((el) => el.textContent));
   assert.equal(summary.length, 3);
-  assert.match(summary[0], /keeps it saved/);
   assert.equal(summary[1], 'Imported 2 tabs in 1 collection.');
-  assert.match(summary[2], /sync is off/);
 
   // Finish -> opens TabStore.
   await page.click('#onb-finish');
