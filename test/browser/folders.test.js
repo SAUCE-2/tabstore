@@ -177,7 +177,7 @@ test('deleting a folder takes two clicks and moves what was in it up a level', a
   assert.equal(folders.find((f) => f.id === 'c').parentId, 'a');
   await until(async () => (await outline(page)).length === 3);
   assert.deepEqual((await outline(page)).slice(0, 2), ['-Outer *', '   Inner'], 'the folder it was in opens');
-  assert.equal(await page.$eval('#status .status-text', (el) => el.textContent), 'Deleted “Middle”. What was in it moved to “Outer”.');
+  await until(async () => (await page.$eval('#status .status-text', (el) => el.textContent).catch(() => '')) === 'Deleted “Middle”. What was in it moved to “Outer”.');
   assert.equal(await page.$eval('#status .status-undo', (el) => el.textContent), 'Undo');
 });
 

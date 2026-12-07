@@ -41,6 +41,7 @@ const focus = (page) => inExtension(page, async ({ api }) => api.tabs.update((aw
 const stored = (page) => inExtension(page, ({ store }) => store.getTree());
 const shown = (page) => page.$$eval('.collection', (els) => els.map((el) => [...el.querySelectorAll('.open')].map((a) => a.textContent)));
 const statusText = (page) => page.$eval('#status .status-text', (el) => el.textContent).catch(() => '');
+const waitForStatus = (page, expected) => until(async () => (await statusText(page)) === expected, `status "${expected}"`);
 const hasUndo = (page) => page.$eval('#status .status-undo', (el) => el.textContent === 'Undo').catch(() => false);
 const statusEmpty = (page) => page.$eval('#status', (el) => el.childNodes.length === 0);
 
@@ -66,7 +67,7 @@ test('undo restores a single deleted tab in order, including when it was the las
   // Delete the first tab and undo.
   await page.click('.collection li:nth-child(1) .remove');
   await until(async () => (await shown(page)).flat().join() === 'B');
-  assert.equal(await statusText(page), 'Deleted 1 tab.');
+  await waitForStatus(page, 'Deleted 1 tab.');
   assert.equal(await hasUndo(page), true);
 
   await page.click('#status .status-undo');
@@ -82,7 +83,7 @@ test('undo restores a single deleted tab in order, including when it was the las
   await page.click('.collection li:nth-child(1) .remove');
   await until(async () => (await stored(page)).collections.length === 0);
   await until(() => page.$eval('#empty', (el) => !el.hidden));
-  assert.equal(await statusText(page), 'Deleted 1 tab.');
+  await waitForStatus(page, 'Deleted 1 tab.');
 
   // Clicking Undo restores the emptied collection and selects it again (only the latest delete is undone).
   await page.click('#status .status-undo');
@@ -110,7 +111,7 @@ test('undo restores multi-selected tabs deleted across collections', async (t) =
   await page.click('#delete-selected');
   await page.click('#delete-selected');
   await until(async () => (await stored(page)).collections.length === 1);
-  assert.equal(await statusText(page), 'Deleted 2 tabs.');
+  await waitForStatus(page, 'Deleted 2 tabs.');
   assert.equal(await hasUndo(page), true);
 
   await page.click('#status .status-undo');
@@ -130,7 +131,7 @@ test('undo restores a deleted collection and updates every open TabStore tab', a
   await menu(page, 'delete');
   await page.click('#more-menu [data-action="delete"]');
   await until(async () => (await stored(page)).collections.length === 0);
-  await until(async () => (await statusText(page)) === 'Deleted “Projects”.');
+  await waitForStatus(page, 'Deleted “Projects”.');
   assert.equal(await hasUndo(page), true);
 
   // Trigger Undo from the keyboard to verify accessible focus and activation.
@@ -161,7 +162,7 @@ test('undo restores a deleted folder and puts its moved subfolders and collectio
   await menu(page, 'delete');
   await page.click('#more-menu [data-action="delete"]');
   await until(async () => (await stored(page)).folders.length === 3);
-  assert.equal(await statusText(page), 'Deleted “Middle”. What was in it moved to “Outer”.');
+  await waitForStatus(page, 'Deleted “Middle”. What was in it moved to “Outer”.');
   assert.equal(await hasUndo(page), true);
 
   await page.click('#status .status-undo');
@@ -182,7 +183,7 @@ test('undo restores a deleted folder and puts its moved subfolders and collectio
   await menu(page, 'delete');
   await page.click('#more-menu [data-action="delete"]');
   await until(async () => (await stored(page)).folders.length === 3);
-  assert.equal(await statusText(page), 'Deleted “Empty”.');
+  await waitForStatus(page, 'Deleted “Empty”.');
   await page.click('#status .status-undo');
   await until(async () => (await stored(page)).folders.some((f) => f.id === 'empty'));
 });
@@ -200,7 +201,7 @@ test('undo restores duplicates removed by single-collection dedupe and dedupe-al
   await until(async () => (await shown(page)).flat().join() === 'A1,B,A2');
   await menu(page, 'dedupe');
   await until(async () => (await shown(page)).flat().join() === 'A1,B');
-  assert.equal(await statusText(page), 'Removed 1 duplicate.');
+  await waitForStatus(page, 'Removed 1 duplicate.');
   assert.equal(await hasUndo(page), true);
 
   await page.click('#status .status-undo');
@@ -210,7 +211,7 @@ test('undo restores duplicates removed by single-collection dedupe and dedupe-al
   // Dedupe-all removes A2 from Older and empties Newer completely.
   await page.click('#dedupe-all');
   await until(async () => (await stored(page)).collections.length === 1);
-  assert.equal(await statusText(page), 'Removed 2 duplicates.');
+  await waitForStatus(page, 'Removed 2 duplicates.');
   assert.equal(await hasUndo(page), true);
 
   await page.click('#status .status-undo');
@@ -230,7 +231,7 @@ test('undo restores duplicates removed by single-collection dedupe and dedupe-al
   // Running dedupe when there are no duplicates shows status without an Undo button.
   await clickTreeItem(page, 'Newer');
   await menu(page, 'dedupe');
-  await until(async () => (await statusText(page)) === 'No duplicates found.');
+  await waitForStatus(page, 'No duplicates found.');
   assert.equal(await hasUndo(page), false);
 });
 
