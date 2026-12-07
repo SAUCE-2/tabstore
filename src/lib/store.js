@@ -24,6 +24,7 @@ export const DEFAULT_SETTINGS = {
   restoreTarget: 'current',
   focusClickedTab: false,
   useActionPopup: false,
+  urlDisplay: 'full',
   excludedSites: [],
 };
 

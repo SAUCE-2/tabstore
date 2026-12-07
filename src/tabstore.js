@@ -20,6 +20,7 @@ import {
   exportText,
   flattenFolders,
   folderPath,
+  formatUrl,
   LINK_DRAG_TYPES,
   limitSelection,
   matchesQuery,
@@ -62,6 +63,7 @@ const label = (collection) => collection.name || dateFormat.format(collection.cr
 let collections = [];
 let folders = [];
 let tree = buildTree([], []);
+let urlDisplay = 'full';
 // The collection or folder shown in the main pane, and the one Restore and More act on. Kept in
 // the URL hash, so a reload shows the same one.
 let selectedId = location.hash.slice(1);
@@ -186,7 +188,9 @@ function collectionSection(collection, tabs) {
       link.href = tab.url;
       link.textContent = tab.title || tab.url;
       li.querySelector('.pick').setAttribute('aria-label', `Select ${link.textContent}`);
-      li.querySelector('.url').textContent = tab.url;
+      const urlEl = li.querySelector('.url');
+      urlEl.textContent = formatUrl(tab.url, urlDisplay);
+      urlEl.hidden = urlDisplay === 'none';
       if (collection.locked) {
         li.draggable = false;
         li.querySelector('.move').remove();
@@ -346,6 +350,11 @@ function render() {
       input.setSelectionRange(editing.start, editing.end);
     }
   }
+}
+
+async function loadSettings() {
+  ({ urlDisplay } = await getSettings());
+  document.body.dataset.urlDisplay = urlDisplay;
 }
 
 async function loadTree() {
@@ -1009,10 +1018,16 @@ addEventListener('resize', () => {
 addEventListener('hashchange', () => select(location.hash.slice(1)));
 
 onStorageChanged(async (changes) => {
+  let settingsChanged = false;
+  if ('settings' in changes) {
+    await loadSettings();
+    settingsChanged = true;
+  }
   if (touchesTree(changes)) await refresh();
+  else if (settingsChanged) render();
 });
 
-await loadTree();
+await Promise.all([loadSettings(), loadTree()]);
 reveal(selectedId);
 render();
 await initSyncUi();

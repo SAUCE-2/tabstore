@@ -30,6 +30,7 @@ function renderSettings(settings) {
   $('#discard-restored-tabs').checked = settings.discardRestoredTabs;
   $('#restore-target').value = settings.restoreTarget;
   $('#focus-clicked-tab').value = settings.focusClickedTab ? 'foreground' : 'background';
+  $('#url-display').value = settings.urlDisplay;
   $('#excluded-sites').replaceChildren(
     ...settings.excludedSites.map((site) => {
       const li = document.createElement('li');
@@ -71,6 +72,11 @@ $('#restore-target').addEventListener('change', (event) => {
 $('#focus-clicked-tab').addEventListener('change', (event) => {
   const focusClickedTab = event.target.value === 'foreground';
   updateSettings(() => ({ focusClickedTab }));
+});
+
+$('#url-display').addEventListener('change', (event) => {
+  const urlDisplay = event.target.value;
+  updateSettings(() => ({ urlDisplay }));
 });
 
 $('#export').addEventListener('click', async () => {

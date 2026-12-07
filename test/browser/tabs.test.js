@@ -380,6 +380,65 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await until(async () => !(await keep()));
   });
 
+  test('URL display density updates open TabStore pages live and keeps hrefs and URL search intact', async (t) => {
+    const { browser, optionsUrl, control } = await setup(t);
+    await seed(
+      control,
+      'https://www.example.com/docs/intro | Intro\nhttps://sub.example.org/path?q=1 | Sub\nabout:blank | Blank\n',
+    );
+    await control.waitForSelector('.collection .tabs li');
+
+    const tabRows = () =>
+      control.$$eval('.collection .tabs li', (els) =>
+        els.map((li) => ({
+          href: li.querySelector('.open').getAttribute('href'),
+          url: li.querySelector('.url').textContent,
+          hidden: li.querySelector('.url').hidden,
+          display: getComputedStyle(li.querySelector('.url')).display,
+        })),
+      );
+
+    assert.deepEqual(
+      (await tabRows()).map((r) => [r.url, r.hidden]),
+      [
+        ['https://www.example.com/docs/intro', false],
+        ['https://sub.example.org/path?q=1', false],
+        ['about:blank', false],
+      ],
+    );
+
+    const options = await openTabStore(browser, optionsUrl);
+    assert.equal(await options.$eval('#url-display', (el) => el.value), 'full');
+
+    await options.select('#url-display', 'domain');
+    await until(async () => (await tabRows())[0].url === 'example.com');
+    assert.deepEqual(
+      (await tabRows()).map((r) => [r.url, r.hidden, r.href]),
+      [
+        ['example.com', false, 'https://www.example.com/docs/intro'],
+        ['sub.example.org', false, 'https://sub.example.org/path?q=1'],
+        ['about:blank', false, 'about:blank'],
+      ],
+    );
+
+    await options.select('#url-display', 'none');
+    await until(async () => (await tabRows()).every((r) => r.hidden && r.display === 'none'));
+    assert.deepEqual(
+      (await tabRows()).map((r) => r.href),
+      ['https://www.example.com/docs/intro', 'https://sub.example.org/path?q=1', 'about:blank'],
+    );
+
+    // Search still matches against the full URL even when URLs are hidden.
+    await focus(control);
+    await control.type('#search', 'docs/intro');
+    await until(async () => (await shown(control)).length === 1 && (await shown(control))[0].length === 1);
+    assert.deepEqual(await shown(control), [['Intro']]);
+
+    await focus(options);
+    await options.select('#url-display', 'full');
+    await until(async () => (await tabRows())[0].url === 'https://www.example.com/docs/intro' && !(await tabRows())[0].hidden);
+  });
+
   test('clicking the toolbar button saves the window', { skip: kind !== 'chrome' && 'only Chromium can press the toolbar button from a test' }, async (t) => {
     const { browser, id, control, site } = await setup(t);
     const page = await browser.newPage();
