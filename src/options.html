@@ -37,7 +37,6 @@
 
   <section class="card">
     <h2>S3-compatible sync</h2>
-    <p class="sync-warning">Collections are uploaded unencrypted, so keep the bucket private.</p>
     <form id="sync-form" class="sync-form">
       <label class="checkbox"><input id="sync-enabled" type="checkbox"> Enable sync</label>
       <div class="field-grid">
@@ -55,6 +54,19 @@
         <button id="sync-now" type="button"><svg class="icon" aria-hidden="true"><use href="#i-sync"/></svg>Sync now</button>
       </div>
       <p id="sync-status" class="sync-status" role="status"></p>
+    </form>
+    <form id="encryption-form" class="sync-form" hidden>
+      <h3>Encryption</h3>
+      <p id="encryption-state" class="sync-status" role="status"></p>
+      <div id="encryption-fields" class="field-grid">
+        <label>Passphrase<input id="encryption-passphrase" type="password" autocomplete="new-password"></label>
+        <label id="encryption-confirm-label">Confirm passphrase<input id="encryption-confirm" type="password" autocomplete="new-password"></label>
+      </div>
+      <label class="checkbox"><input id="encryption-session" type="checkbox"> Forget the passphrase when the browser closes</label>
+      <div class="row">
+        <button id="encryption-submit" class="primary" type="submit">Encrypt</button>
+        <button id="encryption-forget" type="button">Forget passphrase</button>
+      </div>
     </form>
   </section>
 

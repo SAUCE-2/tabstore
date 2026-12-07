@@ -16,6 +16,7 @@ import {
   isConfigured,
   requestEndpointPermission,
   saveSyncConfig,
+  enterPassphrase,
   syncNow,
   testSyncConnection,
 } from './lib/sync.js';
@@ -28,7 +29,7 @@ let currentStep = STEPS[0];
 let selectedProvider = 'r2';
 let importedTabs = 0;
 let importedCollections = 0;
-let syncState = { enabled: false, bucket: '' };
+let syncState = { enabled: false, bucket: '', encrypted: false };
 
 function showStep(step) {
   currentStep = STEPS.includes(step) ? step : STEPS[0];
@@ -127,6 +128,7 @@ function renderSummary() {
     importedCollections,
     syncEnabled: syncState.enabled,
     syncBucket: syncState.bucket,
+    syncEncrypted: syncState.encrypted,
   });
   $('#onb-summary').replaceChildren(
     ...items.map((text) => {
@@ -203,9 +205,23 @@ $('#onb-sync-test').addEventListener('click', async () => {
 $('#onb-sync-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const config = readSyncForm();
+  const passphrase = $('#onb-sync-passphrase').value;
+  if (passphrase !== $('#onb-sync-confirm').value) return setSyncMessage('The passphrases don’t match.', true);
   if (!(await validateAndRequestPermission(config))) return;
-  const saved = await saveSyncConfig(config);
-  syncState = { enabled: saved.enabled, bucket: saved.bucket };
+  // With a passphrase, sync is turned on only once the folder is encrypted, so a failure in
+  // between can't leave it uploading unencrypted.
+  let saved = await saveSyncConfig({ ...config, enabled: !passphrase });
+  if (passphrase) {
+    setSyncMessage('Saved. Encrypting…');
+    try {
+      await enterPassphrase(passphrase, { enableSync: true, expected: saved });
+    } catch (error) {
+      return setSyncMessage(error.message, true);
+    }
+    saved = await getSyncConfig();
+    $('#onb-sync-passphrase').value = $('#onb-sync-confirm').value = '';
+  }
+  syncState = { enabled: saved.enabled, bucket: saved.bucket, encrypted: Boolean(passphrase) };
   updateSyncNextLabel();
   setSyncMessage('Saved. Syncing…');
   const result = await syncNow();

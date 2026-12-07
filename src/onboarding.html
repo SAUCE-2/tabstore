@@ -57,7 +57,7 @@
     </section>
 
     <section class="card onb-step" data-step="sync" aria-label="S3 sync" hidden>
-      <p class="sync-warning">Collections are uploaded unencrypted, so keep the bucket private.</p>
+      <p class="sync-warning">Without a passphrase, collections are uploaded unencrypted.</p>
 
       <div id="onb-providers" class="onb-providers" role="group" aria-label="S3-compatible provider"></div>
 
@@ -69,6 +69,8 @@
           <label>Folder<input id="onb-sync-folder" type="text" autocomplete="off"></label>
           <label>Access key ID<input id="onb-sync-access-key" type="text" autocomplete="off"></label>
           <label>Secret access key<input id="onb-sync-secret-key" type="password" autocomplete="off"></label>
+          <label>Encryption passphrase<input id="onb-sync-passphrase" type="password" autocomplete="new-password"></label>
+          <label>Confirm passphrase<input id="onb-sync-confirm" type="password" autocomplete="new-password"></label>
         </div>
         <div class="row">
           <button id="onb-sync-test" type="button">Test connection</button>

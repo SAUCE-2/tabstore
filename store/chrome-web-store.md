@@ -25,7 +25,7 @@ It describes what the current release does, including optional sync. Keep it, th
 > • Star the collections you use most to keep them at the top of the sidebar. Lock a collection to keep it as it is: restoring it keeps its tabs, and it can't be renamed, changed or deleted until you unlock it.
 > • Export your collections as text and import them again, one "url | title" per line.
 >
-> Optional sync between browsers goes through a bucket you own: Cloudflare R2, AWS S3, MinIO or other S3-compatible storage that supports conditional writes. It is off by default, and a setup guide walks you through it. Collections are uploaded unencrypted, so keep the bucket private.
+> Optional sync between browsers goes through a bucket you own: Cloudflare R2, AWS S3, MinIO or other S3-compatible storage that supports conditional writes. It is off by default, and a setup guide walks you through it. Set a passphrase to encrypt your collections in the browser before they are uploaded.
 >
 > Source code and issue tracker: https://github.com/SAUCE-2/tabstore
 
@@ -108,4 +108,4 @@ Why the sync permissions look the way they do; check these still hold before cha
 
 - **Host access is optional and endpoint-only.** `optional_host_permissions` plus `permissions.request()` for the narrowest pattern that covers the user's endpoint (Firefox match patterns can't name a port, so the exact origin is checked before each request, sent with `redirect: 'error'`), from the click that saves the sync settings. No `host_permissions` at install time, so installing shows no "read and change your data" warning.
 - **The periodic sync runs on `alarms`, not `setTimeout`.** The background script is a service worker in Chromium and an event page in Firefox; both are shut down after about 30 seconds idle, which cancels any pending timer. An alarm survives that and wakes the background script. The debounced sync after a change uses `setTimeout` as best effort; the next alarm or startup sync catches anything it misses.
-- **No encryption yet.** If encryption is added, update the description, the summary, the data usage answers and `PRIVACY.md` in the same PR.
+- **Encryption is optional, and the key stays in the browser.** The passphrase is never stored: only the derived key, in `storage.local` (or `storage.session` with "Forget the passphrase when the browser closes"). It protects collections from whoever runs or reads the bucket, not from someone with access to the browser profile. The data usage answers stay as they are: the key is neither uploaded nor sent to the developer.

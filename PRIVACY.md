@@ -13,6 +13,7 @@ TabStore has no servers and no analytics. We (the developers) never receive, see
 - **Your tab collections**: the titles and URLs of the tabs you save, plus the names you give your collections. They are kept in your browser's extension storage on your own device.
 - **Your settings**, such as whether restored collections are kept and the sites whose tabs are never saved. They are kept in the same place.
 - **Your sync settings**, if you set up sync: the bucket endpoint, region, bucket name, folder, access key ID and secret access key. They are kept in the same place on that device and are never synced. The secret access key never leaves your browser: it only signs requests. The access key ID is sent to your bucket with each request, as S3 requires.
+- **Your sync encryption key**, if you set a sync passphrase: a key derived from the passphrase (not the passphrase itself). It is kept in the same place, or only until the browser closes if you choose that, and is never synced or uploaded.
 
 With sync off, TabStore makes no network requests of its own, except when you click Test connection; the only pages it loads are the tabs you restore.
 
@@ -20,7 +21,7 @@ With sync off, TabStore makes no network requests of its own, except when you cl
 
 Sync is optional and off by default. When you turn it on, TabStore uploads your collections to **an S3-compatible bucket that you own and configure** (for example Cloudflare R2, AWS S3, Backblaze B2 or MinIO), and downloads changes from it. It contacts only the endpoint you enter, after your browser asks you to allow it. Nothing is sent to us.
 
-Collections are uploaded as plain JSON: they are **not encrypted** by TabStore, so anyone who can read the bucket can read your saved titles and URLs. Keep the bucket private, and use an `https://` endpoint for any bucket that isn't on your own machine. Your bucket provider's own privacy policy applies to the bucket and its access logs.
+If you set a sync passphrase, TabStore encrypts each collection in your browser (AES-256-GCM, with a key derived from the passphrase by PBKDF2-SHA256) before uploading it, so whoever can read the bucket can't read the titles and URLs in those encrypted copies. They can still see how many collections you have, roughly how big they are and when they change. Copies uploaded before you set the passphrase may survive as older versions if the bucket keeps versions; delete those there. Encryption doesn't protect against anyone who can write to the bucket: they can delete collections, put back older copies or add unencrypted ones, which TabStore accepts and encrypts. Without a passphrase, collections are uploaded as plain JSON and anyone who can read the bucket can read them. Either way, keep the bucket private, and use an `https://` endpoint for any bucket that isn't on your own machine. Your bucket provider's own privacy policy applies to the bucket and its access logs.
 
 Turning sync off stops all uploads and downloads. TabStore doesn't delete what is already in your bucket; to remove it, turn sync off in every browser that uses the bucket first (otherwise one of them uploads your collections again), then delete it there, including any older versions if the bucket keeps them.
 

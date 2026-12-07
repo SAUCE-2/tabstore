@@ -83,6 +83,7 @@ export function summariseSetup({
   importedCollections = 0,
   syncEnabled = false,
   syncBucket = '',
+  syncEncrypted = false,
 } = {}) {
   const items = [
     `Keep collections after restoring: ${keepAfterRestore ? 'on' : 'off'}`,
@@ -92,7 +93,7 @@ export function summariseSetup({
   }
   items.push(
     syncEnabled && syncBucket.trim()
-      ? `Sync: on (${syncBucket.trim()})`
+      ? `Sync: on (${syncBucket.trim()}${syncEncrypted ? ', encrypted' : ''})`
       : 'Sync: off',
   );
   return items;

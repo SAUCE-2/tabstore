@@ -5,12 +5,16 @@ import {
   SYNC_CONFIG_KEY,
   SYNC_CONFLICTS_KEY,
   SYNC_STATUS_KEY,
+  forgetPassphrase,
+  getEncryptionStatus,
   getSyncConfig,
   getSyncConflicts,
   getSyncStatus,
   isConfigured,
   requestEndpointPermission,
   saveSyncConfig,
+  setKeyUntilBrowserCloses,
+  enterPassphrase,
   syncNow,
   testSyncConnection,
 } from './lib/sync.js';
@@ -144,6 +148,7 @@ $('#sync-form').addEventListener('submit', async (event) => {
   if (config.enabled && !(await validateAndRequestPermission(config))) return;
   const saved = await saveSyncConfig(config);
   renderSyncConfig(saved);
+  renderEncryption();
   if (saved.enabled) {
     setSyncMessage('Saved. Syncing…');
     const result = await syncNow();
@@ -165,6 +170,74 @@ $('#sync-test').addEventListener('click', async () => {
   }
 });
 
+// Encryption needs the bucket: whether the folder is encrypted decides between turning it on and
+// unlocking it.
+let encryption = null;
+
+function setEncryptionMessage(text, isError = false) {
+  const el = $('#encryption-state');
+  el.textContent = text;
+  el.classList.toggle('error', isError);
+}
+
+async function renderEncryption() {
+  const config = await getSyncConfig();
+  const form = $('#encryption-form');
+  form.hidden = !config.enabled || !isConfigured(config);
+  if (form.hidden) return;
+  try {
+    encryption = await getEncryptionStatus(config);
+  } catch (error) {
+    encryption = null;
+    form.hidden = false;
+    for (const id of ['#encryption-fields', '#encryption-submit', '#encryption-forget']) $(id).hidden = true;
+    $('#encryption-session').parentElement.hidden = true;
+    setEncryptionMessage(`Couldn’t check encryption: ${error.message}`, true);
+    return;
+  }
+  const { encrypted, unlocked, untilBrowserCloses } = encryption;
+  setEncryptionMessage(unlocked ? 'Encrypted' : encrypted ? 'Encrypted, locked' : 'Not encrypted');
+  $('#encryption-fields').hidden = unlocked;
+  $('#encryption-confirm-label').hidden = encrypted;
+  $('#encryption-session').parentElement.hidden = false;
+  $('#encryption-session').checked = untilBrowserCloses;
+  $('#encryption-submit').hidden = unlocked;
+  $('#encryption-submit').textContent = encrypted ? 'Unlock' : 'Encrypt';
+  $('#encryption-forget').hidden = !unlocked;
+}
+
+$('#encryption-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const passphrase = $('#encryption-passphrase').value;
+  if (!passphrase) return setEncryptionMessage('Enter a passphrase.', true);
+  if (!encryption?.encrypted && passphrase !== $('#encryption-confirm').value) {
+    return setEncryptionMessage('The passphrases don’t match.', true);
+  }
+  $('#encryption-submit').disabled = true;
+  setEncryptionMessage(encryption?.encrypted ? 'Unlocking…' : 'Encrypting…');
+  try {
+    await enterPassphrase(passphrase, { untilBrowserCloses: $('#encryption-session').checked });
+    $('#encryption-passphrase').value = $('#encryption-confirm').value = '';
+    await renderEncryption();
+    setSyncMessage('Syncing…');
+    const result = await syncNow();
+    if (!result.ok && result.error) setSyncMessage(`Sync error: ${result.error}`, true);
+  } catch (error) {
+    setEncryptionMessage(error.message, true);
+  } finally {
+    $('#encryption-submit').disabled = false;
+  }
+});
+
+$('#encryption-session').addEventListener('change', async (event) => {
+  if (encryption?.unlocked) await setKeyUntilBrowserCloses(event.target.checked);
+});
+
+$('#encryption-forget').addEventListener('click', async () => {
+  await forgetPassphrase();
+  await renderEncryption();
+});
+
 $('#sync-now').addEventListener('click', async () => {
   setSyncMessage('Syncing…');
   const result = await syncNow();
@@ -173,7 +246,10 @@ $('#sync-now').addEventListener('click', async () => {
 
 onStorageChanged(async (changes) => {
   if (changes.settings) renderSettings(await getSettings());
-  if (changes[SYNC_CONFIG_KEY]) renderSyncConfig(await getSyncConfig());
+  if (changes[SYNC_CONFIG_KEY]) {
+    renderSyncConfig(await getSyncConfig());
+    renderEncryption();
+  }
   if (changes[SYNC_STATUS_KEY] || changes[SYNC_CONFLICTS_KEY]) {
     renderSyncStatus(await getSyncStatus(), await getSyncConflicts());
   }
@@ -186,4 +262,5 @@ $('#open-onboarding').addEventListener('click', () => {
 renderSettings(await getSettings());
 renderSyncConfig(await getSyncConfig());
 renderSyncStatus(await getSyncStatus(), await getSyncConflicts());
+renderEncryption();
 document.documentElement.dataset.ready = 'true';

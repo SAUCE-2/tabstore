@@ -2,7 +2,7 @@
 
 # TabStore
 
-A browser extension for Chromium and Firefox. Save your open tabs into collections, restore them later, and sync the collections between browsers through **your own** S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO). Sync is optional and off by default. Collections are uploaded as plain JSON, not encrypted, so keep the bucket private.
+A browser extension for Chromium and Firefox. Save your open tabs into collections, restore them later, and sync the collections between browsers through **your own** S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO). Sync is optional and off by default. Set a passphrase and collections are encrypted in the browser (AES-256-GCM) before they are uploaded; without one they are uploaded as plain JSON.
 
 > Early development. Nothing is published to the stores yet.
 
@@ -40,6 +40,7 @@ To load it by hand, point "Load unpacked" (`chrome://extensions`) or "Load Tempo
 | `src/lib/onboarding.js` | Pure onboarding helpers: step navigation, S3 provider presets and setup summary. |
 | `src/lib/store.js`, `actions.js`, `omnibox.js` | Storage (`storage.local`, one key per collection), tab actions and address bar search. |
 | `src/lib/sync-plan.js` | Pure sync logic: which records to upload, download or delete, and how conflicts resolve. |
+| `src/lib/encryption.js` | Pure sync encryption: the passphrase-derived key, the `encryption.json` marker in the bucket and sealed records. |
 | `src/lib/sync.js`, `s3.js`, `sync-ui.js` | The sync engine (alarms, locks, conditional PUTs), a minimal SigV4 S3 client, and the sync banner and conflict dialog on the TabStore page. |
 | `test/*.test.js` | Unit tests. |
 | `test/browser/` | Browser tests: Puppeteer loads `src/` into Chromium or Firefox. `sync.test.js` runs its own S3 mock, so no bucket is needed. |

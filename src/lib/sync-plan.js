@@ -33,9 +33,16 @@ export function localKey(name, folder = '') {
 }
 
 // "tabstore", "/tabstore/" and "tabstore/" all mean the folder tabstore/; empty means the root.
+// "." and ".." segments resolve as they do in the object URLs (which keep empty segments, so
+// "a//b" stays apart from "a/b"), so listing looks where writes land.
 export function folderPrefix(folder = '') {
+  const segments = [];
   const trimmed = folder.trim().replace(/^\/+|\/+$/g, '');
-  return trimmed ? `${trimmed}/` : '';
+  for (const segment of trimmed ? trimmed.split('/') : []) {
+    if (segment === '..') segments.pop();
+    else if (segment !== '.') segments.push(segment);
+  }
+  return segments.length ? `${segments.join('/')}/` : '';
 }
 
 // JSON with sorted keys, so the same record always hashes the same, whatever order its fields
@@ -61,14 +68,17 @@ export function decodeRecord(body) {
 // The steps for one pass. Inputs:
 //   local:  Map of storage key -> content hash, for each record that exists here
 //   remote: Map of storage key -> ETag, for each object in the bucket (tombstones included)
-//   state:  { [key]: { etag, hash } } as last synced
+//   state:  { [key]: { etag, hash, keyId } } as last synced
 //   paused: Set of keys waiting for the user to resolve a conflict
+//   keyId:  the id of the key records are sealed with now, or null when the folder isn't encrypted.
+//           A record last synced under another key (or none) is uploaded again, so turning
+//           encryption on rewrites every record in the bucket.
 // Steps, each { key, action, etag }:
 //   upload: write the local record, conditional on `etag` (null: only if the object doesn't exist)
 //   delete: write a tombstone, conditional on `etag`
 //   fetch:  read the bucket's copy and pass it to resolve()
 //   forget: drop the sync state; the record is gone from both sides
-export function plan({ local, remote, state, paused = new Set() }) {
+export function plan({ local, remote, state, paused = new Set(), keyId = null }) {
   const keys = new Set([...local.keys(), ...remote.keys(), ...Object.keys(state)]);
   const steps = [];
   for (const key of keys) {
@@ -76,7 +86,7 @@ export function plan({ local, remote, state, paused = new Set() }) {
     const synced = state[key];
     const hash = local.get(key) ?? DELETED;
     const etag = remote.get(key) ?? null;
-    const localChanged = synced ? hash !== synced.hash : hash !== DELETED;
+    const localChanged = synced ? hash !== synced.hash || (synced.keyId ?? null) !== keyId : hash !== DELETED;
     const remoteChanged = synced ? etag !== synced.etag : etag !== null;
     if (!localChanged && !remoteChanged) continue;
     if (remoteChanged && etag) steps.push({ key, action: 'fetch', etag, localChanged });
@@ -92,10 +102,12 @@ export function plan({ local, remote, state, paused = new Set() }) {
 //   remote: the bucket's copy replaces this browser's (including deleting it here)
 //   local:  this browser's copy replaces the bucket's
 //   conflict: both changed differently; the record pauses until the user picks
-// An edit always beats a deletion, so a record is never lost to a race.
-export function resolve({ localChanged, localHash, remoteHash }) {
+// An edit always beats a deletion, so a record is never lost to a race. A bucket copy rewritten
+// with the same contents (as when another browser turns encryption on) isn't a change.
+export function resolve({ localChanged, localHash, remoteHash, syncedHash }) {
   if (localHash === remoteHash) return 'same';
   if (!localChanged) return 'remote';
+  if (remoteHash === syncedHash) return 'local';
   if (remoteHash === DELETED) return 'local';
   if (localHash === DELETED) return 'remote';
   return 'conflict';
