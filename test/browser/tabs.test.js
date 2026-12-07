@@ -724,4 +724,149 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     assert.equal(after.locked, false);
     assert.equal(after.tabs.length, 3, 'restoring a locked collection keeps its tabs even if unlocked mid-restore');
   });
+
+  test('the options page saves restore behaviour settings and shows the private-window hint only when needed', async (t) => {
+    const { browser, optionsUrl } = await setup(t);
+    const options = await openTabStore(browser, optionsUrl);
+    const settings = () => inExtension(options, ({ store }) => store.getSettings());
+
+    await options.click('#discard-restored-tabs');
+    await until(async () => (await settings()).discardRestoredTabs === true);
+
+    await options.select('#restore-target', 'new-window-unless-only');
+    await until(async () => (await settings()).restoreTarget === 'new-window-unless-only');
+
+    await options.select('#focus-clicked-tab', 'foreground');
+    await until(async () => (await settings()).focusClickedTab === true);
+
+    const hintHidden = await options.$eval('#private-window-hint', (el) => el.hidden);
+    if (kind === 'firefox') {
+      assert.equal(hintHidden, false, 'Firefox without private-window access shows the hint');
+      assert.ok((await options.$eval('#private-window-hint', (el) => el.textContent)).includes('“Run in Private Windows” to Allow'));
+    } else {
+      assert.equal(hintHidden, true, 'Chromium hides the Firefox private-window hint');
+    }
+  });
+
+  test('with "Unload restored tabs to save memory" on, restored background tabs are discarded', async (t) => {
+    const { control, site } = await setup(t);
+    await inExtension(control, ({ store }) => store.updateSettings(() => ({ discardRestoredTabs: true })));
+    await seed(control, `${site.url('a')} | a\n${site.url('b')} | b\n`);
+    await control.waitForSelector('.collection');
+    await control.click('#restore');
+    await until(async () => (await collectionsOf(control)).length === 0);
+
+    const winId = await controlWindow(control);
+    const restored = () =>
+      inExtension(
+        control,
+        async ({ api, actions }, id) =>
+          (await api.tabs.query({ windowId: id }))
+            .filter((x) => !x.url.startsWith(actions.pageUrl()))
+            .map((x) => ({ url: x.url, active: x.active, discarded: x.discarded })),
+        winId,
+      );
+    await until(
+      async () => {
+        const tabs = await restored();
+        return tabs.length === 2 && tabs[0].url === site.url('a') && tabs[1].url === site.url('b') && tabs.every((x) => !x.active && x.discarded);
+      },
+      'both restored background tabs to be discarded with their URLs intact',
+    );
+
+    // Also verify new-window restore with discardRestoredTabs enabled still activates the first tab.
+    await seed(control, `${site.url('c')} | c\n${site.url('d')} | d\n`);
+    await control.waitForSelector('.collection');
+    await menu(control, 'restore-new-window');
+    await until(async () => (await collectionsOf(control)).length === 0);
+    const windowsWith = () =>
+      inExtension(control, async ({ api }) =>
+        (await api.windows.getAll({ populate: true })).map((w) =>
+          w.tabs.map((x) => ({ url: x.url || x.pendingUrl, active: x.active, discarded: x.discarded })),
+        ),
+      );
+    await until(
+      async () =>
+        (await windowsWith()).some(
+          (tabs) => tabs.length === 2 && tabs[0].url === site.url('c') && tabs[0].active && tabs[1].url === site.url('d') && !tabs[1].active && tabs[1].discarded,
+        ),
+      'new window to focus the first tab and keep the second discarded',
+    );
+  });
+
+  test('default restore target controls whether the Restore button opens a new window', async (t) => {
+    const { control, site } = await setup(t);
+    const windowsWith = () =>
+      inExtension(control, async ({ api }) => (await api.windows.getAll({ populate: true })).map((w) => w.tabs.map((x) => x.url)));
+
+    // "new-window" always opens a new window, even when TabStore is the only tab.
+    await inExtension(control, ({ store }) => store.updateSettings(() => ({ restoreTarget: 'new-window' })));
+    await seed(control, `${site.url('a')} | a\n`);
+    await control.waitForSelector('.collection');
+    await control.click('#restore');
+    await until(async () => (await collectionsOf(control)).length === 0);
+    await until(
+      async () => (await windowsWith()).some((urls) => urls.length === 1 && urls[0] === site.url('a')),
+      'a new window for new-window target',
+    );
+
+    // "new-window-unless-only" stays in the current window when TabStore is the only tab.
+    await focus(control);
+    await inExtension(control, ({ store }) => store.updateSettings(() => ({ restoreTarget: 'new-window-unless-only' })));
+    await seed(control, `${site.url('b')} | b\n`);
+    await control.waitForSelector('.collection');
+    const winId = await controlWindow(control);
+    await control.click('#restore');
+    await until(async () => (await collectionsOf(control)).length === 0);
+    await until(
+      async () => (await windowState(control, winId)).tabs.some((x) => x.url === site.url('b')),
+      'restoring in current window when TabStore is the only tab',
+    );
+
+    // Now that the current window has another tab alongside TabStore, "new-window-unless-only" opens a new window.
+    await seed(control, `${site.url('c')} | c\n`);
+    await control.waitForSelector('.collection');
+    await control.click('#restore');
+    await until(async () => (await collectionsOf(control)).length === 0);
+    await until(
+      async () => (await windowsWith()).some((urls) => urls.length === 1 && urls[0] === site.url('c')),
+      'a new window when TabStore is not the only tab',
+    );
+  });
+
+  test('single-tab click focus setting controls whether clicking a tab switches to it without breaking multi-select', async (t) => {
+    const { control, site } = await setup(t);
+    const winId = await controlWindow(control);
+    await seed(control, `${site.url('a')} | A\n${site.url('b')} | B\n${site.url('c')} | C\n`);
+    await control.waitForSelector('.collection');
+
+    // Default: open in background and stay on TabStore.
+    await control.click('.collection li:nth-child(1) .open');
+    await until(async () => (await windowState(control, winId)).tabs.some((x) => x.url === site.url('a')));
+    let tabs = (await windowState(control, winId)).tabs;
+    assert.equal(tabs.find((x) => x.url === site.url('a')).active, false, 'background by default');
+    assert.equal(tabs.find((x) => x.page).active, true, 'TabStore stays active');
+
+    // Switch to foreground on single-tab click.
+    await inExtension(control, ({ store }) => store.updateSettings(() => ({ focusClickedTab: true })));
+
+    // Ctrl/Cmd+click and Shift+click on the link still multi-select instead of opening.
+    const clickLink = async (index, key) => {
+      if (key) await control.keyboard.down(key);
+      await control.click(`.collection li:nth-child(${index}) .open`);
+      if (key) await control.keyboard.up(key);
+    };
+    await clickLink(1, modifier);
+    await clickLink(2, 'Shift');
+    assert.deepEqual(await pickedTitles(control), ['B', 'C']);
+    assert.equal((await collectionsOf(control))[0].tabs.length, 2, 'modifier clicks select rather than open');
+    await control.keyboard.press('Escape');
+
+    // Plain click opens and switches to the tab.
+    await control.click('.collection li:nth-child(1) .open');
+    await until(async () => {
+      const state = (await windowState(control, winId)).tabs;
+      return state.find((x) => x.url === site.url('b'))?.active === true;
+    }, 'clicked tab to become active');
+  });
 });

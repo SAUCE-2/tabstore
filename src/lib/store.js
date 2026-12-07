@@ -18,7 +18,13 @@ export const TREE_LOCK = 'tabstore-tree';
 // True when a storage change touched a collection or a folder.
 export const touchesTree = (changes) => Object.keys(changes).some((k) => k.startsWith(PREFIX) || k.startsWith(FOLDER_PREFIX));
 
-const DEFAULT_SETTINGS = { keepAfterRestore: false, excludedSites: [] };
+export const DEFAULT_SETTINGS = {
+  keepAfterRestore: false,
+  discardRestoredTabs: false,
+  restoreTarget: 'current',
+  focusClickedTab: false,
+  excludedSites: [],
+};
 
 const valuesUnder = (all, prefix) => Object.entries(all).filter(([k]) => k.startsWith(prefix)).map(([, value]) => value);
 

@@ -406,3 +406,30 @@ export function buildTree(folders, collections) {
 export function flattenFolders(level, depth = 0) {
   return level.folders.flatMap((node) => [{ folder: node.folder, depth }, ...flattenFolders(node, depth + 1)]);
 }
+
+// Whether the collection's Restore button should open a new window, given the user's default
+// restore target and the tabs currently open in the window.
+export function shouldRestoreInNewWindow(restoreTarget, windowTabs, tabStoreUrl) {
+  if (restoreTarget === 'new-window') return true;
+  if (restoreTarget === 'new-window-unless-only') {
+    const onlyTabStore = windowTabs.length === 1 && Boolean(windowTabs[0]?.url?.startsWith(tabStoreUrl));
+    return !onlyTabStore;
+  }
+  return false;
+}
+
+// Where clicking a single saved tab on the TabStore page opens it.
+export function singleTabDisposition(settings = {}) {
+  return settings.focusClickedTab ? 'newForegroundTab' : 'newBackgroundTab';
+}
+
+// Options for tabs.create when restoring a tab. Firefox can create a background tab already
+// discarded (and accepts `title` only then); Chromium rejects those fields and discards after.
+export function tabCreateOptions(tab, windowId, { active = false, discard = false, isFirefox = false } = {}) {
+  const options = { windowId, url: tab.url, active };
+  if (discard && !active && isFirefox) {
+    options.discarded = true;
+    if (tab.title) options.title = tab.title;
+  }
+  return options;
+}
