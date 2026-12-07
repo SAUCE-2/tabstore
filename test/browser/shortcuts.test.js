@@ -4,7 +4,7 @@ import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COMMANDS } from '../../src/lib/shortcuts.js';
-import { inExtension, kind, launch, openTabStore, startSite } from './harness.js';
+import { inExtension, kind, launch, openTabStore, startSite, until } from './harness.js';
 
 async function setup(t) {
   const env = await launch();
@@ -55,16 +55,17 @@ describe('Keyboard shortcuts', { concurrency: Math.min(4, availableParallelism()
     const openWin = await newWindow(control, [site.url('open-a')]);
     const openTab = await inExtension(control, async ({ api }, win) => (await api.tabs.query({ windowId: win }))[0], openWin);
     await inExtension(control, ({ actions }, tab) => actions.runCommand('open', tab), openTab);
-    const openResult = await inExtension(
-      control,
-      async ({ api, actions, store }, win) => ({
-        collections: await store.getCollections(),
-        hasPage: (await api.tabs.query({ windowId: win })).some((x) => x.url.startsWith(actions.pageUrl()) && x.pinned),
-      }),
-      openWin,
+    await until(
+      () =>
+        inExtension(
+          control,
+          async ({ api, actions }, win) =>
+            (await api.tabs.query({ windowId: win })).some((x) => x.url.startsWith(actions.pageUrl()) && x.pinned),
+          openWin,
+        ),
+      'pinned TabStore tab to open',
     );
-    assert.equal(openResult.collections.length, 0);
-    assert.equal(openResult.hasPage, true);
+    assert.equal((await inExtension(control, ({ store }) => store.getCollections())).length, 0);
 
     // save-right: saves only tabs to the right of the active tab.
     const scopeWin = await newWindow(control, [site.url('left'), site.url('mid'), site.url('right')]);
