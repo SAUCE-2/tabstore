@@ -439,6 +439,72 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await until(async () => (await tabRows())[0].url === 'https://www.example.com/docs/intro' && !(await tabRows())[0].hidden);
   });
 
+  test('the options page changes the copy format and both collection copy and selection copy use it', async (t) => {
+    const { browser, optionsUrl, control } = await setup(t);
+    const options = await openTabStore(browser, optionsUrl);
+    const copyFormat = async () => (await inExtension(options, ({ store }) => store.getSettings())).copyFormat;
+    assert.equal(await options.$eval('#copy-format', (el) => el.value), 'url-title');
+    assert.equal(await copyFormat(), 'url-title');
+
+    await seed(control, 'https://a.test/ | Alpha [1]\nhttps://b.test/(x) | Beta & Co\n');
+    await focus(control);
+    await control.waitForSelector('.collection');
+    await control.evaluate(() => {
+      window.__copied = [];
+      navigator.clipboard.writeText = async (text) => {
+        window.__copied.push({ kind: 'text', text });
+      };
+      navigator.clipboard.write = async (items) => {
+        const [item] = items;
+        const html = item.types.includes('text/html') ? await (await item.getType('text/html')).text() : null;
+        const text = item.types.includes('text/plain') ? await (await item.getType('text/plain')).text() : null;
+        window.__copied.push({ kind: 'item', html, text });
+      };
+    });
+    const lastCopied = () => control.evaluate(() => window.__copied.at(-1));
+
+    await options.select('#copy-format', 'title-url');
+    await until(async () => (await copyFormat()) === 'title-url');
+    await menu(control, 'copy');
+    await until(async () => (await lastCopied())?.text === 'Alpha [1] | https://a.test/\nBeta & Co | https://b.test/(x)\n');
+
+    await options.select('#copy-format', 'url');
+    await until(async () => (await copyFormat()) === 'url');
+    await clickRow(control, 'Alpha [1]');
+    await control.click('#copy-selected');
+    await until(async () => (await lastCopied())?.text === 'https://a.test/\n');
+    await control.click('#clear-selection');
+
+    await options.select('#copy-format', 'markdown');
+    await until(async () => (await copyFormat()) === 'markdown');
+    await menu(control, 'copy');
+    await until(
+      async () => (await lastCopied())?.text === '[Alpha \\[1\\]](https://a.test/)\n[Beta & Co](https://b.test/%28x%29)\n',
+    );
+
+    await options.select('#copy-format', 'rich');
+    await until(async () => (await copyFormat()) === 'rich');
+    await clickRow(control, 'Beta & Co');
+    await control.click('#copy-selected');
+    await until(async () => (await lastCopied())?.kind === 'item');
+    assert.deepEqual(await lastCopied(), {
+      kind: 'item',
+      html: '<ul><li><a href="https://b.test/(x)">Beta &amp; Co</a></li></ul>',
+      text: 'https://b.test/(x) | Beta & Co\n',
+    });
+
+    // When ClipboardItem isn't available, rich format falls back to plain text.
+    await control.evaluate(() => {
+      window.ClipboardItem = undefined;
+    });
+    await control.click('#copy-selected');
+    await until(async () => (await lastCopied())?.kind === 'text');
+    assert.deepEqual(await lastCopied(), {
+      kind: 'text',
+      text: 'https://b.test/(x) | Beta & Co\n',
+    });
+  });
+
   test('clicking the toolbar button saves the window', { skip: kind !== 'chrome' && 'only Chromium can press the toolbar button from a test' }, async (t) => {
     const { browser, id, control, site } = await setup(t);
     const page = await browser.newPage();
