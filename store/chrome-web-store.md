@@ -94,7 +94,7 @@ Then tick all three certifications:
 - Category: **Tabs**.
 - Licence: GNU General Public License v3.0.
 - Privacy policy: paste the text of `PRIVACY.md` (AMO takes the text, not a URL).
-- Data collection is declared in the manifest as `data_collection_permissions: none`. That no longer fits once sync is on: Mozilla counts any data that leaves the browser, even to the user's own bucket. Before the next AMO submission, declare an optional `browsingActivity` data collection permission and ask for it before sync starts.
+- Data collection is declared in `src/manifest.json` under `browser_specific_settings.gecko.data_collection_permissions` as `required: ["none"]` and `optional: ["browsingActivity"]`. Mozilla counts any data that leaves the browser, even to the user's own bucket, so Firefox requests the optional `browsingActivity` permission alongside the bucket endpoint's host permission when testing or enabling sync, and revoking it in `about:addons` turns sync off.
 - AMO asks for source code because the release zip is checked against it; the release workflow uploads `source-<tag>.zip` for that.
 
 ## Microsoft Edge Add-ons differences

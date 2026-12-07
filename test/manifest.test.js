@@ -42,3 +42,11 @@ test('manifest requests local favicon permission without install-time host permi
   assert.ok(manifest.permissions.includes('favicon'));
   assert.equal(manifest.host_permissions, undefined, 'host access stays optional and endpoint-only');
 });
+
+test('manifest declares no required data collection and optional browsingActivity for Firefox sync', async () => {
+  const { browser_specific_settings: bss } = await read('../src/manifest.json');
+  assert.deepEqual(bss.gecko.data_collection_permissions, {
+    required: ['none'],
+    optional: ['browsingActivity'],
+  });
+});

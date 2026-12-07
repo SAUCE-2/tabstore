@@ -746,7 +746,7 @@ export function singleTabDisposition(settings = {}) {
 // Options for tabs.create when restoring a tab. Firefox can create a background tab already
 // discarded (and accepts `title` only then); Chromium rejects those fields and discards after.
 export function tabCreateOptions(tab, windowId, { active = false, discard = false, isFirefox = false } = {}) {
-  const options = { windowId, url: tab.url, active };
+  const options = { ...(windowId != null ? { windowId } : {}), url: tab.url, active };
   if (discard && !active && isFirefox) {
     options.discarded = true;
     if (tab.title) options.title = tab.title;

@@ -21,22 +21,39 @@ import {
   getCollection,
   getCollections,
   getSettings,
+  isFirefox,
   putCollections,
   updateCollection,
   updateSettings,
 } from './store.js';
 
+export { isFirefox };
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
+
+// Firefox for Android has no windows API; omit windowId when none is available.
+const windowQuery = (windowId) => (windowId == null ? {} : { windowId });
+
+export async function currentWindowId() {
+  return api.windows ? (await api.windows.getCurrent()).id : undefined;
+}
 
 // Switch to this window's TabStore tab, or open a new pinned one. Each window gets its own.
 // With `search`, the page (re)loads with that text in its search box.
 export async function openPage(windowId, search) {
   // Filtered here: extension URLs aren't valid match patterns for tabs.query in Chromium.
-  const existing = (await api.tabs.query({ windowId })).find((t) => t.url?.startsWith(pageUrl()));
+  const existing = (await api.tabs.query(windowQuery(windowId))).find((t) => t.url?.startsWith(pageUrl()));
   const url = search === undefined ? pageUrl() : `${pageUrl()}?${new URLSearchParams({ search })}`;
-  const page = existing ?? (await api.tabs.create({ windowId, url, pinned: true, index: 0, active: false }));
+  let page = existing;
+  if (!page) {
+    try {
+      page = await api.tabs.create({ ...windowQuery(windowId), url, pinned: true, index: 0, active: false });
+    } catch {
+      // Firefox for Android does not support pinned tabs.
+      page = await api.tabs.create({ ...windowQuery(windowId), url, active: false });
+    }
+  }
   await api.tabs.update(page.id, existing && search !== undefined ? { active: true, url } : { active: true });
-  await api.windows.update(windowId, { focused: true });
+  if (api.windows && windowId != null) await api.windows.update(windowId, { focused: true });
   return page;
 }
 
@@ -63,13 +80,14 @@ async function saveAndClose(windowId, tabs) {
 }
 
 export async function saveWindow(windowId) {
-  return saveAndClose(windowId, await api.tabs.query({ windowId }));
+  return saveAndClose(windowId, await api.tabs.query(windowQuery(windowId)));
 }
 
 export async function runToolbarAction(tab) {
   const { toolbarAction } = await getSettings();
-  const tabs = await api.tabs.query({ windowId: tab.windowId });
-  return saveAndClose(tab.windowId, tabsInScope(toolbarScope(toolbarAction, tabs), tabs, tab));
+  const windowId = tab?.windowId;
+  const tabs = await api.tabs.query(windowQuery(windowId));
+  return saveAndClose(windowId, tabsInScope(toolbarScope(toolbarAction, tabs), tabs, tab));
 }
 
 // Saves every normal window that has eligible tabs into its own collection. Opens TabStore in
@@ -77,7 +95,9 @@ export async function runToolbarAction(tab) {
 export async function saveAllWindows(windowId) {
   const [settings, windows] = await Promise.all([
     getSettings(),
-    api.windows.getAll({ populate: true, windowTypes: ['normal'] }),
+    api.windows
+      ? api.windows.getAll({ populate: true, windowTypes: ['normal'] })
+      : api.tabs.query(windowQuery(windowId)).then((tabs) => [{ tabs }]),
   ]);
   await openPage(windowId);
   const existing = settings.skipDuplicates ? await getCollections() : [];
@@ -102,7 +122,7 @@ export async function saveAllWindows(windowId) {
 
 // Saves part of a window, relative to `tab`: see tabsInScope for the scopes.
 export async function saveTabs(scope, tab) {
-  return saveAndClose(tab.windowId, tabsInScope(scope, await api.tabs.query({ windowId: tab.windowId }), tab));
+  return saveAndClose(tab.windowId, tabsInScope(scope, await api.tabs.query(windowQuery(tab.windowId)), tab));
 }
 
 // Dispatches a manifest keyboard command. `tab` comes from commands.onCommand; if omitted, falls
@@ -110,7 +130,7 @@ export async function saveTabs(scope, tab) {
 export async function runCommand(command, tab) {
   const resolved = resolveCommand(command);
   if (!resolved) return null;
-  const current = tab ?? (await api.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  const current = tab ?? (await api.tabs.query(api.windows ? { active: true, lastFocusedWindow: true } : { active: true }))[0];
   if (!current) return null;
   if (resolved.action === 'open') return openPage(current.windowId);
   if (resolved.action === 'saveWindow') return saveWindow(current.windowId);
@@ -127,7 +147,7 @@ export async function saveChosenTabs(windowId, tabIds, { collectionId = null, na
   const settings = await getSettings();
   const picked = new Set(tabIds);
   const eligible = tabsToSave(
-    tabsInScope('window', await api.tabs.query({ windowId })),
+    tabsInScope('window', await api.tabs.query(windowQuery(windowId))),
     api.runtime.getURL(''),
     settings.excludedSites,
     { savePinnedTabs: settings.savePinnedTabs },
@@ -189,10 +209,6 @@ export async function excludeSiteOf(url) {
   await updateSettings((s) => ({ excludedSites: excludeSite(s.excludedSites, url) }));
 }
 
-// Firefox calls them private windows and Chromium incognito windows. runtime.getBrowserInfo is
-// Firefox only.
-export const isFirefox = Boolean(api.runtime.getBrowserInfo);
-
 // Chromium loses a newly created tab's URL if tabs.discard() runs before its first navigation
 // commits, so wait until the tab has a committed URL (and is still in the background) to discard.
 function discardWhenCommitted(tabId) {
@@ -209,7 +225,7 @@ function discardWhenCommitted(tabId) {
     if (tab.active) return finish();
     if (!tab.url || tab.url === 'about:blank') return;
     finish();
-    if (!tab.discarded) api.tabs.discard(tabId).catch(() => {});
+    if (!tab.discarded && api.tabs.discard) api.tabs.discard(tabId).catch(() => {});
   };
   const onUpdated = (id, _info, tab) => {
     if (id === tabId) tryDiscard(tab);
@@ -244,7 +260,7 @@ const OPEN = {
   newBackgroundTab: (tab, windowId, { discard }) => createBackgroundTab(tab, windowId, discard),
   newForegroundTab: (tab, windowId) => api.tabs.create(tabCreateOptions(tab, windowId, { active: true })),
   currentTab: async (tab, windowId) => {
-    const [current] = await api.tabs.query({ windowId, active: true });
+    const [current] = await api.tabs.query({ ...windowQuery(windowId), active: true });
     if (!current || current.url?.startsWith(pageUrl())) return OPEN.newForegroundTab(tab, windowId);
     return api.tabs.update(current.id, { url: tab.url });
   },
@@ -281,8 +297,8 @@ export async function restoreCollection(collectionId, windowId) {
 // Restores a collection using the user's default restore target setting.
 export async function restoreCollectionDefault(collectionId, windowId) {
   const { restoreTarget } = await getSettings();
-  const windowTabs = restoreTarget === 'new-window-unless-only' ? await api.tabs.query({ windowId }) : [];
-  if (shouldRestoreInNewWindow(restoreTarget, windowTabs, pageUrl())) {
+  const windowTabs = restoreTarget === 'new-window-unless-only' ? await api.tabs.query(windowQuery(windowId)) : [];
+  if (api.windows && shouldRestoreInNewWindow(restoreTarget, windowTabs, pageUrl())) {
     return restoreCollectionInNewWindow(collectionId);
   }
   return restoreCollection(collectionId, windowId);
@@ -290,6 +306,7 @@ export async function restoreCollectionDefault(collectionId, windowId) {
 
 // The new window starts with the browser's new tab page, which closes once a tab has restored.
 export async function restoreCollectionInNewWindow(collectionId) {
+  if (!api.windows) return restoreCollection(collectionId);
   const collection = await getCollection(collectionId);
   if (!collection) return;
   const { id, tabs } = await api.windows.create({ focused: true });
@@ -303,7 +320,7 @@ export async function restoreCollectionInNewWindow(collectionId) {
 // Firefox opens a private window for an extension only if the user allowed it to run in private
 // windows. Chromium opens an incognito window for any extension.
 export async function privateWindowNeedsPermission() {
-  return isFirefox && !(await api.extension.isAllowedIncognitoAccess());
+  return Boolean(api.windows) && isFirefox && !(await api.extension.isAllowedIncognitoAccess());
 }
 
 // Opens the collection's web pages in a new private window and returns how many it opened. They
@@ -312,6 +329,7 @@ export async function privateWindowNeedsPermission() {
 // telling which tabs opened. Only http(s) URLs go in, because Firefox fails the whole window on a
 // URL it won't open (file:, about:config).
 export async function restoreCollectionInPrivateWindow(collectionId) {
+  if (!api.windows) return null;
   const collection = await getCollection(collectionId);
   if (!collection) return null;
   const url = collection.tabs.map((t) => t.url).filter(siteOf);

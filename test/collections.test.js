@@ -1071,6 +1071,7 @@ test('tabCreateOptions sets discarded and title only for background tabs on Fire
     tabCreateOptions(saved, 7, { active: false, discard: true, isFirefox: false }),
     { windowId: 7, url: 'https://a.test/', active: false },
   );
+  assert.deepEqual(tabCreateOptions(saved, undefined), { url: 'https://a.test/', active: false });
 });
 
 test('newCollection accepts an optional trimmed name', () => {

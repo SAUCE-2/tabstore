@@ -2,7 +2,7 @@
 // changes) and can also be called from Options or the TabStore page; navigator.locks serialises
 // every pass across all extension contexts.
 
-import { TREE_LOCK, api, pruneStoredFavicons } from './store.js';
+import { TREE_LOCK, api, isFirefox, pruneStoredFavicons } from './store.js';
 import { S3Error, endpointOrigin, originPattern, s3Client, sha256 } from './s3.js';
 import { MARKER_NAME, createMarker, markerKeyId, openRecord, sealRecord, unlockMarker } from './encryption.js';
 import {
@@ -31,6 +31,8 @@ const ENCRYPTED_TARGETS_ITEM = 'syncEncryptedTargets';
 const PERIODIC_ALARM = 'tabstore-sync-periodic';
 // One sync pass, or one change to the sync settings, at a time.
 const SYNC_LOCK = 'tabstore-sync';
+// Firefox optional data collection permission required for uploading saved tabs to the user's bucket.
+const SYNC_DATA_COLLECTION = 'browsingActivity';
 
 const DEFAULT_SYNC_CONFIG = {
   enabled: false,
@@ -127,10 +129,27 @@ function schedulePeriodicSync() {
   });
 }
 
-async function hasEndpointPermission(endpoint) {
+const isUnsupportedDataCollectionError = (error) => /data_collection/i.test(error?.message ?? '');
+
+// Firefox 140+ (Android 142+) tracks optional data collection through permissions.request/contains;
+// Chromium rejects unknown properties like data_collection, so only include it on Firefox and fall
+// back to origins alone if a Gecko build doesn't recognise the field. Must run without an await
+// before permissions.request() so Firefox's user input handler stays intact.
+async function queryEndpointPermissions(method, pattern) {
+  if (!api.permissions) return true;
+  if (!isFirefox) return api.permissions[method]({ origins: [pattern] });
+  try {
+    return await api.permissions[method]({ origins: [pattern], data_collection: [SYNC_DATA_COLLECTION] });
+  } catch (error) {
+    if (!isUnsupportedDataCollectionError(error)) throw error;
+    return api.permissions[method]({ origins: [pattern] });
+  }
+}
+
+export async function hasEndpointPermission(endpoint) {
   if (!api.permissions) return true;
   try {
-    return await api.permissions.contains({ origins: [originPattern(endpoint)] });
+    return await queryEndpointPermissions('contains', originPattern(endpoint));
   } catch {
     return false;
   }
@@ -150,8 +169,12 @@ export async function prepareSyncEndpoint(config) {
   } catch (error) {
     return { ok: false, error: error.message };
   }
-  if (api.permissions && !(await api.permissions.request({ origins: [pattern] }))) {
-    return { ok: false, error: `Permission for ${origin} was not granted.` };
+  try {
+    if (!(await queryEndpointPermissions('request', pattern))) {
+      return { ok: false, error: `Permission to sync with ${origin} was not granted.` };
+    }
+  } catch (error) {
+    return { ok: false, error: error?.message || `Permission to sync with ${origin} was not granted.` };
   }
   return { ok: true };
 }
@@ -170,7 +193,7 @@ async function formatSyncError(error, config) {
     } catch {
       // Keep the raw endpoint string if it cannot be parsed.
     }
-    return `Permission for ${origin} is missing. Open Options and save your sync settings to grant it.`;
+    return `Permission to sync with ${origin} is missing. Open Options and save your sync settings to grant it.`;
   }
   return error?.message || String(error);
 }
@@ -529,6 +552,14 @@ export function initBackgroundSync() {
       debounceTimer = null;
       syncNow();
     }, DEBOUNCE_MS);
+  });
+
+  api.permissions?.onRemoved?.addListener(async (removed) => {
+    if (!removed.data_collection?.includes(SYNC_DATA_COLLECTION)) return;
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+    const config = await getSyncConfig();
+    if (config.enabled) await saveSyncConfig({ enabled: false });
   });
 
   schedulePeriodicSync();

@@ -696,3 +696,32 @@ test('encrypted sync seals folders and decrypts folder changes across browsers',
   assert.equal((await runSync(pageA)).ok, true);
   assert.equal((await getTree(pageA)).folders.find((f) => f.id === 'f-nested').name, 'Renamed Secret Sub');
 });
+
+test('missing endpoint permission is detected and reported cleanly in Chromium and Firefox', async (t) => {
+  const env = await launch();
+  t.after(() => env.browser.close());
+
+  const page = await openTabStore(env.browser, env.pageUrl);
+  const config = {
+    enabled: true,
+    endpoint: 'https://ungranted.example.com',
+    region: 'auto',
+    bucket: 'tabstore-test',
+    folder: 'tabstore/',
+    accessKeyId: 'test-key',
+    secretAccessKey: 'test-secret',
+    intervalMinutes: 15,
+  };
+  await configureSync(page, config);
+
+  const { granted, result } = await inExtension(page, async (_, endpoint) => {
+    const sync = await import('/lib/sync.js');
+    const granted = await sync.hasEndpointPermission(endpoint);
+    const result = await sync.syncNow(() => Promise.reject(new TypeError('Failed to fetch')));
+    return { granted, result };
+  }, config.endpoint);
+
+  assert.equal(granted, false);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /Permission to sync with https:\/\/ungranted\.example\.com is missing/);
+});

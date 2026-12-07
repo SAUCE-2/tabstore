@@ -1,4 +1,5 @@
 import {
+  currentWindowId,
   isFirefox,
   openTabs,
   privateWindowNeedsPermission,
@@ -68,7 +69,7 @@ const moveDialog = $('#move-dialog');
 const moveItemMenu = $('#move-item-menu');
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const windowId = async () => (await api.windows.getCurrent()).id;
+const windowId = currentWindowId;
 const label = (collection) => collection.name || dateFormat.format(collection.createdAt);
 
 const extensionUrl = api.runtime.getURL('');
@@ -1051,6 +1052,11 @@ menu.addEventListener('beforetoggle', (event) => {
   menu.dataset.target = selectedId;
   const folder = isFolder(selectedId);
   for (const el of menu.querySelectorAll('[data-for="collection"]')) el.hidden = folder;
+  if (!api.windows) {
+    for (const action of ['restore-new-window', 'restore-private-window']) {
+      menu.querySelector(`[data-action="${action}"]`).hidden = true;
+    }
+  }
   placePopover(menu, $('#more'));
 });
 menu.addEventListener('toggle', (event) => {

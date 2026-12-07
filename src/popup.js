@@ -1,4 +1,4 @@
-import { isFirefox, openPage } from './lib/actions.js';
+import { currentWindowId, isFirefox, openPage } from './lib/actions.js';
 import { defaultPopupSelection, siteOf, tabsInScope, tabsToSave, unlockedCollections } from './lib/collections.js';
 import { faviconSrc } from './lib/favicons.js';
 import { api, getCollections, getSettings } from './lib/store.js';
@@ -12,12 +12,12 @@ const label = (collection) => collection.name || dateFormat.format(collection.cr
 
 async function resolveWindowId() {
   const param = Number(new URLSearchParams(location.search).get('windowId'));
-  return Number.isInteger(param) && param > 0 ? param : (await api.windows.getCurrent()).id;
+  return Number.isInteger(param) && param > 0 ? param : currentWindowId();
 }
 
 const windowId = await resolveWindowId();
 const [windowTabs, settings, collections] = await Promise.all([
-  api.tabs.query({ windowId }),
+  api.tabs.query(windowId == null ? {} : { windowId }),
   getSettings(),
   getCollections(),
 ]);
