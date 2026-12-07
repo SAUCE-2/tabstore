@@ -1,7 +1,7 @@
 // Pure logic for the onboarding flow: step order, S3-compatible provider presets and setup
 // summary. No browser APIs, so it is unit-tested in test/onboarding.test.js.
 
-export const STEPS = ['welcome', 'preferences', 'sync', 'done'];
+export const STEPS = ['preferences', 'sync', 'done'];
 
 export const S3_PROVIDERS = [
   {
@@ -9,28 +9,24 @@ export const S3_PROVIDERS = [
     name: 'Cloudflare R2',
     region: 'auto',
     endpointPlaceholder: 'https://<account-id>.r2.cloudflarestorage.com',
-    help: 'Create an R2 API token with Object Read & Write access for your bucket in the Cloudflare dashboard.',
   },
   {
     id: 'aws',
     name: 'AWS S3',
     region: 'us-east-1',
     endpointPlaceholder: 'https://s3.us-east-1.amazonaws.com',
-    help: 'Use the regional S3 endpoint for your bucket and an IAM access key scoped to that bucket.',
   },
   {
     id: 'b2',
     name: 'Backblaze B2',
     region: 'us-west-004',
     endpointPlaceholder: 'https://s3.us-west-004.backblazeb2.com',
-    help: 'Copy the S3-compatible endpoint from your bucket details and create an application key for that bucket.',
   },
   {
     id: 'custom',
     name: 'MinIO / Other',
     region: 'us-east-1',
     endpointPlaceholder: 'https://minio.example.com',
-    help: 'Enter the base URL of any S3-compatible server. Path-style requests are used and no CORS rules are needed.',
   },
 ];
 
@@ -73,17 +69,15 @@ export function summariseSetup({
   syncBucket = '',
 } = {}) {
   const items = [
-    keepAfterRestore
-      ? 'Restoring a collection keeps it saved in TabStore.'
-      : 'Restoring a collection removes it once opened (unless it is locked).',
+    `Keep collections after restoring: ${keepAfterRestore ? 'on' : 'off'}`,
   ];
   if (importedCollections > 0) {
     items.push(`Imported ${plural(importedTabs, 'tab')} in ${plural(importedCollections, 'collection')}.`);
   }
   items.push(
     syncEnabled && syncBucket.trim()
-      ? `S3-compatible sync is enabled for bucket “${syncBucket.trim()}”.`
-      : 'S3-compatible sync is off — you can turn it on anytime in Options.',
+      ? `Sync: on (${syncBucket.trim()})`
+      : 'Sync: off',
   );
   return items;
 }

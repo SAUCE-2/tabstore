@@ -88,7 +88,7 @@ export async function initSyncUi() {
             'div',
             { className: 'conflict-columns' },
             renderSide('This browser', conflict.local),
-            renderSide('Other browser (bucket)', conflict.remote),
+            renderSide('Other browser', conflict.remote),
           ),
           el(
             'div',

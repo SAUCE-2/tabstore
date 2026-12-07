@@ -24,7 +24,7 @@ const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-let currentStep = 'welcome';
+let currentStep = STEPS[0];
 let selectedProvider = 'r2';
 let importedTabs = 0;
 let importedCollections = 0;
@@ -55,7 +55,6 @@ function selectProvider(id, { updateRegion = true } = {}) {
   }
   $('#onb-sync-endpoint').placeholder = provider.endpointPlaceholder;
   $('#onb-sync-region').placeholder = provider.region;
-  $('#onb-provider-help').textContent = provider.help;
   if (updateRegion) {
     const regionInput = $('#onb-sync-region');
     const current = regionInput.value.trim();
@@ -152,7 +151,6 @@ for (const button of $$('[data-nav="next"]')) {
 for (const button of $$('[data-nav="prev"]')) {
   button.addEventListener('click', () => showStep(prevStep(currentStep)));
 }
-$('#onb-start').addEventListener('click', () => showStep('preferences'));
 $('#onb-skip').addEventListener('click', () => finishTo('tabstore.html'));
 $('#onb-finish').addEventListener('click', () => finishTo('tabstore.html'));
 $('#onb-open-options').addEventListener('click', () => finishTo('options.html'));
@@ -231,5 +229,5 @@ $('#onb-sync-secret-key').value = syncConfig.secretAccessKey;
 syncState = { enabled: syncConfig.enabled && isConfigured(syncConfig), bucket: syncConfig.bucket };
 selectProvider(detectProvider(syncConfig.endpoint), { updateRegion: !syncConfig.region });
 updateSyncNextLabel();
-showStep('welcome');
+showStep(STEPS[0]);
 document.documentElement.dataset.ready = 'true';
