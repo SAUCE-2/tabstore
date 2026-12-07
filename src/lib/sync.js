@@ -106,10 +106,11 @@ export async function hasEndpointPermission(endpoint) {
   }
 }
 
+// Call straight from a click handler with no await before it: Firefox rejects permissions.request()
+// once an awaited promise has ended the user input handler. An existing grant resolves without a prompt.
 export async function requestEndpointPermission(endpoint) {
   const pattern = originPattern(endpoint);
   if (!api.permissions) return true;
-  if (await api.permissions.contains({ origins: [pattern] })) return true;
   return api.permissions.request({ origins: [pattern] });
 }
 

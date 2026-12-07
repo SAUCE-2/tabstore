@@ -65,7 +65,7 @@ Screenshots and promo tiles are 24-bit PNGs with no alpha channel, as the store 
 | Host permission (`optional_host_permissions`) | **Requested at runtime, only for the bucket endpoint the user types in.** The extension signs S3 requests to that one endpoint itself, so the bucket needs no CORS rules. No other site is contacted and no page content is read. |
 | `contextMenus` | Adds TabStore's save options (this tab, all but this tab, tabs to the left or right, selected tabs, the tab group, all windows) and "Never save tabs from this site" to the right-click menu of web pages. The toolbar button's right-click menu gets a shorter set: open TabStore, the tab group, selected tabs, this tab, all but this tab, and all windows. |
 
-**Remote code:** No, I am not using remote code. (All code ships in the package; there is no `eval` and nothing is loaded from the network.)
+**Remote code:** No, I am not using remote code. (All code ships in the package; there is no `eval` and no remote code is loaded or run.)
 
 **Data usage.** Tick what the extension handles, even though none of it reaches the developer:
 
@@ -93,7 +93,7 @@ Then tick all three certifications:
 - Category: **Tabs**.
 - Licence: GNU General Public License v3.0.
 - Privacy policy: paste the text of `PRIVACY.md` (AMO takes the text, not a URL).
-- Data collection is already declared in the manifest (`data_collection_permissions: none`), because nothing is sent to the developer.
+- Data collection is declared in the manifest as `data_collection_permissions: none`, because nothing is sent to the developer. Check this before the first listed AMO submission: Mozilla's policy may count sync uploads to the user's own bucket as transmission, which would need an optional `browsingActivity` permission asked for before sync starts.
 - AMO asks for source code because the release zip is checked against it; the release workflow uploads `source-<tag>.zip` for that.
 
 ## Microsoft Edge Add-ons differences
