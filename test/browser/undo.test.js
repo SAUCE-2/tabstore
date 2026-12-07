@@ -3,7 +3,7 @@
 // dedupe and dedupe-all.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, launch, openTabStore, until } from './harness.js';
+import { inExtension, kind, launch, openTabStore, until } from './harness.js';
 
 async function setup(t) {
   const env = await launch();
@@ -236,7 +236,12 @@ test('undo restores duplicates removed by single-collection dedupe and dedupe-al
 
 test('the undo toast stays within a narrow viewport without overflowing', async (t) => {
   const { page } = await setup(t);
-  await page.setViewport({ width: 360, height: 640 });
+  // Firefox rejects WebDriver BiDi setViewport on moz-extension:// pages, so resize via the extension API there.
+  if (kind === 'firefox') {
+    await inExtension(page, async ({ api }) => api.windows.update((await api.windows.getCurrent()).id, { width: 360, height: 640 }));
+  } else {
+    await page.setViewport({ width: 360, height: 640 });
+  }
   await seedFolders(page, [
     ['outer', 'Very Long Parent Folder Name'],
     ['middle', 'Very Long Deleted Folder Name', 'outer'],
