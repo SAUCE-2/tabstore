@@ -13,7 +13,7 @@ import {
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const label = (collection) => collection.name || dateFormat.format(collection.createdAt);
+const label = (collection) => collection?.name || (collection?.createdAt ? dateFormat.format(collection.createdAt) : 'Deleted');
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);

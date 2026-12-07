@@ -9,12 +9,11 @@ import {
   stepIndex,
   summariseSetup,
 } from './lib/onboarding.js';
-import { endpointOrigin } from './lib/s3.js';
 import { api, getSettings, putCollections, updateSettings } from './lib/store.js';
 import {
   getSyncConfig,
   isConfigured,
-  requestEndpointPermission,
+  prepareSyncEndpoint,
   saveSyncConfig,
   enterPassphrase,
   syncNow,
@@ -101,24 +100,10 @@ function updateSyncNextLabel() {
   $('#onb-sync-next').textContent = syncState.enabled ? 'Continue' : 'Skip for now';
 }
 
-async function validateAndRequestPermission(config) {
-  if (!isConfigured(config)) {
-    setSyncMessage('Enter an endpoint, bucket, access key ID and secret access key.', true);
-    return false;
-  }
-  let origin;
-  try {
-    origin = endpointOrigin(config.endpoint);
-  } catch (error) {
-    setSyncMessage(error.message, true);
-    return false;
-  }
-  const granted = await requestEndpointPermission(config.endpoint);
-  if (!granted) {
-    setSyncMessage(`Permission for ${origin} was not granted.`, true);
-    return false;
-  }
-  return true;
+async function ensureEndpointReady(config) {
+  const check = await prepareSyncEndpoint(config);
+  if (!check.ok) setSyncMessage(check.error, true);
+  return check.ok;
 }
 
 function renderSummary() {
@@ -192,7 +177,7 @@ $('#onb-import-file').addEventListener('change', async (event) => {
 // Step 3: S3 sync
 $('#onb-sync-test').addEventListener('click', async () => {
   const config = readSyncForm();
-  if (!(await validateAndRequestPermission(config))) return;
+  if (!(await ensureEndpointReady(config))) return;
   setSyncMessage('Testing connection…');
   try {
     const { count } = await testSyncConnection(config);
@@ -207,7 +192,7 @@ $('#onb-sync-form').addEventListener('submit', async (event) => {
   const config = readSyncForm();
   const passphrase = $('#onb-sync-passphrase').value;
   if (passphrase !== $('#onb-sync-confirm').value) return setSyncMessage('The passphrases don’t match.', true);
-  if (!(await validateAndRequestPermission(config))) return;
+  if (!(await ensureEndpointReady(config))) return;
   // With a passphrase, sync is turned on only once the folder is encrypted, so a failure in
   // between can't leave it uploading unencrypted.
   let saved = await saveSyncConfig({ ...config, enabled: !passphrase });

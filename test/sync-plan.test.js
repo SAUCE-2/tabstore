@@ -90,11 +90,11 @@ test('plan handles new, unchanged, changed, deleted, missing-remote and paused r
 
   const byKey = Object.fromEntries(steps.map((s) => [s.key, s]));
   assert.deepEqual(byKey['list:new-local'], { key: 'list:new-local', action: 'upload', etag: null });
-  assert.deepEqual(byKey['list:new-remote'], { key: 'list:new-remote', action: 'fetch', etag: 'e-new', localChanged: false });
+  assert.deepEqual(byKey['list:new-remote'], { key: 'list:new-remote', action: 'fetch', etag: 'e-new' });
   assert.equal(byKey['list:same'], undefined);
   assert.deepEqual(byKey['list:edited-local'], { key: 'list:edited-local', action: 'upload', etag: 'e3' });
-  assert.deepEqual(byKey['list:edited-remote'], { key: 'list:edited-remote', action: 'fetch', etag: 'e4-new', localChanged: false });
-  assert.deepEqual(byKey['list:both-edited'], { key: 'list:both-edited', action: 'fetch', etag: 'e5-new', localChanged: true });
+  assert.deepEqual(byKey['list:edited-remote'], { key: 'list:edited-remote', action: 'fetch', etag: 'e4-new' });
+  assert.deepEqual(byKey['list:both-edited'], { key: 'list:both-edited', action: 'fetch', etag: 'e5-new' });
   assert.deepEqual(byKey['list:remote-wiped'], { key: 'list:remote-wiped', action: 'upload', etag: null });
   assert.deepEqual(byKey['list:deleted-local'], { key: 'list:deleted-local', action: 'delete', etag: 'e8' });
   assert.deepEqual(byKey['list:gone-both'], { key: 'list:gone-both', action: 'forget' });

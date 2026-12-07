@@ -1,6 +1,5 @@
 import { isFirefox, privateWindowNeedsPermission } from './lib/actions.js';
 import { exportText, importText } from './lib/collections.js';
-import { endpointOrigin } from './lib/s3.js';
 import { shortcutSettingsHint } from './lib/shortcuts.js';
 import { api, getCollections, getSettings, onStorageChanged, putCollections, updateSettings } from './lib/store.js';
 import {
@@ -13,7 +12,7 @@ import {
   getSyncConflicts,
   getSyncStatus,
   isConfigured,
-  requestEndpointPermission,
+  prepareSyncEndpoint,
   saveSyncConfig,
   setKeyUntilBrowserCloses,
   enterPassphrase,
@@ -86,6 +85,10 @@ $('#export').addEventListener('click', async () => {
 
 async function importFrom(text) {
   const imported = importText(text);
+  if (!imported.length) {
+    $('#import-result').textContent = 'No valid links found to import.';
+    return;
+  }
   await putCollections(imported);
   const tabs = imported.reduce((sum, c) => sum + c.tabs.length, 0);
   $('#import-result').textContent = `Imported ${plural(tabs, 'tab')} in ${plural(imported.length, 'collection')}.`;
@@ -148,30 +151,16 @@ function renderSyncStatus(status, conflicts) {
   }
 }
 
-async function validateAndRequestPermission(config) {
-  if (!isConfigured(config)) {
-    setSyncMessage('Enter an endpoint, bucket, access key ID and secret access key.', true);
-    return false;
-  }
-  let origin;
-  try {
-    origin = endpointOrigin(config.endpoint);
-  } catch (error) {
-    setSyncMessage(error.message, true);
-    return false;
-  }
-  const granted = await requestEndpointPermission(config.endpoint);
-  if (!granted) {
-    setSyncMessage(`Permission for ${origin} was not granted.`, true);
-    return false;
-  }
-  return true;
+async function ensureEndpointReady(config) {
+  const check = await prepareSyncEndpoint(config);
+  if (!check.ok) setSyncMessage(check.error, true);
+  return check.ok;
 }
 
 $('#sync-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const config = readSyncForm();
-  if (config.enabled && !(await validateAndRequestPermission(config))) return;
+  if (config.enabled && !(await ensureEndpointReady(config))) return;
   const saved = await saveSyncConfig(config);
   renderSyncConfig(saved);
   renderEncryption();
@@ -186,7 +175,7 @@ $('#sync-form').addEventListener('submit', async (event) => {
 
 $('#sync-test').addEventListener('click', async () => {
   const config = readSyncForm();
-  if (!(await validateAndRequestPermission(config))) return;
+  if (!(await ensureEndpointReady(config))) return;
   setSyncMessage('Testing connection…');
   try {
     const { count } = await testSyncConnection(config);
