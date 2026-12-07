@@ -30,7 +30,6 @@ import {
   newCollection,
   newFolder,
   pickTabs,
-  removeTab,
   renameCollection,
   renameFolder,
   reorderCollection,
@@ -54,6 +53,7 @@ import {
   updateTree,
 } from './lib/store.js';
 import { initSyncUi } from './lib/sync-ui.js';
+import { applyUndo, captureUndo, removedTabCount } from './lib/undo.js';
 
 const $ = (selector) => document.querySelector(selector);
 const collectionTemplate = $('#collection-template').content;
@@ -411,10 +411,107 @@ async function refresh() {
 }
 
 
-function showStatus(text, ms = 4000) {
-  $('#status').textContent = text;
-  clearTimeout(showStatus.timer);
-  showStatus.timer = setTimeout(() => ($('#status').textContent = ''), ms);
+const STATUS_MS = 4000;
+const UNDO_STATUS_MS = 9000;
+const statusEl = $('#status');
+let statusTimer = 0;
+let statusDuration = 0;
+let pendingUndo = null;
+
+function clearStatus() {
+  clearTimeout(statusTimer);
+  statusTimer = 0;
+  statusDuration = 0;
+  pendingUndo = null;
+  statusEl.replaceChildren();
+}
+
+function scheduleStatusClear(ms) {
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(clearStatus, ms);
+}
+
+function showStatus(text, options = {}) {
+  const { ms = options.onUndo ? UNDO_STATUS_MS : STATUS_MS, onUndo = null } =
+    typeof options === 'number' ? { ms: options } : options;
+  clearTimeout(statusTimer);
+  statusDuration = ms;
+  pendingUndo = onUndo;
+  const message = document.createElement('span');
+  message.className = 'status-text';
+  message.textContent = text;
+  if (onUndo) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'status-undo';
+    button.textContent = 'Undo';
+    button.addEventListener('click', async () => {
+      const undo = pendingUndo;
+      clearStatus();
+      if (undo) await undo();
+    });
+    statusEl.replaceChildren(message, button);
+  } else {
+    statusEl.replaceChildren(message);
+  }
+  scheduleStatusClear(ms);
+}
+
+// Keep an undo toast open while hovered or focused from the keyboard.
+statusEl.addEventListener('pointerenter', () => {
+  if (pendingUndo) clearTimeout(statusTimer);
+});
+statusEl.addEventListener('pointerleave', () => {
+  if (pendingUndo && !statusEl.contains(document.activeElement)) scheduleStatusClear(statusDuration);
+});
+statusEl.addEventListener('focusin', () => {
+  if (pendingUndo) clearTimeout(statusTimer);
+});
+statusEl.addEventListener('focusout', (event) => {
+  if (pendingUndo && !statusEl.contains(event.relatedTarget) && !statusEl.matches(':hover')) {
+    scheduleStatusClear(statusDuration);
+  }
+});
+statusEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && pendingUndo) {
+    event.stopPropagation();
+    clearStatus();
+  }
+});
+
+async function restoreSnapshot(snapshot, restoreSelectedId) {
+  await updateTree((current) => applyUndo(snapshot, current));
+  if (restoreSelectedId) {
+    await loadTree();
+    if (collections.some((c) => c.id === restoreSelectedId) || folders.some((f) => f.id === restoreSelectedId)) {
+      select(restoreSelectedId);
+    } else {
+      render();
+    }
+  }
+}
+
+async function applyDestructive(mutate, describe) {
+  const prevSelected = selectedId;
+  let outcome = null;
+  await updateTree((before) => {
+    const patch = mutate(before) ?? {};
+    const snapshot = captureUndo(before, patch);
+    outcome = { before, patch, snapshot };
+    return patch;
+  });
+  const { before, patch, snapshot } = outcome;
+  if (!snapshot) {
+    const emptyMessage = describe.empty?.(before);
+    if (emptyMessage) showStatus(emptyMessage);
+    return false;
+  }
+  const restoreSelectedId =
+    patch.deleted?.includes(prevSelected) || patch.deletedFolders?.includes(prevSelected) ? prevSelected : null;
+  showStatus(describe.done(before, patch), {
+    onUndo: () => restoreSnapshot(snapshot, restoreSelectedId),
+  });
+  return true;
 }
 
 const [aPrivateWindow, privateWindow] = isFirefox ? ['a private window', 'private window'] : ['an incognito window', 'incognito window'];
@@ -763,7 +860,12 @@ $('#collections').addEventListener('click', async (event) => {
   const row = event.target.closest('.tabs li');
   if (!row || target?.matches('.move')) return;
   if (target?.matches('.remove')) {
-    await updateCollection(sectionId(target), (c) => removeTab(c, row.dataset.id));
+    const collectionId = sectionId(target);
+    const tabId = row.dataset.id;
+    await applyDestructive(
+      ({ collections }) => deleteTabs(collections.filter((c) => c.id === collectionId), new Set([tabId])),
+      { done: (before, patch) => `Deleted ${plural(removedTabCount(before, patch), 'tab')}.` },
+    );
     return;
   }
   const toggle = event.ctrlKey || event.metaKey;
@@ -841,13 +943,11 @@ $('#delete-selected').addEventListener('click', async () => {
     paintPicked();
     return;
   }
-  const ids = picked.selected;
-  const deletedCount = pickedCollections()
-    .filter((c) => !c.locked)
-    .reduce((n, c) => n + c.tabs.length, 0);
+  const ids = new Set(picked.selected);
   clearPicked();
-  await updateTree(({ collections }) => deleteTabs(collections, ids));
-  showStatus(`Deleted ${plural(deletedCount, 'tab')}.`);
+  await applyDestructive(({ collections }) => deleteTabs(collections, ids), {
+    done: (before, patch) => `Deleted ${plural(removedTabCount(before, patch), 'tab')}.`,
+  });
 });
 
 // Lists "New collection" and every collection. One that already holds every picked tab is disabled.
@@ -915,7 +1015,12 @@ $('#search').addEventListener('input', render);
 
 $('#restore').addEventListener('click', async () => restoreCollectionDefault(selectedId, await windowId()));
 
-$('#dedupe-all').addEventListener('click', () => updateTree(({ collections }) => dedupeAll(collections)));
+$('#dedupe-all').addEventListener('click', () =>
+  applyDestructive(({ collections }) => dedupeAll(collections), {
+    done: (before, patch) => `Removed ${plural(removedTabCount(before, patch), 'duplicate')}.`,
+    empty: ({ collections }) => (collections.length ? 'No duplicates found.' : ''),
+  }),
+);
 
 $('#options').addEventListener('click', () => api.runtime.openOptionsPage());
 
@@ -1022,23 +1127,75 @@ const menuActions = {
     const locked = !selected()?.locked;
     return updateCollection(id, (c) => setLocked(c, locked));
   },
-  dedupe: (id) => updateCollection(id, (c) => dedupeCollection(c)),
+  dedupe: (id) =>
+    applyDestructive(
+      ({ collections }) => {
+        const collection = collections.find((c) => c.id === id);
+        if (!collection) return {};
+        const after = dedupeCollection(collection);
+        return after === collection ? {} : { changed: [after] };
+      },
+      {
+        done: (before, patch) => `Removed ${plural(removedTabCount(before, patch), 'duplicate')}.`,
+        empty: ({ collections }) => (collections.some((c) => c.id === id && !c.locked) ? 'No duplicates found.' : ''),
+      },
+    ),
   // A deleted item's place in the main pane goes to the folder it was in.
   delete: async (id) => {
+    const prevSelected = selectedId;
     const folder = folders.find((f) => f.id === id);
     if (!folder) {
       const collection = collections.find((c) => c.id === id);
       if (!collection || collection.locked) return;
       setSelected(collection.folderId ?? '');
-      return updateCollection(id, deleteCollection);
+      let deletedCollection = null;
+      let snapshot = null;
+      await updateTree((before) => {
+        const target = before.collections.find((c) => c.id === id);
+        if (!target || deleteCollection(target) !== null) return {};
+        const patch = { deleted: [id] };
+        deletedCollection = target;
+        snapshot = captureUndo(before, patch);
+        return patch;
+      });
+      if (!snapshot) {
+        setSelected(prevSelected);
+        render();
+        return;
+      }
+      showStatus(`Deleted “${label(deletedCollection)}”.`, {
+        onUndo: () => restoreSnapshot(snapshot, prevSelected === id ? id : null),
+      });
+      return;
     }
     const parent = folders.find((f) => f.id === folderPath(folders, id).at(-1));
-    const node = findNode(id);
     setSelected(parent?.id ?? '');
-    await updateTree((all) => deleteFolder(all.folders, all.collections, id));
-    if (node && node.folders.length + node.collections.length) {
-      showStatus(`Deleted “${folder.name}”. What was in it moved to ${parent ? `“${parent.name}”` : 'the top level'}.`);
+    let deletedFolder = null;
+    let moved = false;
+    let parentAfter = null;
+    let snapshot = null;
+    await updateTree((before) => {
+      const target = before.folders.find((f) => f.id === id);
+      if (!target) return {};
+      const patch = deleteFolder(before.folders, before.collections, id);
+      deletedFolder = target;
+      moved = patch.changed.length + patch.changedFolders.length > 0;
+      const parentId = folderPath(before.folders, id).at(-1);
+      parentAfter = before.folders.find((f) => f.id === parentId) ?? null;
+      snapshot = captureUndo(before, patch);
+      return patch;
+    });
+    if (!snapshot) {
+      setSelected(prevSelected);
+      render();
+      return;
     }
+    const message = moved
+      ? `Deleted “${deletedFolder.name}”. What was in it moved to ${parentAfter ? `“${parentAfter.name}”` : 'the top level'}.`
+      : `Deleted “${deletedFolder.name}”.`;
+    showStatus(message, {
+      onUndo: () => restoreSnapshot(snapshot, prevSelected === id ? id : null),
+    });
   },
 };
 

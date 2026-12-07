@@ -192,15 +192,39 @@ body:is([data-dragging="tab"], [data-dragging="outside"]) .drop-hint { display: 
   bottom: 1rem;
   left: 50%;
   translate: -50%;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
   width: max-content;
   max-width: min(36rem, calc(100vw - 2rem));
   margin: 0;
-  padding: 0.4rem 0.9rem;
+  padding: 0.45rem 0.9rem;
   border-radius: 6px;
   background: var(--text);
   color: var(--bg);
+  box-shadow: 0 4px 16px #0003;
 }
 #status:empty { display: none; }
+#status .status-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+#status .status-undo {
+  flex: none;
+  margin-left: auto;
+  padding: 0.2rem 0.6rem;
+  font-weight: 600;
+  background: transparent;
+  color: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--bg) 35%, transparent);
+}
+#status .status-undo:hover {
+  background: color-mix(in srgb, var(--bg) 14%, transparent);
+  border-color: color-mix(in srgb, var(--bg) 60%, transparent);
+}
+#status .status-undo:focus-visible {
+  outline: 2px solid var(--bg);
+  outline-offset: 2px;
+}
 
 .collection, .folder {
   background: var(--surface);
