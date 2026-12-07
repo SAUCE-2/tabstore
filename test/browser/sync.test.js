@@ -632,6 +632,7 @@ test('conflicting folder edits show side-by-side in the dialogue and resolve cle
   await pageB.click('#open-conflicts');
   await pageB.waitForSelector('#conflict-dialog[open]');
   await pageB.click('#conflict-dialog [data-key="folder:f-conf"] [data-choice="local"]');
+  await until(async () => !(await pageB.$('#conflict-dialog [data-key="folder:f-conf"]')), 'folder conflict removed from dialogue');
   await pageB.click('#conflict-dialog [data-key="list:c-child"] [data-choice="remote"]');
   await until(async () => pageB.$eval('#sync-banner', (el) => el.hidden), 'both conflicts resolved');
 
