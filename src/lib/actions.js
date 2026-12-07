@@ -42,29 +42,23 @@ export async function saveTabs(scope, tab) {
   return saveAndClose(tab.windowId, tabsInScope(scope, await api.tabs.query({ windowId: tab.windowId }), tab));
 }
 
-// Saves one open browser tab into a collection, just before the saved tab `beforeId` (null for the
-// end), or into a new collection when `collectionId` is null, then closes it, as saving does.
-// Pinned tabs, TabStore's own pages and tabs from never-saved sites are refused, like a save.
-export async function saveOpenTab(tabId, collectionId, beforeId = null) {
-  let tab;
-  try {
-    tab = await api.tabs.get(tabId);
-  } catch {
-    return false;
+// Saves tabs, or links ({ url, title }), into a collection just before the saved tab `beforeId`
+// (null for the end), or into a new collection when `collectionId` is null. Pinned tabs, TabStore's
+// own pages and never-saved sites are left out, like a save. Returns what was saved.
+export async function saveInto(tabs, collectionId, beforeId = null) {
+  const toSave = tabsToSave(tabs, api.runtime.getURL(''), (await getSettings()).excludedSites);
+  if (!toSave.length) return [];
+  if (collectionId == null) {
+    await putCollections([newCollection(toSave)]);
+    return toSave;
   }
-  if (!tabsToSave([tab], api.runtime.getURL(''), (await getSettings()).excludedSites).length) return false;
-  if (collectionId == null) await putCollections([newCollection([tab])]);
-  else {
-    let saved = false;
-    await updateCollection(collectionId, (c) => {
-      const after = addTabs(c, [tab], beforeId);
-      saved = after !== c;
-      return after;
-    });
-    if (!saved) return false;
-  }
-  await api.tabs.remove(tabId).catch(() => {});
-  return true;
+  let saved = false;
+  await updateCollection(collectionId, (c) => {
+    const after = addTabs(c, toSave, beforeId);
+    saved = after !== c;
+    return after;
+  });
+  return saved ? toSave : [];
 }
 
 export async function excludeSiteOf(url) {

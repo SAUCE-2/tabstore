@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   newCollection,
   tabsToSave,
+  droppedLinks,
   tabsInScope,
   siteOf,
   excludeSite,
@@ -63,6 +64,18 @@ test('saving skips tabs from excluded sites, matched by exact host name', () => 
   const tabs = [tab('https://a.test/x'), tab('http://a.test:8080/'), tab('https://sub.a.test/'), tab('https://b.test/')];
   assert.deepEqual(tabsToSave(tabs, EXTENSION, ['a.test']).map((t) => t.url), ['https://sub.a.test/', 'https://b.test/']);
 });
+test('a dropped link takes its title from text/x-moz-url, or falls back to its URL from text/uri-list', () => {
+  const drop = (data) => (type) => data[type] ?? '';
+  assert.deepEqual(droppedLinks(drop({ 'text/x-moz-url': 'https://a.test/\nA\nhttps://b.test/\n', 'text/uri-list': 'https://c.test/' })), [
+    { url: 'https://a.test/', title: 'A' },
+    { url: 'https://b.test/', title: 'https://b.test/' },
+  ]);
+  assert.deepEqual(droppedLinks(drop({ 'text/uri-list': '# a comment\r\nhttps://c.test/\r\nnot a url\r\n' })), [
+    { url: 'https://c.test/', title: 'https://c.test/' },
+  ]);
+  assert.deepEqual(droppedLinks(drop({ 'text/plain': 'https://d.test/' })), []);
+});
+
 test('excluding a site adds its host name once, and ignores URLs with no site', () => {
   assert.equal(siteOf('https://a.test:8080/x?y'), 'a.test');
   assert.equal(siteOf('file:///home/a.html'), '');

@@ -23,6 +23,28 @@ export function tabsToSave(tabs, extensionUrl, excludedSites = []) {
   return tabs.filter((t) => !t.pinned && !t.url.startsWith(extensionUrl) && !excludedSites.includes(siteOf(t.url)));
 }
 
+// Links dropped from outside the page, such as links on other pages or address-bar URLs, come as
+// text/x-moz-url (URL and title on alternate lines) or text/uri-list.
+export const LINK_DRAG_TYPES = ['text/x-moz-url', 'text/uri-list'];
+
+const isUrl = (text) => URL.canParse(text);
+
+// The links in a drop, as [{ url, title }]. `getData` is the drop's dataTransfer.getData.
+export function droppedLinks(getData) {
+  const mozUrl = getData('text/x-moz-url').split(/\r?\n/);
+  const links = [];
+  for (let i = 0; i < mozUrl.length; i += 2) {
+    const url = mozUrl[i].trim();
+    if (isUrl(url)) links.push({ url, title: mozUrl[i + 1]?.trim() || url });
+  }
+  if (links.length) return links;
+  return getData('text/uri-list')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#') && isUrl(line))
+    .map((url) => ({ url, title: url }));
+}
+
 // The host name of an http(s) URL, or '' for anything else.
 export function siteOf(url) {
   try {

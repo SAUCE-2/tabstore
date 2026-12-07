@@ -78,10 +78,6 @@
       <ul id="tree" role="tree" aria-label="Collections and folders"></ul>
       <p class="drop-hint"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New collection</p>
     </div>
-    <details id="open-tabs-panel" open>
-      <summary><h2>Open tabs</h2></summary>
-      <ul id="open-tabs"></ul>
-    </details>
   </nav>
 
   <main id="collections" aria-live="polite" data-drop="new"></main>
@@ -117,13 +113,6 @@
   <!-- A sidebar tree item. Folders get a nested <ul role="group"> after the .node row. -->
   <template id="node-template">
     <li role="treeitem" tabindex="-1"><div class="node"><svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"/></svg><svg class="icon kind" aria-hidden="true"><use href="#i-tabs"/></svg><svg class="icon star" aria-hidden="true" hidden><use href="#i-star"/></svg><span class="label"></span><svg class="icon lock" aria-hidden="true" hidden><use href="#i-lock"/></svg><span class="count"></span></div></li>
-  </template>
-
-  <template id="open-tab-template">
-    <li draggable="true" data-drag="open-tab">
-      <a class="open"></a>
-      <button class="move icon-only" type="button" popovertarget="move-item-menu" title="Save to a collection" aria-label="Save to a collection"><svg class="icon" aria-hidden="true"><use href="#i-move"/></svg></button>
-    </li>
   </template>
 
   <!-- The main pane when a folder is open: its name and its folders. Its collections follow as .collection sections. -->
