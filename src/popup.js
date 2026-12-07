@@ -1,9 +1,11 @@
-import { openPage } from './lib/actions.js';
+import { isFirefox, openPage } from './lib/actions.js';
 import { defaultPopupSelection, siteOf, tabsInScope, tabsToSave, unlockedCollections } from './lib/collections.js';
+import { faviconSrc } from './lib/favicons.js';
 import { api, getCollections, getSettings } from './lib/store.js';
 
 const $ = (selector) => document.querySelector(selector);
 const tabTemplate = $('#popup-tab-template').content;
+const extensionUrl = api.runtime.getURL('');
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const label = (collection) => collection.name || dateFormat.format(collection.createdAt);
@@ -44,6 +46,29 @@ function updateControls() {
   $('#collection-name').hidden = $('#destination').value !== '';
 }
 
+function applyFavicon(container, src) {
+  const img = container.querySelector('.favicon-img');
+  const fallback = container.querySelector('.favicon-fallback');
+  if (!src) {
+    img.hidden = true;
+    img.removeAttribute('src');
+    fallback.removeAttribute('hidden');
+    return;
+  }
+  img.addEventListener(
+    'error',
+    () => {
+      img.hidden = true;
+      img.removeAttribute('src');
+      fallback.removeAttribute('hidden');
+    },
+    { once: true },
+  );
+  img.src = src;
+  img.hidden = false;
+  fallback.setAttribute('hidden', '');
+}
+
 function renderTabs() {
   $('#tab-list').replaceChildren(
     ...saveable.map((tab) => {
@@ -51,6 +76,7 @@ function renderTabs() {
       const checkbox = li.querySelector('.pick');
       checkbox.dataset.id = String(tab.id);
       checkbox.checked = selected.has(tab.id);
+      applyFavicon(li, faviconSrc(tab.url, { isFirefox, extensionUrl, liveFavIconUrl: tab.favIconUrl }));
       li.querySelector('.popup-tab-title').textContent = tab.title || tab.url;
       li.querySelector('.popup-tab-url').textContent = siteOf(tab.url) || tab.url;
       return li;

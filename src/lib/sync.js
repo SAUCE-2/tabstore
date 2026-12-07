@@ -2,7 +2,7 @@
 // changes) and can also be called from Options or the TabStore page; navigator.locks serialises
 // every pass across all extension contexts.
 
-import { TREE_LOCK, api, collectionKey } from './store.js';
+import { TREE_LOCK, api, collectionKey, pruneStoredFavicons } from './store.js';
 import { S3Error, endpointOrigin, originPattern, s3Client, sha256 } from './s3.js';
 import { MARKER_NAME, createMarker, markerKeyId, openRecord, sealRecord, unlockMarker } from './encryption.js';
 import {
@@ -308,6 +308,7 @@ async function runSyncPass(fetchFn) {
 
   try {
     let retry = false;
+    let remoteApplied = false;
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       retry = false;
       const objects = await client.list(prefix);
@@ -396,6 +397,7 @@ async function runSyncPass(fetchFn) {
                 await api.storage.local.set({ [SYNC_STATE_KEY]: state });
                 await api.storage.local.remove(step.key);
               }
+              remoteApplied = true;
               statePersisted = true;
             } else if (outcome === 'local') {
               uploadLocal = { record: current, hash: currentHash };
@@ -429,6 +431,7 @@ async function runSyncPass(fetchFn) {
       if (!retry) break;
     }
 
+    if (remoteApplied) await pruneStoredFavicons();
     if (retry) throw new Error('Sync conflicted with another browser repeatedly. Try again.');
 
     const lastSyncAt = Date.now();
@@ -490,6 +493,7 @@ export function resolveConflict(key, choice, fetchFn) {
       await api.storage.local.set(writes);
     });
 
+    if (choice === 'remote') await pruneStoredFavicons();
     return runSyncPass(fetchFn);
   });
 }

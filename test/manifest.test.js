@@ -36,3 +36,9 @@ test('manifest commands match shortcuts.js and stay within Chromium suggested_ke
   }
   assert.ok(suggested <= 4, `Chromium allows at most 4 suggested_key bindings, found ${suggested}`);
 });
+
+test('manifest requests local favicon permission without install-time host permissions', async () => {
+  const manifest = await read('../src/manifest.json');
+  assert.ok(manifest.permissions.includes('favicon'));
+  assert.equal(manifest.host_permissions, undefined, 'host access stays optional and endpoint-only');
+});

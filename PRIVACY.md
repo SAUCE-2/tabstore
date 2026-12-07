@@ -11,6 +11,7 @@ TabStore has no servers and no analytics. We (the developers) never receive, see
 ## What the extension stores, and where
 
 - **Your tab collections**: the titles and URLs of the tabs you save, plus the names you give your collections. They are kept in your browser's extension storage on your own device.
+- **Site icons**: on Chromium, TabStore reads icons from your browser's local favicon cache. On Firefox, small icon images reported by your open tabs are cached in extension storage on that device so saved tabs can show them, are removed when those tabs are deleted, and are never synced. TabStore never contacts third-party icon services or makes network requests to load icons.
 - **Your settings**, such as whether restored collections are kept and the sites whose tabs are never saved. They are kept in the same place.
 - **Your sync settings**, if you set up sync: the bucket endpoint, region, bucket name, folder, access key ID and secret access key. They are kept in the same place on that device and are never synced. The secret access key never leaves your browser: it only signs requests. The access key ID is sent to your bucket with each request, as S3 requires.
 - **Your sync encryption key**, if you set a sync passphrase: a key derived from the passphrase (not the passphrase itself). It is kept in the same place, or only until the browser closes if you choose that, and is never synced or uploaded.
