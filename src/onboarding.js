@@ -10,13 +10,7 @@ import {
   summariseSetup,
 } from './lib/onboarding.js';
 import { endpointOrigin } from './lib/s3.js';
-import {
-  api,
-  getSettings,
-  putCollections,
-  setOnboardingCompleted,
-  updateSettings,
-} from './lib/store.js';
+import { api, getSettings, putCollections, updateSettings } from './lib/store.js';
 import {
   getSyncConfig,
   isConfigured,
@@ -144,8 +138,7 @@ function renderSummary() {
   );
 }
 
-async function finishTo(page) {
-  await setOnboardingCompleted(true);
+function finishTo(page) {
   location.href = api.runtime.getURL(page);
 }
 

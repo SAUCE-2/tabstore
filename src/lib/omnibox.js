@@ -3,14 +3,14 @@
 // TabStore page does; pressing Enter on the typed text opens the TabStore page searching for it.
 // Firefox for Android has no address bar API, so the background script checks for it first.
 import { findTabByUrl, findTabs, omniboxDescription } from './collections.js';
-import { openPage, openTab } from './actions.js';
+import { isFirefox, openPage, openTab } from './actions.js';
 import { api, getCollections } from './store.js';
 
 // Firefox shows only the first six suggestions; Chromium shows fewer than that anyway.
 const LIMIT = 6;
 
-// Only Firefox has runtime.getBrowserInfo, and only Firefox shows descriptions as plain text.
-const markup = !api.runtime.getBrowserInfo;
+// Firefox shows descriptions as plain text; Chromium parses them as XML.
+const markup = !isFirefox;
 
 // The first row, for the typed text itself. Chromium puts the typed text in place of %s; Firefox
 // doesn't document that, so its row doesn't repeat the text.

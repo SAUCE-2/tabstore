@@ -9,7 +9,7 @@
 // removing duplicates or by restoring it: restoring a locked collection always keeps its tabs.
 // Only unlocking (and starring) changes it. A starred collection is listed first in the sidebar.
 
-export const randomId = () => crypto.randomUUID();
+const randomId = () => crypto.randomUUID();
 
 const toTab = ({ url, title }, id) => ({ id: id(), url, title: title ?? '' });
 
@@ -91,7 +91,7 @@ export function omniboxDescription(tab, { markup }) {
 }
 
 const XML_ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
-export const escapeXml = (text) => text.replace(/[&<>"']/g, (c) => XML_ENTITIES[c]);
+const escapeXml = (text) => text.replace(/[&<>"']/g, (c) => XML_ENTITIES[c]);
 
 // Collections are listed by `position`, smallest first. A collection that was never moved has none
 // and sits at -createdAt, so new collections come first. Each collection keeps its own position,

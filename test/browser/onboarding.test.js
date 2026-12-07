@@ -72,11 +72,10 @@ test('walking through onboarding saves preferences, imports tabs, switches S3 pr
   assert.equal(summary[1], 'Imported 2 tabs in 1 collection.');
   assert.match(summary[2], /sync is off/);
 
-  // Finish -> marks onboarding complete and opens TabStore.
+  // Finish -> opens TabStore.
   await page.click('#onb-finish');
   await until(() => page.url().startsWith(pageUrl), 'navigation to TabStore');
   await page.waitForSelector('html[data-ready]', { timeout: 10_000 });
-  assert.equal(await inExtension(page, ({ store }) => store.getOnboardingCompleted()), true);
   assert.equal((await inExtension(page, ({ store }) => store.getCollections())).length, 1);
 });
 

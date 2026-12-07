@@ -200,7 +200,8 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await control.keyboard.type('Reading');
     await control.keyboard.press('Enter');
     await until(async () => (await collectionsOf(control))[0].name === 'Reading');
-    assert.equal(await other.$eval('.collection .name', (el) => el.value), 'Reading');
+    // The other tab redraws on the storage change, a moment after the write.
+    await until(async () => (await other.$eval('.collection .name', (el) => el.value)) === 'Reading', 'the other tab to show the new name');
 
     await menu(control, 'delete');
     assert.equal(await control.$eval('#more-menu [data-action="delete"]', (el) => el.textContent), 'Confirm delete');
@@ -532,7 +533,8 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await control.click('#move-selected');
     await control.waitForSelector('#move-menu:popover-open');
     await control.click('#move-menu [data-target=""]');
-    await until(async () => (await collectionsOf(control)).length === 3);
+    // There were three collections before the move as well, so wait for the moved tabs instead.
+    await until(async () => (await collectionsOf(control)).some((c) => c.tabs.map((t) => t.title).join() === 'Avocado,Banana'));
     assert.deepEqual(titles(await collectionsOf(control)).sort(), [['Avocado', 'Banana'], ['Cherry'], ['Elder', 'Apple']].sort(), 'moved into a new collection, and the emptied one is gone');
 
     await clickRow(control, 'Avocado');
@@ -698,7 +700,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     });
     await until(async () => (await collectionsOf(control))[0].locked === true);
     // Wait for every queued collection write to finish before checking the final state.
-    await control.evaluate(() => navigator.locks.request('tabstore-collections', () => {}));
+    await inExtension(control, ({ store }) => navigator.locks.request(store.TREE_LOCK, () => {}));
     assert.equal((await collectionsOf(control))[0].locked, true, 'two clicks labelled Lock leave it locked');
 
     const winId = await controlWindow(control);

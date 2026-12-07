@@ -36,7 +36,7 @@ import {
   starredFirst,
   tabsToSave,
 } from './lib/collections.js';
-import { api, getCollections, getFolders, getSettings, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
+import { api, getSettings, getTree, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
 import { initSyncUi } from './lib/sync-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -341,7 +341,7 @@ function render() {
 }
 
 async function refresh() {
-  [collections, folders] = await Promise.all([getCollections(), getFolders()]);
+  ({ collections, folders } = await getTree());
   collections = starredFirst(collections);
   tree = buildTree(folders, collections);
   render();
@@ -431,6 +431,15 @@ function placeCollection(id, beforeId, folderId) {
   });
 }
 
+// Moves a folder into another folder, or to the top level for null.
+function placeFolder(id, parentId) {
+  return updateTree(({ folders }) => {
+    const before = folders.find((f) => f.id === id);
+    const after = moveFolder(folders, id, parentId);
+    return { changedFolders: after && after !== before ? [after] : [] };
+  });
+}
+
 // Items are placed before an id, so "after" means before the next item in the list, or at the end.
 const idOf = (li) => (li ? (li.dataset.id ?? li.querySelector('[data-id]')?.dataset.id ?? null) : null);
 const nextId = (el) => idOf(el.closest('li').nextElementSibling);
@@ -469,11 +478,7 @@ const dropTargets = {
     drop: (item, el) => {
       const targetId = treeItemId(el);
       if (item.kind === 'collection') return updateCollection(item.id, (c) => moveCollection(c, targetId));
-      return updateTree(({ folders }) => {
-        const before = folders.find((f) => f.id === item.id);
-        const after = moveFolder(folders, item.id, targetId);
-        return { changedFolders: after && after !== before ? [after] : [] };
-      });
+      return placeFolder(item.id, targetId);
     },
   },
   // Empty space: tabs make a new collection.
@@ -885,15 +890,8 @@ moveDialog.addEventListener('close', async () => {
   const id = moveDialog.dataset.target;
   if (moveDialog.returnValue !== 'move' || !id) return;
   const target = $('#move-target').value || null;
-  if (isFolder(id)) {
-    await updateTree(({ folders }) => {
-      const before = folders.find((f) => f.id === id);
-      const after = moveFolder(folders, id, target);
-      return { changedFolders: after && after !== before ? [after] : [] };
-    });
-  } else {
-    await updateCollection(id, (c) => moveCollection(c, target));
-  }
+  if (isFolder(id)) await placeFolder(id, target);
+  else await updateCollection(id, (c) => moveCollection(c, target));
   await refresh();
   if (selectedId === id) select(id);
 });

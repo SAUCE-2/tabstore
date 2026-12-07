@@ -246,6 +246,91 @@ test('conflicting edits pause the collection and can be resolved side-by-side', 
   assert.deepEqual(colsA.map((c) => c.name).sort(), ['Reading from A', 'Reading from B (copy)']);
 });
 
+test('a sync waits for an edit in progress before it applies a change from the bucket', async (t) => {
+  const s3 = await startS3Mock();
+  const a = await launch();
+  const b = await launch();
+  t.after(async () => {
+    await a.browser.close();
+    await b.browser.close();
+    s3.close();
+  });
+
+  const pageA = await openTabStore(a.browser, a.pageUrl);
+  const pageB = await openTabStore(b.browser, b.pageUrl);
+  await configureSync(pageA, s3.config);
+  await configureSync(pageB, s3.config);
+
+  const base = {
+    id: 'col-locked',
+    name: 'Before',
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
+    tabs: [{ id: 't1', url: 'https://example.com/1', title: 'One' }],
+  };
+  await putCollection(pageA, base);
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await runSync(pageB)).ok, true);
+  await putCollection(pageB, { ...base, name: 'Renamed on B', updatedAt: 1_700_000_001_000 });
+  assert.equal((await runSync(pageB)).ok, true);
+
+  // A holds the lock every edit holds (as updateCollection does) while it syncs. The sync can
+  // list and fetch, but must then queue for the lock and not write the collection until the edit
+  // is done. A sync that finishes first used the wrong lock.
+  const { queued, during, result, after } = await inExtension(
+    pageA,
+    async ({ store }, id) => {
+      const { syncNow } = await import('/lib/sync.js');
+      let release;
+      await new Promise((granted) =>
+        navigator.locks.request(store.TREE_LOCK, () => {
+          granted();
+          return new Promise((r) => (release = r));
+        }),
+      );
+      let finished = false;
+      const sync = syncNow().finally(() => (finished = true));
+      const waiting = async () => (await navigator.locks.query()).pending.some((l) => l.name === store.TREE_LOCK);
+      while (!finished && !(await waiting())) await new Promise((r) => setTimeout(r, 20));
+      const queued = !finished;
+      const during = (await store.getCollection(id)).name;
+      release();
+      const result = await sync;
+      return { queued, during, result, after: (await store.getCollection(id)).name };
+    },
+    base.id,
+  );
+  assert.ok(queued, 'the sync queued for the tree lock');
+  assert.equal(during, 'Before');
+  assert.equal(result.ok, true);
+  assert.equal(after, 'Renamed on B');
+});
+
+test('the periodic sync alarm follows the settings without restarting its interval', async (t) => {
+  const env = await launch();
+  t.after(() => env.browser.close());
+
+  const page = await openTabStore(env.browser, env.pageUrl);
+  const alarm = () => inExtension(page, ({ api }) => api.alarms.get('tabstore-sync-periodic'));
+  // Saving the settings never contacts the bucket, so the endpoint needn't exist.
+  const config = { enabled: true, endpoint: 'https://s3.example.com', region: 'auto', bucket: 'b', folder: 'tabstore/', accessKeyId: 'k', secretAccessKey: 's', intervalMinutes: 15 };
+
+  await configureSync(page, config);
+  const first = await alarm();
+  assert.equal(first.periodInMinutes, 15);
+
+  // The background script runs this each time it wakes; the same settings keep the same alarm.
+  await new Promise((r) => setTimeout(r, 50));
+  await configureSync(page, config);
+  assert.equal((await alarm()).scheduledTime, first.scheduledTime);
+
+  await configureSync(page, { ...config, intervalMinutes: 30 });
+  assert.equal((await alarm()).periodInMinutes, 30);
+
+  await configureSync(page, { ...config, enabled: false });
+  assert.ok(!(await alarm()), 'no alarm while sync is off');
+});
+
 test('the options page shows sync settings and runs Sync now', async (t) => {
   const s3 = await startS3Mock();
   const env = await launch();

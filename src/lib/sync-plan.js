@@ -10,7 +10,7 @@
 // together; a tombstone in the same object is one conditional write. Tombstones are never pruned.
 
 // Which storage.local keys are synced, and where in the bucket (under the chosen folder).
-export const KINDS = [{ prefix: 'list:', remote: 'collections/' }];
+const KINDS = [{ prefix: 'list:', remote: 'collections/' }];
 
 // The hash stored for a record that is deleted, here or in the bucket.
 export const DELETED = 'deleted';
