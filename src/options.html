@@ -30,6 +30,21 @@
   </section>
 
   <section class="card">
+    <h2>Saving</h2>
+    <div class="options-stack">
+      <label class="option-select">Toolbar button
+        <select id="toolbar-action">
+          <option value="window">Save all tabs in this window</option>
+          <option value="smart">Save selected tabs, or all tabs in this window</option>
+          <option value="current">Save only the current tab</option>
+        </select>
+      </label>
+      <label class="checkbox"><input id="skip-duplicates" type="checkbox"> Skip tabs already saved</label>
+      <label class="checkbox"><input id="save-pinned-tabs" type="checkbox"> Save pinned tabs</label>
+    </div>
+  </section>
+
+  <section class="card">
     <h2>Restoring</h2>
     <div class="options-stack">
       <label class="checkbox"><input id="keep-after-restore" type="checkbox"> Keep collections after restoring</label>

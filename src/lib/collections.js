@@ -25,10 +25,16 @@ export function defaultPopupSelection(tabs) {
   return new Set(picked.map((t) => t.id));
 }
 
-// Pinned tabs stay open on purpose, TabStore's own pages (anything under `extensionUrl`) are
-// never saved, and neither are tabs from excluded sites.
-export function tabsToSave(tabs, extensionUrl, excludedSites = []) {
-  return tabs.filter((t) => !t.pinned && !t.url.startsWith(extensionUrl) && !excludedSites.includes(siteOf(t.url)));
+// TabStore's own pages (anything under `extensionUrl`) are never saved, and neither are tabs
+// from excluded sites. Pinned tabs stay open unless `savePinnedTabs` is on.
+export function tabsToSave(tabs, extensionUrl, excludedSites = [], { savePinnedTabs = false } = {}) {
+  return tabs.filter((t) => (savePinnedTabs || !t.pinned) && !t.url.startsWith(extensionUrl) && !excludedSites.includes(siteOf(t.url)));
+}
+
+// Returns the tabs whose URLs are not already in `collections` or earlier in `tabs`.
+export function skipSavedDuplicates(tabs, collections) {
+  const seen = new Set(collections.flatMap((c) => c.tabs.map((t) => t.url)));
+  return tabs.filter((t) => !seen.has(t.url) && seen.add(t.url));
 }
 
 // Links dropped from outside the page, such as links on other pages or address-bar URLs, come as
@@ -91,6 +97,15 @@ const SCOPES = {
 
 export function tabsInScope(scope, tabs, tab) {
   return [...tabs].sort((a, b) => a.index - b.index).filter((t) => SCOPES[scope](t, tab));
+}
+
+// Which save scope the toolbar button uses: 'window' saves the window, 'current' saves the
+// active tab, and 'smart' saves the highlighted tabs when more than one is highlighted,
+// otherwise the whole window.
+export function toolbarScope(action, tabs) {
+  if (action === 'current') return 'this';
+  if (action === 'smart' && tabs.filter((t) => t.highlighted).length > 1) return 'selected';
+  return 'window';
 }
 
 // Search, shared by the TabStore page and the address bar: a tab matches when every word of the

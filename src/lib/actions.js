@@ -7,12 +7,14 @@ import {
   removeTabs,
   shouldRestoreInNewWindow,
   siteOf,
+  skipSavedDuplicates,
   tabCreateOptions,
   tabsInScope,
   tabsToSave,
+  toolbarScope,
 } from './collections.js';
 import { resolveCommand } from './shortcuts.js';
-import { api, getCollection, getSettings, putCollections, updateCollection, updateSettings } from './store.js';
+import { api, getCollection, getCollections, getSettings, putCollections, updateCollection, updateSettings } from './store.js';
 
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
 
@@ -29,18 +31,34 @@ export async function openPage(windowId, search) {
 }
 
 // The page opens first, so the window still has a tab once the saved ones close.
+// When `skipDuplicates` is on, tabs whose URL is already saved (or repeated in this batch) are
+// not added to the new collection, but those browser tabs still close because their URLs are
+// already stored. Excluded sites and unsaveable pinned tabs stay open.
 async function saveAndClose(windowId, tabs) {
-  const toSave = tabsToSave(tabs, api.runtime.getURL(''), (await getSettings()).excludedSites);
+  const settings = await getSettings();
+  const eligible = tabsToSave(tabs, api.runtime.getURL(''), settings.excludedSites, {
+    savePinnedTabs: settings.savePinnedTabs,
+  });
   await openPage(windowId);
-  if (!toSave.length) return null;
-  const collection = newCollection(toSave);
-  await putCollections([collection]);
-  await api.tabs.remove(toSave.map((t) => t.id));
+  if (!eligible.length) return null;
+  const toSave = settings.skipDuplicates ? skipSavedDuplicates(eligible, await getCollections()) : eligible;
+  let collection = null;
+  if (toSave.length) {
+    collection = newCollection(toSave);
+    await putCollections([collection]);
+  }
+  await api.tabs.remove(eligible.map((t) => t.id));
   return collection;
 }
 
 export async function saveWindow(windowId) {
   return saveAndClose(windowId, await api.tabs.query({ windowId }));
+}
+
+export async function runToolbarAction(tab) {
+  const { toolbarAction } = await getSettings();
+  const tabs = await api.tabs.query({ windowId: tab.windowId });
+  return saveAndClose(tab.windowId, tabsInScope(toolbarScope(toolbarAction, tabs), tabs, tab));
 }
 
 export async function saveAllWindows(windowId) {
@@ -70,11 +88,13 @@ export async function runCommand(command, tab) {
 // Saves the chosen open tabs in `windowId` into a new collection (optionally named) or appends
 // them to an existing unlocked collection, opens TabStore and closes the saved tabs.
 export async function saveChosenTabs(windowId, tabIds, { collectionId = null, name = '' } = {}) {
+  const settings = await getSettings();
   const picked = new Set(tabIds);
   const toSave = tabsToSave(
     tabsInScope('window', await api.tabs.query({ windowId })),
     api.runtime.getURL(''),
-    (await getSettings()).excludedSites,
+    settings.excludedSites,
+    { savePinnedTabs: settings.savePinnedTabs },
   ).filter((t) => picked.has(t.id));
   if (!toSave.length) return null;
   let saved = null;
@@ -95,10 +115,15 @@ export async function saveChosenTabs(windowId, tabIds, { collectionId = null, na
 }
 
 // Saves tabs, or links ({ url, title }), into a collection just before the saved tab `beforeId`
-// (null for the end), or into a new collection when `collectionId` is null. Pinned tabs, TabStore's
-// own pages and never-saved sites are left out, like a save. Returns what was saved.
+// (null for the end), or into a new collection when `collectionId` is null. TabStore's own pages,
+// never-saved sites and (unless savePinnedTabs is on) pinned tabs are left out, like a save.
+// Returns what was saved.
 export async function saveInto(tabs, collectionId, beforeId = null) {
-  const toSave = tabsToSave(tabs, api.runtime.getURL(''), (await getSettings()).excludedSites);
+  const settings = await getSettings();
+  const eligible = tabsToSave(tabs, api.runtime.getURL(''), settings.excludedSites, {
+    savePinnedTabs: settings.savePinnedTabs,
+  });
+  const toSave = settings.skipDuplicates ? skipSavedDuplicates(eligible, await getCollections()) : eligible;
   if (!toSave.length) return [];
   if (collectionId == null) {
     await putCollections([newCollection(toSave)]);

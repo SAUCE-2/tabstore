@@ -5,7 +5,9 @@ import {
   defaultPopupSelection,
   tabsToSave,
   droppedLinks,
+  skipSavedDuplicates,
   tabsInScope,
+  toolbarScope,
   siteOf,
   excludeSite,
   formatUrl,
@@ -86,6 +88,35 @@ test('a dropped link takes its title from text/x-moz-url, or falls back to its U
   assert.deepEqual(droppedLinks(drop({ 'text/plain': 'https://d.test/' })), []);
 });
 
+test('saving includes pinned tabs when savePinnedTabs is on, but still skips TabStore pages and excluded sites', () => {
+  const tabs = [
+    tab('https://a.test/', { pinned: true }),
+    tab('https://excluded.test/', { pinned: true }),
+    tab(PAGE, { pinned: true }),
+    tab('https://b.test/'),
+  ];
+  assert.deepEqual(
+    tabsToSave(tabs, EXTENSION, ['excluded.test'], { savePinnedTabs: true }).map((t) => t.url),
+    ['https://a.test/', 'https://b.test/'],
+  );
+});
+
+test('skipSavedDuplicates drops URLs already in existing collections and repeated URLs in the same batch', () => {
+  const existing = [
+    newCollection([tab('https://a.test/'), tab('https://b.test/')], { now: 1, id: ids }),
+    newCollection([tab('https://c.test/')], { now: 2, id: ids }),
+  ];
+  const incoming = [
+    tab('https://a.test/'),
+    tab('https://d.test/'),
+    tab('https://c.test/'),
+    tab('https://d.test/'),
+    tab('https://e.test/'),
+  ];
+  assert.deepEqual(skipSavedDuplicates(incoming, existing).map((t) => t.url), ['https://d.test/', 'https://e.test/']);
+  assert.deepEqual(skipSavedDuplicates([tab('https://a.test/')], existing), []);
+  assert.deepEqual(skipSavedDuplicates([tab('https://x.test/'), tab('https://x.test/')], []).map((t) => t.url), ['https://x.test/']);
+});
 test('excluding a site adds its host name once, and ignores URLs with no site', () => {
   assert.equal(siteOf('https://a.test:8080/x?y'), 'a.test');
   assert.equal(siteOf('file:///home/a.html'), '');
@@ -129,6 +160,23 @@ test('each save scope takes the right tabs of the window, in tab order', () => {
   assert.deepEqual(pick('others'), [0, 1, 3, 4]);
   assert.deepEqual(pick('left'), [0, 1]);
   assert.deepEqual(pick('right'), [3, 4]);
+});
+
+test('toolbarScope picks the right scope for window, current and smart actions', () => {
+  const oneSelected = [
+    { id: 1, index: 0, highlighted: true },
+    { id: 2, index: 1, highlighted: false },
+  ];
+  const twoSelected = [
+    { id: 1, index: 0, highlighted: true },
+    { id: 2, index: 1, highlighted: true },
+    { id: 3, index: 2, highlighted: false },
+  ];
+  assert.equal(toolbarScope('window', twoSelected), 'window');
+  assert.equal(toolbarScope('current', twoSelected), 'this');
+  assert.equal(toolbarScope('smart', oneSelected), 'window', 'a single highlighted tab falls back to the window');
+  assert.equal(toolbarScope('smart', twoSelected), 'selected', 'multiple highlighted tabs save the selection');
+  assert.equal(toolbarScope('unknown', twoSelected), 'window');
 });
 
 test('opening or deleting a tab removes it from its collection', () => {

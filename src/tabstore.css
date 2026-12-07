@@ -271,6 +271,7 @@ body[data-url-display="none"] .tabs .open { margin-right: auto; }
 .card label { display: block; }
 .options-stack { display: grid; gap: 0.65rem; }
 .options-stack .checkbox { display: inline-flex; align-items: center; gap: 0.5rem; }
+.card .option-select { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 #private-window-hint { margin: 0.25rem 0 0; }
 #shortcuts-hint { margin: 0; }
 .card .inline-field { display: inline-flex; align-items: center; gap: 0.6rem; }

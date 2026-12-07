@@ -25,6 +25,9 @@ export const DEFAULT_SETTINGS = {
   focusClickedTab: false,
   useActionPopup: false,
   urlDisplay: 'full',
+  toolbarAction: 'window',
+  skipDuplicates: false,
+  savePinnedTabs: false,
   excludedSites: [],
   copyFormat: 'url-title',
 };

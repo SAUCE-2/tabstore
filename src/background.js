@@ -1,11 +1,11 @@
 // Entry point for both browsers: Chromium runs it as a service worker, Firefox as an event page.
 // Listeners are registered at the top level so the browser can wake the script for them.
-import { excludeSiteOf, openPage, runCommand, saveAllWindows, saveChosenTabs, saveTabs, saveWindow } from './lib/actions.js';
+import { excludeSiteOf, openPage, runCommand, runToolbarAction, saveAllWindows, saveChosenTabs, saveTabs } from './lib/actions.js';
 import * as omnibox from './lib/omnibox.js';
 import { api, getSettings, onStorageChanged } from './lib/store.js';
 import { initBackgroundSync } from './lib/sync.js';
 
-api.action.onClicked.addListener((tab) => saveWindow(tab.windowId));
+api.action.onClicked.addListener((tab) => runToolbarAction(tab));
 
 async function applyActionPopup() {
   const { useActionPopup } = await getSettings();
