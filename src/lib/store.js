@@ -7,6 +7,8 @@ import { resolveToolbarAction, sortCollections } from './collections.js';
 import { emptyFaviconCache, mergeFavicons, pruneFavicons } from './favicons.js';
 
 export const api = globalThis.browser ?? globalThis.chrome;
+// runtime.getBrowserInfo is Firefox only (desktop and Android).
+export const isFirefox = Boolean(api?.runtime?.getBrowserInfo);
 
 const PREFIX = 'list:';
 const FOLDER_PREFIX = 'folder:';

@@ -59,23 +59,28 @@ const MENU = [
 
 api.runtime.onInstalled.addListener(async ({ reason }) => {
   await applyActionPopup();
-  // Menu items outlive updates, so clear them before creating them again.
-  await api.contextMenus.removeAll();
-  MENU.forEach(({ button, ...item }, i) =>
-    api.contextMenus.create({ id: item.id ?? `separator-${i}`, ...item, contexts: button ? [...MENU_CONTEXTS, 'action'] : MENU_CONTEXTS }),
-  );
+  if (api.contextMenus) {
+    // Menu items outlive updates, so clear them before creating them again.
+    await api.contextMenus.removeAll();
+    MENU.forEach(({ button, ...item }, i) =>
+      api.contextMenus.create({ id: item.id ?? `separator-${i}`, ...item, contexts: button ? [...MENU_CONTEXTS, 'action'] : MENU_CONTEXTS }),
+    );
+  }
   if (reason === 'install') {
     await api.tabs.create({ url: api.runtime.getURL('onboarding.html') });
   }
 });
 
-api.contextMenus.onClicked.addListener((info, tab) => {
-  const id = info.menuItemId;
-  if (id === 'open') openPage(tab.windowId);
-  else if (id === 'save-all') saveAllWindows(tab.windowId);
-  else if (id === 'exclude') excludeSiteOf(info.pageUrl);
-  else if (id.startsWith('save:')) saveTabs(id.slice(5), tab);
-});
+// Not in Firefox for Android, which has no contextMenus API.
+if (api.contextMenus) {
+  api.contextMenus.onClicked.addListener((info, tab) => {
+    const id = info.menuItemId;
+    if (id === 'open') openPage(tab.windowId);
+    else if (id === 'save-all') saveAllWindows(tab.windowId);
+    else if (id === 'exclude') excludeSiteOf(info.pageUrl);
+    else if (id.startsWith('save:')) saveTabs(id.slice(5), tab);
+  });
+}
 
 // Not in Firefox for Android, which has no address bar API.
 if (api.omnibox) {
