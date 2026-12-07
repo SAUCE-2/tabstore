@@ -1,8 +1,8 @@
-// Drag and drop, keyboard reordering, the Move-to menu and the Open tabs panel in a real browser.
+// Drag and drop, drops from outside the page, keyboard reordering and the Move-to menu in a real browser.
 // Each test starts its own browser, so no state leaks between tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, launch, openTabStore, startSite } from './harness.js';
+import { inExtension, kind, launch, openTabStore, startSite } from './harness.js';
 
 async function setup(t) {
   const env = await launch();
@@ -23,7 +23,7 @@ const collectionsOf = (page) => inExtension(page, ({ store }) => store.getCollec
 const titles = (collections) => collections.map((c) => c.tabs.map((x) => x.title));
 const treeLabels = (page) => page.$$eval('#tree .node .label', (els) => els.map((el) => el.textContent));
 const shownTabs = (page) => page.$$eval('.collection .tabs .open', (els) => els.map((el) => el.textContent));
-const openTabLabels = (page) => page.$$eval('#open-tabs .open', (els) => els.map((el) => el.textContent));
+const openUrls = (page) => inExtension(page, async ({ api }) => (await api.tabs.query({ currentWindow: true })).map((t) => t.url));
 
 const until = async (check, what = check.toString()) => {
   for (let i = 0; i < 100; i++) {
@@ -34,12 +34,12 @@ const until = async (check, what = check.toString()) => {
 };
 
 // Opens a tab in the same window as `page` and waits until its title has loaded.
-function openPageTab(page, url, { pinned = false } = {}) {
+function openPageTab(page, url) {
   return inExtension(
     page,
-    async ({ api }, { url, pinned }) => {
+    async ({ api }, url) => {
       const { id: windowId } = await api.windows.getCurrent();
-      const tab = await api.tabs.create({ windowId, url, active: false, pinned });
+      const tab = await api.tabs.create({ windowId, url, active: false });
       for (;;) {
         const current = await api.tabs.get(tab.id);
         if (current.url === url && current.status === 'complete' && current.title && !current.title.startsWith('http')) {
@@ -48,7 +48,7 @@ function openPageTab(page, url, { pinned = false } = {}) {
         await new Promise((r) => setTimeout(r, 50));
       }
     },
-    { url, pinned },
+    url,
   );
 }
 
@@ -77,6 +77,31 @@ async function dragAndDrop(page, fromSelector, toSelector, where = 'middle') {
     },
     fromSelector,
     toSelector,
+    where,
+  );
+}
+
+// Dispatches dragover and drop on `toSelector` as a drag from outside the page would, carrying
+// `data` ({ type: value }). Returns the drop place shown and the drop effect accepted.
+async function dropFromOutside(page, toSelector, data, where = 'middle') {
+  return page.evaluate(
+    (toSelector, data, where) => {
+      const to = document.querySelector(toSelector);
+      if (!to) throw new Error(`drop target not found: ${toSelector}`);
+      const box = to.getBoundingClientRect();
+      const clientX = box.left + box.width / 2;
+      const clientY = where === 'top' ? box.top + 2 : box.top + box.height / 2;
+      const dataTransfer = new DataTransfer();
+      for (const [type, value] of Object.entries(data)) dataTransfer.setData(type, value);
+      const fire = (type) => to.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX, clientY }));
+      fire('dragover');
+      const dragging = document.body.dataset.dragging ?? null;
+      const dropPlace = to.dataset.dropPlace ?? to.closest('[data-drop]')?.dataset.dropPlace ?? null;
+      const accepted = !fire('drop');
+      return { dragging, dropPlace, accepted };
+    },
+    toSelector,
+    data,
     where,
   );
 }
@@ -146,36 +171,38 @@ test('dragging collections in the sidebar reorders them and the order survives r
   await reopened.close();
 });
 
-test('open tabs panel lists saveable open tabs and dragging them saves into a collection or a new one', async (t) => {
+test('dropping a link from outside saves it into a new collection or before a saved tab, and closes nothing', async (t) => {
   const { control, site } = await setup(t);
-  // With no other open tabs, the panel hides once the starting blank tab's removal is processed.
-  await until(() => control.$eval('#open-tabs-panel', (el) => el.hidden), 'open tabs panel hidden');
-
-  // Open two normal tabs and one pinned tab in this window.
-  await openPageTab(control, site.url('pinned'), { pinned: true });
   await openPageTab(control, site.url('alpha'));
-  await openPageTab(control, site.url('beta'));
 
-  await until(async () => (await openTabLabels(control)).join(',') === 'alpha,beta', 'open tabs listed without pinned');
-  assert.equal(await control.$eval('#open-tabs-panel', (el) => el.hidden), false);
+  const drop = await dropFromOutside(control, '#empty', { 'text/x-moz-url': `${site.url('alpha')}\nAlpha link` });
+  assert.deepEqual(drop, { dragging: 'outside', dropPlace: 'into', accepted: true });
+  await until(async () => (await collectionsOf(control)).length === 1, 'collection created from the link');
+  assert.deepEqual(titles(await collectionsOf(control)), [['Alpha link']]);
+  assert.ok((await openUrls(control)).includes(site.url('alpha')), 'the open tab with that URL stays open');
 
-  // Drag alpha onto #empty (empty space when there are no collections) -> makes a new collection and closes the tab.
-  const toEmpty = await dragAndDrop(control, '#open-tabs li:nth-child(1)', '#empty');
-  assert.equal(toEmpty.dragging, 'open-tab');
-  assert.equal(toEmpty.dropPlace, 'into');
-  await until(async () => (await collectionsOf(control)).length === 1, 'collection created from open tab');
-  await until(async () => (await openTabLabels(control)).join(',') === 'beta', 'alpha closed and removed from open tabs');
-  assert.deepEqual(titles(await collectionsOf(control)), [['alpha']]);
-
-  // Drag beta onto the top half of alpha in the main pane -> inserts before alpha and closes beta.
-  await dragAndDrop(control, '#open-tabs li:nth-child(1)', '.tabs li:nth-child(1)', 'top');
-  await until(async () => (await shownTabs(control)).join(',') === 'beta,alpha', 'beta inserted before alpha');
-  await until(async () => (await openTabLabels(control)).length === 0, 'open tabs now empty');
-  assert.equal(await control.$eval('#open-tabs-panel', (el) => el.hidden), true);
+  await dropFromOutside(control, '.tabs li:nth-child(1)', { 'text/uri-list': site.url('beta') }, 'top');
+  await until(async () => (await shownTabs(control)).join(',') === `${site.url('beta')},Alpha link`, 'link inserted before the saved tab');
+  assert.equal(await control.evaluate(() => document.body.dataset.dragging ?? null), null);
 });
 
-test('keyboard shortcuts reorder tabs and collections and Move to moves saved and open tabs', async (t) => {
-  const { control, site } = await setup(t);
+// A real drag, unlike a constructed DataTransfer, carries the effects its source allows.
+test('a trusted link drop whose source allows only linking is saved', { skip: kind === 'firefox' && 'trusted drags go through the Chrome DevTools Protocol' }, async (t) => {
+  const { control } = await setup(t);
+  await control.bringToFront();
+  const { x, y } = await control.$eval('#collections', (el) => {
+    const box = el.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  });
+  const cdp = await control.createCDPSession();
+  const data = { items: [{ mimeType: 'text/uri-list', data: 'https://link.test/' }], dragOperationsMask: 2 };
+  for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, x, y, data });
+  await until(async () => (await collectionsOf(control)).length === 1, 'link saved');
+  assert.deepEqual(titles(await collectionsOf(control)), [['https://link.test/']]);
+});
+
+test('keyboard shortcuts reorder tabs and collections and Move to moves saved tabs', async (t) => {
+  const { control } = await setup(t);
   await seed(
     control,
     'https://a.test/ | A\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n',
@@ -214,13 +241,4 @@ test('keyboard shortcuts reorder tabs and collections and Move to moves saved an
   await until(async () => (await shownTabs(control)).join(',') === 'A', 'B moved to Top');
   assert.deepEqual(titles(await collectionsOf(control)), [['A'], ['C', 'B']]);
 
-  // Use the Move-to menu on an open tab to save it into a new collection.
-  await openPageTab(control, site.url('gamma'));
-  await until(async () => (await openTabLabels(control)).join(',') === 'gamma', 'gamma listed');
-  await control.click('#open-tabs li:nth-child(1) .move');
-  await control.waitForSelector('#move-item-menu:popover-open');
-  await control.click('#move-item-menu button[data-to=""]');
-  await until(async () => (await collectionsOf(control)).length === 3, 'gamma saved to new collection');
-  await until(async () => (await openTabLabels(control)).length === 0, 'gamma closed');
-  assert.deepEqual(titles(await collectionsOf(control)), [['gamma'], ['A'], ['C', 'B']]);
 });

@@ -5,19 +5,21 @@ import {
   restoreCollection,
   restoreCollectionInNewWindow,
   restoreCollectionInPrivateWindow,
-  saveOpenTab,
+  saveInto,
 } from './lib/actions.js';
 import {
   buildTree,
   clickSelection,
   dedupeAll,
   dedupeCollection,
+  droppedLinks,
   deleteCollection,
   deleteFolder,
   deleteTabs,
   exportText,
   flattenFolders,
   folderPath,
+  LINK_DRAG_TYPES,
   limitSelection,
   matchesQuery,
   moveCollection,
@@ -34,9 +36,8 @@ import {
   setLocked,
   setStarred,
   starredFirst,
-  tabsToSave,
 } from './lib/collections.js';
-import { api, getSettings, getTree, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
+import { api, getTree, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
 import { initSyncUi } from './lib/sync-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -46,7 +47,6 @@ const nodeTemplate = $('#node-template').content;
 const moveItemTemplate = $('#move-item-template').content;
 const folderTemplate = $('#folder-template').content;
 const contentTemplate = $('#content-template').content;
-const openTabTemplate = $('#open-tab-template').content;
 const menu = $('#more-menu');
 const moveMenu = $('#move-menu');
 const moveDialog = $('#move-dialog');
@@ -347,28 +347,6 @@ async function refresh() {
   render();
 }
 
-// The tabs open in this window that a save would take, for dragging into a collection.
-async function renderOpenTabs() {
-  const tabs = tabsToSave(await api.tabs.query({ windowId: await windowId() }), api.runtime.getURL(''), (await getSettings()).excludedSites);
-  $('#open-tabs-panel').hidden = !tabs.length;
-  $('#open-tabs').replaceChildren(
-    ...tabs.map((tab) => {
-      const li = openTabTemplate.cloneNode(true).firstElementChild;
-      li.dataset.id = tab.id;
-      const link = li.querySelector('.open');
-      link.href = tab.url;
-      link.textContent = tab.title || tab.url;
-      return li;
-    }),
-  );
-}
-
-// Tab events come in bursts (a page load fires several), so they are batched.
-function scheduleOpenTabs() {
-  clearTimeout(scheduleOpenTabs.timer);
-  scheduleOpenTabs.timer = setTimeout(renderOpenTabs, 100);
-}
-
 function showStatus(text, ms = 4000) {
   $('#status').textContent = text;
   clearTimeout(showStatus.timer);
@@ -395,21 +373,20 @@ async function restoreInPrivateWindow(id) {
 // The collection or folder a control in the main pane belongs to.
 const sectionId = (el) => el.closest('section[data-id]').dataset.id;
 
-// What an item on the page stands for, when it is dragged or moved: a saved tab, a tab open in
-// this window, a collection, or a folder.
+// What an item on the page stands for, when it is dragged or moved: a saved tab, a collection, or
+// a folder. Links dragged in from outside the page are 'outside' items: see outsideItem.
 function dragItemOf(el) {
   const source = el.closest('[data-drag]') ?? (el.matches?.('[role="treeitem"]') ? el.querySelector(':scope > .node[data-drag]') : null);
   if (!source) return null;
   const { drag: kind } = source.dataset;
   if (kind === 'tab') return { kind, tabId: source.dataset.id, collectionId: sectionId(source) };
-  if (kind === 'open-tab') return { kind, tabId: Number(source.dataset.id) };
   return { kind, id: source.closest('[role="treeitem"]').dataset.id };
 }
 
-// Puts a saved or open tab into a collection just before the saved tab `beforeId` (null for the
-// end), or into a new collection when `toId` is null.
+// Puts a saved tab, or the links an outside drag carried, into a collection just before the saved tab
+// `beforeId` (null for the end), or into a new collection when `toId` is null.
 function placeTab(item, toId, beforeId = null) {
-  if (item.kind === 'open-tab') return saveOpenTab(item.tabId, toId, beforeId);
+  if (item.kind === 'outside') return saveDropped(item, toId, beforeId);
   return updateTree(({ collections }) => {
     if (toId) return moveTab(collections, item.collectionId, item.tabId, toId, beforeId);
     const fresh = newCollection([]);
@@ -450,15 +427,16 @@ const halfOf = (el, event) => {
   const { top, height } = el.getBoundingClientRect();
   return event.clientY < top + height / 2 ? 'before' : 'after';
 };
+const isTabLike = (item) => item.kind === 'tab' || item.kind === 'outside';
 const dropTargets = {
   // A saved tab: tabs land before or after it.
   tab: {
-    place: (item, el, event) => (item.kind === 'tab' || item.kind === 'open-tab') && halfOf(el, event),
+    place: (item, el, event) => isTabLike(item) && halfOf(el, event),
     drop: (item, el, place) => placeTab(item, sectionId(el), place === 'before' ? el.dataset.id : nextId(el)),
   },
   // An open collection in the main pane: tabs go in at the end.
   tabs: {
-    place: (item) => (item.kind === 'tab' || item.kind === 'open-tab') && 'into',
+    place: (item) => isTabLike(item) && 'into',
     drop: (item, el) => placeTab(item, el.dataset.id),
   },
   // A collection in the sidebar: tabs go in at the end, collections land before or after it.
@@ -482,7 +460,7 @@ const dropTargets = {
   },
   // Empty space: tabs make a new collection.
   new: {
-    place: (item) => (item.kind === 'tab' || item.kind === 'open-tab') && 'into',
+    place: (item) => isTabLike(item) && 'into',
     drop: (item) => placeTab(item, null),
   },
 };
@@ -491,15 +469,33 @@ const dropTargets = {
 let dragged = null;
 let marked = null;
 
+// A drag of links from outside the page, such as a link on another page or an address-bar URL.
+// Its data can only be read on the drop, so readOutside fills the item in then.
+function outsideItem(event) {
+  const types = event.dataTransfer?.types ?? [];
+  return LINK_DRAG_TYPES.some((type) => types.includes(type)) ? { kind: 'outside' } : null;
+}
+
+// A link's source may allow only 'link', and a drop with an effect the source doesn't allow never fires.
+const outsideEffect = (allowed) => (/copy|all|uninitialized/i.test(allowed) ? 'copy' : 'link');
+
+const readOutside = (item, dataTransfer) => ({ ...item, links: droppedLinks((type) => dataTransfer.getData(type)) });
+
+// Dropped links are saved; nothing closes, since a link needn't be an open tab.
+async function saveDropped({ links }, toId, beforeId) {
+  const saved = links.length ? await saveInto(links, toId, beforeId) : [];
+  if (!saved.length) showStatus('Nothing saved: the drop had only TabStore pages or never-saved sites, or the collection is locked.');
+}
+
 function mark(el, place) {
   if (marked && marked !== el) delete marked.dataset.dropPlace;
   marked = el;
   if (el) el.dataset.dropPlace = place;
 }
 
-function dropTarget(event) {
-  const el = dragged && event.target.closest?.('[data-drop]');
-  const place = el && dropTargets[el.dataset.drop].place(dragged, el, event);
+function dropTarget(event, item) {
+  const el = item && event.target.closest?.('[data-drop]');
+  const place = el && dropTargets[el.dataset.drop].place(item, el, event);
   return place ? { el, place } : null;
 }
 
@@ -516,20 +512,29 @@ document.addEventListener('dragstart', (event) => {
 });
 
 document.addEventListener('dragover', (event) => {
-  const target = dropTarget(event);
+  const item = dragged ?? outsideItem(event);
+  if (item?.kind === 'outside') document.body.dataset.dragging = 'outside';
+  const target = dropTarget(event, item);
   mark(target?.el, target?.place);
   if (!target) return;
   event.preventDefault();
-  event.dataTransfer.dropEffect = 'move';
+  event.dataTransfer.dropEffect = item.kind === 'outside' ? outsideEffect(event.dataTransfer.effectAllowed) : 'move';
 });
 
 document.addEventListener('drop', (event) => {
-  if (!dragged) return;
-  const target = dropTarget(event);
+  let item = dragged ?? outsideItem(event);
+  if (!item) return;
+  const target = dropTarget(event, item);
   // Without this Firefox opens a dropped link.
   event.preventDefault();
-  if (target) dropTargets[target.el.dataset.drop].drop(dragged, target.el, target.place);
+  if (item.kind === 'outside') item = readOutside(item, event.dataTransfer);
+  if (target) dropTargets[target.el.dataset.drop].drop(item, target.el, target.place);
   endDrag();
+});
+
+// An outside drag ends no drag here, so its marks go when it leaves the window.
+document.addEventListener('dragleave', (event) => {
+  if (!dragged && !event.relatedTarget) endDrag();
 });
 
 function endDrag() {
@@ -540,7 +545,7 @@ function endDrag() {
 document.addEventListener('dragend', endDrag);
 
 // The keyboard alternative: Alt+Up and Alt+Down move a saved tab or a collection one place, and
-// "Move to" (the arrow button) moves a saved tab or saves an open tab into any collection.
+// "Move to" (the arrow button) moves a saved tab into any collection.
 document.addEventListener('keydown', (event) => {
   if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
   const item = dragItemOf(event.target);
@@ -971,16 +976,6 @@ menu.addEventListener('click', (event) => {
   menuActions[action](id);
 });
 
-// Clicking an open tab switches to it.
-$('#open-tabs').addEventListener('click', (event) => {
-  const link = event.target.closest('.open');
-  if (!link) return;
-  event.preventDefault();
-  api.tabs.update(Number(link.closest('li').dataset.id), { active: true });
-});
-
-for (const name of ['onCreated', 'onRemoved', 'onUpdated', 'onMoved', 'onAttached', 'onDetached']) api.tabs[name].addListener(scheduleOpenTabs);
-
 // Their position is fixed at opening, so a resize would leave them in the wrong place.
 addEventListener('resize', () => {
   menu.hidePopover();
@@ -991,11 +986,10 @@ addEventListener('resize', () => {
 addEventListener('hashchange', () => select(location.hash.slice(1)));
 
 onStorageChanged(async (changes) => {
-  if ('settings' in changes) scheduleOpenTabs();
   if (touchesTree(changes)) await refresh();
 });
 
-await Promise.all([refresh(), renderOpenTabs()]);
+await refresh();
 reveal(selectedId);
 render();
 await initSyncUi();

@@ -136,11 +136,6 @@ textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
 #new-folder:hover { color: var(--text); }
 /* Grows, so the empty space under the collections takes a drop for a new collection. */
 #collections-zone { flex: 1 0 auto; border-radius: 8px; }
-#open-tabs-panel summary { cursor: pointer; margin: 0 0.5rem 0.4rem; }
-#open-tabs-panel summary h2 { display: inline; margin: 0; }
-#open-tabs { list-style: none; margin: 0; padding: 0; }
-#open-tabs li { display: flex; align-items: center; gap: 0.25rem; padding: 0.15rem 0.5rem; border-radius: 6px; cursor: grab; }
-#open-tabs .open { flex: 1; min-width: 0; color: var(--text); font-size: 0.9em; }
 .move { border: none; background: none; color: var(--muted); padding: 0.1rem; align-self: center; }
 .move:hover { color: var(--text); }
 
@@ -151,7 +146,7 @@ textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
 [data-drop-place="into"] { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .node[data-drop-place="into"] { background: var(--selected); }
 .drop-hint { display: none; align-items: center; gap: 0.4rem; margin: 0.5rem 0; padding: 0.4rem 0.5rem; border: 1px dashed var(--border); border-radius: 6px; color: var(--muted); }
-body:is([data-dragging="tab"], [data-dragging="open-tab"]) .drop-hint { display: flex; }
+body:is([data-dragging="tab"], [data-dragging="outside"]) .drop-hint { display: flex; }
 
 /* The sidebar tree. Each item is indented by its --depth, so the highlight spans the full width. */
 #tree, #tree [role="group"] { list-style: none; margin: 0; padding: 0; }
