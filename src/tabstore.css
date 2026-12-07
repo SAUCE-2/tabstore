@@ -288,6 +288,11 @@ body:is([data-dragging="tab"], [data-dragging="open-tab"]) .drop-hint { display:
 .sync-status { margin: 0.75rem 0 0; font-size: 0.9rem; color: var(--muted); }
 .sync-status:empty { display: none; }
 .sync-status.error { color: var(--danger); }
+.sync-form [hidden] { display: none !important; }
+#encryption-form { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+#encryption-form h3 { font-size: 0.95rem; margin: 0; }
+#encryption-form .sync-status { margin: 0.25rem 0 0.75rem; }
+#encryption-form .field-grid { margin-bottom: 0.75rem; }
 
 .sync-banner {
   grid-area: banner;

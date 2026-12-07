@@ -346,3 +346,132 @@ test('the options page shows sync settings and runs Sync now', async (t) => {
   await options.click('#sync-now');
   await until(async () => /Last synced/.test(await options.$eval('#sync-status', (el) => el.textContent)), 'last synced status');
 });
+
+const enterPassphrase = (page, passphrase, options) =>
+  inExtension(page, async (_, [p, o]) => {
+    const sync = await import('/lib/sync.js');
+    try {
+      return { created: await sync.enterPassphrase(p, o ?? {}) };
+    } catch (error) {
+      return { error: error.message };
+    }
+  }, [passphrase, options]);
+
+test('encrypting an existing folder re-uploads every record sealed, and the other browser needs the passphrase', async (t) => {
+  const s3 = await startS3Mock();
+  const a = await launch();
+  const b = await launch();
+  t.after(async () => {
+    await a.browser.close();
+    await b.browser.close();
+    s3.close();
+  });
+
+  const pageA = await openTabStore(a.browser, a.pageUrl);
+  const pageB = await openTabStore(b.browser, b.pageUrl);
+  await configureSync(pageA, s3.config);
+  await configureSync(pageB, s3.config);
+
+  const col = (id, name) => ({ id, name, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, tabs: [{ id: 't1', url: `https://example.com/${id}`, title: `Secret ${name}` }] });
+  await putCollection(pageA, col('kept', 'Kept'));
+  await putCollection(pageA, col('gone', 'Gone'));
+  assert.equal((await runSync(pageA)).ok, true);
+  await deleteCollection(pageA, 'gone');
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await runSync(pageB)).ok, true);
+  assert.match(s3.objects.get('tabstore/collections/kept.json').body, /Secret Kept/);
+
+  // A paused conflict on A: its bucket copy (B's) is sealed too, without resolving it.
+  await putCollection(pageA, col('conf', 'Conf'));
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await runSync(pageB)).ok, true);
+  await putCollection(pageA, col('conf', 'Conf A'));
+  await putCollection(pageB, col('conf', 'Conf B'));
+  assert.equal((await runSync(pageB)).ok, true);
+  assert.equal((await runSync(pageA)).ok, true);
+  const conflicts = () => inExtension(pageA, async () => (await import('/lib/sync.js')).getSyncConflicts());
+  assert.deepEqual(Object.keys(await conflicts()), ['list:conf']);
+  // B changes the bucket copy again, so the conflict's remembered copy is out of date.
+  await putCollection(pageB, col('conf', 'Conf B again'));
+  assert.equal((await runSync(pageB)).ok, true);
+
+  assert.deepEqual(await enterPassphrase(pageA, 'correct horse'), { created: true });
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.ok(s3.objects.has('tabstore/encryption.json'));
+  for (const [key, { body }] of s3.objects) {
+    if (key.startsWith('tabstore/collections/')) assert.equal(JSON.parse(body).v, 2, `${key} is sealed`);
+    assert.doesNotMatch(body, /Secret|example\.com/, `${key} hides the collection`);
+  }
+  assert.deepEqual(Object.keys(await conflicts()), ['list:conf'], 'the conflict is still paused');
+
+  // B has no key yet: it stops instead of reading or writing, and keeps its own edit.
+  await putCollection(pageB, { ...col('kept', 'Kept'), name: 'Edited on B', updatedAt: 1_700_000_002_000 });
+  const locked = await runSync(pageB);
+  assert.equal(locked.ok, false);
+  assert.match(locked.error, /encrypted\. Enter the passphrase/);
+  assert.doesNotMatch(s3.objects.get('tabstore/collections/kept.json').body, /Edited on B/);
+
+  assert.match((await enterPassphrase(pageB, 'wrong horse')).error, /Wrong passphrase/);
+  assert.deepEqual(await enterPassphrase(pageB, 'correct horse', { untilBrowserCloses: true }), { created: false });
+  assert.equal((await runSync(pageB)).ok, true);
+  assert.doesNotMatch(s3.objects.get('tabstore/collections/kept.json').body, /Edited on B/);
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await getCollections(pageA)).find((c) => c.id === 'kept').name, 'Edited on B');
+  const keyPlace = await inExtension(pageB, async ({ api }) => ({
+    session: Boolean((await api.storage.session.get('syncEncryptionKey')).syncEncryptionKey),
+    local: Boolean((await api.storage.local.get('syncEncryptionKey')).syncEncryptionKey),
+  }));
+  assert.deepEqual(keyPlace, { session: true, local: false });
+
+  // A browser holding a key never falls back to uploading unencrypted.
+  s3.objects.delete('tabstore/encryption.json');
+  await putCollection(pageA, { ...col('kept', 'Kept'), name: 'After the marker went', updatedAt: 1_700_000_003_000 });
+  const missing = await runSync(pageA);
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /encryption settings \(encryption\.json\) are missing/);
+  assert.doesNotMatch(s3.objects.get('tabstore/collections/kept.json').body, /After the marker went/);
+  // Nor once it forgets the key, or after switching to another folder and back.
+  await inExtension(pageA, async () => (await import('/lib/sync.js')).forgetPassphrase());
+  await configureSync(pageA, { ...s3.config, folder: 'other/' });
+  await configureSync(pageA, { ...s3.config, endpoint: `${s3.config.endpoint}/` });
+  assert.match((await runSync(pageA)).error, /encryption settings \(encryption\.json\) are missing/);
+  assert.doesNotMatch(s3.objects.get('tabstore/collections/kept.json').body, /After the marker went/);
+  // A new marker would strand the sealed records, so it isn't made while they are there.
+  assert.match((await enterPassphrase(pageA, 'correct horse')).error, /are missing\. Restore them/);
+  assert.ok(!s3.objects.has('tabstore/encryption.json'));
+});
+
+test('the options page turns encryption on and unlocks it', async (t) => {
+  const s3 = await startS3Mock();
+  const env = await launch();
+  t.after(async () => {
+    await env.browser.close();
+    s3.close();
+  });
+
+  // Saved before Options opens, as reloading never finishes in Firefox over WebDriver BiDi.
+  await configureSync(await openTabStore(env.browser, env.pageUrl), s3.config);
+  const options = await openTabStore(env.browser, env.optionsUrl);
+  const state = () => options.$eval('#encryption-state', (el) => el.textContent);
+  await until(async () => (await state()) === 'Not encrypted', 'not encrypted state');
+
+  await options.type('#encryption-passphrase', 'correct horse');
+  await options.type('#encryption-confirm', 'not the same');
+  await options.click('#encryption-submit');
+  await until(async () => /don’t match/.test(await state()), 'mismatch error');
+  assert.ok(!s3.objects.has('tabstore/encryption.json'));
+
+  await options.$eval('#encryption-confirm', (el) => (el.value = ''));
+  await options.type('#encryption-confirm', 'correct horse');
+  await options.click('#encryption-submit');
+  await until(async () => (await state()) === 'Encrypted', 'encrypted state');
+  assert.ok(s3.objects.has('tabstore/encryption.json'));
+
+  await options.click('#encryption-forget');
+  await until(async () => (await state()) === 'Encrypted, locked', 'locked state');
+  assert.equal(await options.$eval('#encryption-confirm-label', (el) => el.hidden), true);
+  assert.equal(await options.$eval('#encryption-submit', (el) => el.textContent), 'Unlock');
+  await options.type('#encryption-passphrase', 'correct horse');
+  await options.click('#encryption-submit');
+  await until(async () => (await state()) === 'Encrypted', 'unlocked again');
+});

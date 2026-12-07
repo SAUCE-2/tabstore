@@ -20,6 +20,10 @@ test('folderPrefix normalises slashes and empty values', () => {
   assert.equal(folderPrefix('tabstore'), 'tabstore/');
   assert.equal(folderPrefix('/tabstore/'), 'tabstore/');
   assert.equal(folderPrefix('a/b/'), 'a/b/');
+  assert.equal(folderPrefix('./tabstore/'), 'tabstore/');
+  assert.equal(folderPrefix('a/./b/../c'), 'a/c/');
+  assert.equal(folderPrefix('a//b/'), 'a//b/');
+  assert.equal(folderPrefix('../..'), '');
 });
 
 test('remoteKey and localKey round-trip synced keys and ignore unrelated objects', () => {
@@ -105,4 +109,23 @@ test('resolve picks same, remote, local (edit beats delete) or conflict', () => 
   assert.equal(resolve({ localChanged: true, localHash: 'h1', remoteHash: DELETED }), 'local');
   assert.equal(resolve({ localChanged: true, localHash: DELETED, remoteHash: 'h2' }), 'remote');
   assert.equal(resolve({ localChanged: true, localHash: 'h1', remoteHash: 'h2' }), 'conflict');
+  assert.equal(resolve({ localChanged: true, localHash: 'h1', remoteHash: 'h2', syncedHash: 'h0' }), 'conflict');
+  // The bucket copy was rewritten with the contents this browser last synced: not a change.
+  assert.equal(resolve({ localChanged: true, localHash: 'h1', remoteHash: 'h0', syncedHash: 'h0' }), 'local');
+  assert.equal(resolve({ localChanged: true, localHash: DELETED, remoteHash: 'h0', syncedHash: 'h0' }), 'local');
+});
+
+test('plan uploads every record again when the encryption key changes', () => {
+  const state = {
+    'list:a': { etag: 'e1', hash: 'h1' },
+    'list:gone': { etag: 'e2', hash: DELETED },
+    'list:done': { etag: 'e3', hash: 'h3', keyId: 'k1' },
+  };
+  const local = new Map([['list:a', 'h1'], ['list:done', 'h3']]);
+  const remote = new Map([['list:a', 'e1'], ['list:gone', 'e2'], ['list:done', 'e3']]);
+  assert.deepEqual(plan({ local, remote, state }), [{ key: 'list:done', action: 'upload', etag: 'e3' }]);
+  assert.deepEqual(plan({ local, remote, state, keyId: 'k1' }), [
+    { key: 'list:a', action: 'upload', etag: 'e1' },
+    { key: 'list:gone', action: 'delete', etag: 'e2' },
+  ]);
 });

@@ -4,10 +4,10 @@
 
 import { TREE_LOCK, api, collectionKey } from './store.js';
 import { S3Error, endpointOrigin, originPattern, s3Client, sha256 } from './s3.js';
+import { MARKER_NAME, createMarker, markerKeyId, openRecord, sealRecord, unlockMarker } from './encryption.js';
 import {
   DELETED,
   canonicalJson,
-  decodeRecord,
   encodeRecord,
   folderPrefix,
   isSynced,
@@ -21,6 +21,12 @@ export const SYNC_CONFIG_KEY = 'syncConfig';
 const SYNC_STATE_KEY = 'syncState';
 export const SYNC_CONFLICTS_KEY = 'syncConflicts';
 export const SYNC_STATUS_KEY = 'syncStatus';
+// The sync encryption key ({ id, raw }), in storage.local, or in storage.session when it should be
+// forgotten as the browser closes. Never synced.
+const ENCRYPTION_KEY_ITEM = 'syncEncryptionKey';
+// The bucket folders (see targetId) this browser has encrypted or unlocked. It outlives a forgotten
+// key and a change of folder, so a folder whose marker vanishes is never synced unencrypted again.
+const ENCRYPTED_TARGETS_ITEM = 'syncEncryptedTargets';
 const PERIODIC_ALARM = 'tabstore-sync-periodic';
 // One sync pass, or one change to the sync settings, at a time.
 const SYNC_LOCK = 'tabstore-sync';
@@ -66,6 +72,22 @@ export function isConfigured(config) {
   return Boolean(config.endpoint?.trim() && config.bucket?.trim() && config.accessKeyId?.trim() && config.secretAccessKey?.trim());
 }
 
+// One bucket folder, the same however its endpoint and folder are written.
+function targetId({ endpoint, bucket, folder }) {
+  let origin;
+  try {
+    origin = endpointOrigin(endpoint);
+  } catch {
+    origin = endpoint.trim();
+  }
+  return `${origin}/${bucket.trim()}/${folderPrefix(folder)}`;
+}
+
+async function encryptedTargets() {
+  const { [ENCRYPTED_TARGETS_ITEM]: targets } = await api.storage.local.get(ENCRYPTED_TARGETS_ITEM);
+  return targets ?? [];
+}
+
 // Saves sync settings. Changing the target bucket or folder resets the remembered ETags and
 // conflicts so records from different locations are never mixed.
 export async function saveSyncConfig(patch) {
@@ -74,14 +96,12 @@ export async function saveSyncConfig(patch) {
     const next = { ...prev, ...patch };
     const interval = Number(next.intervalMinutes);
     next.intervalMinutes = Number.isFinite(interval) && interval >= 1 ? Math.round(interval) : DEFAULT_SYNC_CONFIG.intervalMinutes;
-    const targetChanged =
-      prev.endpoint.trim() !== next.endpoint.trim() ||
-      prev.bucket.trim() !== next.bucket.trim() ||
-      folderPrefix(prev.folder) !== folderPrefix(next.folder);
+    const targetChanged = targetId(prev) !== targetId(next);
     const writes = { [SYNC_CONFIG_KEY]: next };
     if (targetChanged) {
       writes[SYNC_STATE_KEY] = {};
       writes[SYNC_CONFLICTS_KEY] = {};
+      await forgetKey();
     }
     await api.storage.local.set(writes);
     return next;
@@ -136,16 +156,121 @@ async function formatSyncError(error, config) {
   return error?.message || String(error);
 }
 
+async function getKey() {
+  const { [ENCRYPTION_KEY_ITEM]: session } = await api.storage.session.get(ENCRYPTION_KEY_ITEM);
+  if (session) return { ...session, untilBrowserCloses: true };
+  const { [ENCRYPTION_KEY_ITEM]: local } = await api.storage.local.get(ENCRYPTION_KEY_ITEM);
+  return local ?? null;
+}
+
+async function forgetKey() {
+  await Promise.all([api.storage.session.remove(ENCRYPTION_KEY_ITEM), api.storage.local.remove(ENCRYPTION_KEY_ITEM)]);
+}
+
+async function storeKey({ id, raw }, untilBrowserCloses) {
+  await forgetKey();
+  await (untilBrowserCloses ? api.storage.session : api.storage.local).set({ [ENCRYPTION_KEY_ITEM]: { id, raw } });
+}
+
+const markerName = (config) => folderPrefix(config.folder) + MARKER_NAME;
+
+// The key to seal records with on this pass, or null when the folder isn't encrypted. It never
+// falls back to uploading unencrypted: a folder whose marker vanished while this browser holds a
+// key stops syncing, as does an encrypted folder this browser has no key for.
+async function folderKey(client, objects, config) {
+  const key = await getKey();
+  const expected = (await encryptedTargets()).includes(targetId(config));
+  const name = markerName(config);
+  const marker = objects.some((o) => o.key === name) ? await client.get(name) : null;
+  if (!marker) {
+    if (key || expected) throw new Error(`The bucket folder’s encryption settings (${MARKER_NAME}) are missing. Restore them, or choose another folder.`);
+    return null;
+  }
+  if (!key) throw new Error('The bucket folder is encrypted. Enter the passphrase in Options.');
+  if ((await markerKeyId(marker.body)) !== key.id) throw new Error('The passphrase was changed in another browser. Enter it again in Options.');
+  return key;
+}
+
+// Whether the bucket folder is encrypted, and whether this browser holds its key.
+export async function getEncryptionStatus(config) {
+  const [key, marker] = await Promise.all([getKey(), s3Client(config).get(markerName(config))]);
+  const unlocked = Boolean(key && marker && (await markerKeyId(marker.body)) === key.id);
+  return { encrypted: Boolean(marker), unlocked, untilBrowserCloses: unlocked && Boolean(key.untilBrowserCloses) };
+}
+
+// Encrypts the bucket folder with this passphrase, or unlocks it when it is encrypted already.
+// Resolves to true when it turned encryption on; the next sync re-uploads every record sealed.
+// With enableSync, it also turns sync on for that same folder, so sync never starts on a folder
+// that failed to encrypt. With `expected` (a config), it refuses when the settings now name
+// another folder.
+export async function enterPassphrase(passphrase, { untilBrowserCloses = false, enableSync = false, expected } = {}) {
+  const created = await navigator.locks.request(SYNC_LOCK, async () => {
+    const config = await getSyncConfig();
+    if (expected && targetId(expected) !== targetId(config)) throw new Error('The sync settings changed meanwhile. Try again.');
+    const client = s3Client(config);
+    const name = markerName(config);
+    const unlock = async (marker) => {
+      await storeKey(await unlockMarker(marker.body, passphrase), untilBrowserCloses);
+      return false;
+    };
+    let created;
+    const existing = await client.get(name);
+    if (existing) {
+      created = await unlock(existing);
+    } else {
+      // A new marker gets a new salt, so records sealed under a lost marker could never be opened
+      // again: a folder known to be encrypted that still holds records needs its marker back.
+      const target = targetId(config);
+      if ((await encryptedTargets()).includes(target) && (await client.list(folderPrefix(config.folder))).some((o) => localKey(o.key, config.folder))) {
+        throw new Error(`The bucket folder’s encryption settings (${MARKER_NAME}) are missing. Restore them, or choose another folder.`);
+      }
+      const { body, key } = await createMarker(passphrase);
+      try {
+        await client.put(name, body, null);
+        await storeKey(key, untilBrowserCloses);
+        created = true;
+      } catch (err) {
+        // Another browser encrypted the folder first: this passphrase has to match theirs.
+        if (!(err instanceof S3Error && err.status === 412)) throw err;
+        const theirs = await client.get(name);
+        if (!theirs) throw new Error('The encryption settings in the bucket changed. Try again.', { cause: err });
+        created = await unlock(theirs);
+      }
+    }
+    const targets = await encryptedTargets();
+    const writes = { [ENCRYPTED_TARGETS_ITEM]: targets.includes(targetId(config)) ? targets : [...targets, targetId(config)] };
+    if (enableSync) writes[SYNC_CONFIG_KEY] = { ...config, enabled: true };
+    await api.storage.local.set(writes);
+    return created;
+  });
+  if (enableSync) await schedulePeriodicSync();
+  return created;
+}
+
+// Moves this browser's key between storage.local and storage.session.
+export function setKeyUntilBrowserCloses(untilBrowserCloses) {
+  return navigator.locks.request(SYNC_LOCK, async () => {
+    const key = await getKey();
+    if (key) await storeKey(key, untilBrowserCloses);
+  });
+}
+
+// Forgets this browser's key. Sync stops until the passphrase is entered again.
+export function forgetPassphrase() {
+  return navigator.locks.request(SYNC_LOCK, forgetKey);
+}
+
 async function setStatus(patch) {
   const prev = await getSyncStatus();
   await api.storage.local.set({ [SYNC_STATUS_KEY]: { ...prev, ...patch } });
 }
 
-// A conditional PUT that returns { etag } (the new ETag), or null when another browser wrote first
-// (412), so the pass goes round again.
-async function putUnlessRaced(client, key, record, etag) {
+// A conditional PUT of the record under storage key `name`, sealed when there is a key. Returns
+// { etag } (the new ETag), or null when another browser wrote first (412), so the pass goes round again.
+async function putUnlessRaced(client, rKey, name, record, etag, key) {
+  const body = key ? await sealRecord(key, name, encodeRecord(record)) : encodeRecord(record);
   try {
-    return { etag: await client.put(key, encodeRecord(record), etag) };
+    return { etag: await client.put(rKey, body, etag) };
   } catch (err) {
     if (err instanceof S3Error && err.status === 412) return null;
     throw err;
@@ -171,6 +296,8 @@ export function syncNow(fetchFn) {
           const k = localKey(obj.key, folder);
           if (k) remote.set(k, obj.etag);
         }
+        const key = await folderKey(client, objects, config);
+        const keyId = key?.id ?? null;
 
         const all = await api.storage.local.get(null);
         const state = { ...(all[SYNC_STATE_KEY] ?? {}) };
@@ -183,7 +310,26 @@ export function syncNow(fetchFn) {
           localHashes.set(k, await recordHash(value));
         }
 
-        const steps = plan({ local: localHashes, remote, state, paused: new Set(Object.keys(conflicts)) });
+        // A paused conflict's bucket copy is sealed too, without resolving the conflict. When
+        // another browser has changed that copy since, the current one is sealed instead.
+        for (const conflict of key ? Object.values(conflicts) : []) {
+          const rKey = remoteKey(conflict.key, folder);
+          const etag = remote.get(conflict.key);
+          let current = { record: conflict.remote, keyId: conflict.remoteKeyId ?? null };
+          if (!etag) continue;
+          if (etag !== conflict.remoteEtag) {
+            const fetched = await client.get(rKey);
+            if (!fetched || fetched.etag !== etag) continue;
+            current = await openRecord(key, conflict.key, fetched.body);
+          }
+          if (current.keyId === keyId) continue;
+          const put = await putUnlessRaced(client, rKey, conflict.key, current.record, etag, key);
+          if (!put || etag !== conflict.remoteEtag) continue;
+          conflicts[conflict.key] = { ...conflict, remoteEtag: put.etag, remoteKeyId: keyId };
+          await api.storage.local.set({ [SYNC_CONFLICTS_KEY]: conflicts });
+        }
+
+        const steps = plan({ local: localHashes, remote, state, paused: new Set(Object.keys(conflicts)), keyId });
         let retry = false;
 
         for (const step of steps) {
@@ -192,20 +338,22 @@ export function syncNow(fetchFn) {
             delete state[step.key];
           } else if (step.action === 'upload' || step.action === 'delete') {
             const record = step.action === 'upload' ? localRecords.get(step.key) : null;
-            const put = await putUnlessRaced(client, rKey, record, step.etag);
+            const put = await putUnlessRaced(client, rKey, step.key, record, step.etag, key);
             if (!put) {
               retry = true;
               continue;
             }
-            state[step.key] = { etag: put.etag, hash: step.action === 'upload' ? localHashes.get(step.key) : DELETED };
+            state[step.key] = { etag: put.etag, hash: step.action === 'upload' ? localHashes.get(step.key) : DELETED, keyId };
           } else if (step.action === 'fetch') {
             const fetched = await client.get(rKey);
             if (!fetched) {
               retry = true;
               continue;
             }
-            const remoteRecord = decodeRecord(fetched.body);
+            const { record: remoteRecord, keyId: remoteKeyId } = await openRecord(key, step.key, fetched.body);
             const remoteHash = await recordHash(remoteRecord);
+            // A record sealed under another key, or none, is uploaded again on the next round.
+            if (remoteKeyId !== keyId) retry = true;
 
             // Re-read the local record under the tree lock, which every edit holds, so an edit made
             // while the request was in flight is never overwritten.
@@ -215,12 +363,12 @@ export function syncNow(fetchFn) {
               const currentHash = await recordHash(current);
               const synced = state[step.key];
               const localChanged = synced ? currentHash !== synced.hash : currentHash !== DELETED;
-              const outcome = resolve({ localChanged, localHash: currentHash, remoteHash });
+              const outcome = resolve({ localChanged, localHash: currentHash, remoteHash, syncedHash: synced?.hash });
 
               if (outcome === 'same') {
-                state[step.key] = { etag: fetched.etag, hash: currentHash };
+                state[step.key] = { etag: fetched.etag, hash: currentHash, keyId: remoteKeyId };
               } else if (outcome === 'remote') {
-                state[step.key] = { etag: fetched.etag, hash: remoteHash };
+                state[step.key] = { etag: fetched.etag, hash: remoteHash, keyId: remoteKeyId };
                 if (remoteRecord) {
                   await api.storage.local.set({ [step.key]: remoteRecord, [SYNC_STATE_KEY]: state });
                 } else {
@@ -235,18 +383,19 @@ export function syncNow(fetchFn) {
                   local: current,
                   remote: remoteRecord,
                   remoteEtag: fetched.etag,
+                  remoteKeyId,
                   detectedAt: Date.now(),
                 };
               }
             });
 
             if (uploadLocal) {
-              const put = await putUnlessRaced(client, rKey, uploadLocal.record, fetched.etag);
+              const put = await putUnlessRaced(client, rKey, step.key, uploadLocal.record, fetched.etag, key);
               if (!put) {
                 retry = true;
                 continue;
               }
-              state[step.key] = { etag: put.etag, hash: uploadLocal.hash };
+              state[step.key] = { etag: put.etag, hash: uploadLocal.hash, keyId };
             }
           }
 
@@ -284,12 +433,13 @@ export async function resolveConflict(key, choice, fetchFn) {
       const remoteHash = await recordHash(conflict.remote);
 
       if (choice === 'local') {
-        // Point syncState at the remote ETag with a sentinel hash so the next pass uploads local
-        // conditionally on conflict.remoteEtag (and detects if remote moved again in the meantime).
-        state[key] = { etag: conflict.remoteEtag, hash: 'resolved-local' };
+        // Remember the bucket copy as last synced, so the next pass uploads this browser's copy
+        // conditionally on conflict.remoteEtag, and a bucket copy rewritten with the same contents
+        // meanwhile (re-encrypted) still counts as unchanged.
+        state[key] = { etag: conflict.remoteEtag, hash: remoteHash, keyId: conflict.remoteKeyId ?? null };
       } else if (choice === 'remote') {
         await api.storage.local.set({ [key]: conflict.remote });
-        state[key] = { etag: conflict.remoteEtag, hash: remoteHash };
+        state[key] = { etag: conflict.remoteEtag, hash: remoteHash, keyId: conflict.remoteKeyId ?? null };
       } else if (choice === 'both') {
         const copyId = crypto.randomUUID();
         const copy = {
@@ -299,7 +449,7 @@ export async function resolveConflict(key, choice, fetchFn) {
           updatedAt: Date.now(),
         };
         await api.storage.local.set({ [key]: conflict.remote, [collectionKey(copyId)]: copy });
-        state[key] = { etag: conflict.remoteEtag, hash: remoteHash };
+        state[key] = { etag: conflict.remoteEtag, hash: remoteHash, keyId: conflict.remoteKeyId ?? null };
       } else {
         throw new Error(`Unknown conflict resolution choice: ${choice}`);
       }
