@@ -36,7 +36,10 @@ import {
   addTabs,
   setLocked,
   setStarred,
+  shouldRestoreInNewWindow,
+  singleTabDisposition,
   starredFirst,
+  tabCreateOptions,
   deleteCollection,
 } from '../src/lib/collections.js';
 
@@ -467,4 +470,43 @@ test('starred collections come first in the sidebar, each group keeping its orde
   const [a, b, c, d] = [1, 2, 3, 4].map((now) => newCollection([tab('https://a.test/')], { now, id: ids }));
   const order = starredFirst([a, setStarred(b, true), c, setStarred(d, true)]).map((x) => x.createdAt);
   assert.deepEqual(order, [2, 4, 1, 3]);
+});
+
+test('shouldRestoreInNewWindow respects the default restore target and whether TabStore is alone', () => {
+  assert.equal(shouldRestoreInNewWindow('current', [tab(PAGE), tab('https://a.test/')], PAGE), false);
+  assert.equal(shouldRestoreInNewWindow(undefined, [tab(PAGE), tab('https://a.test/')], PAGE), false);
+  assert.equal(shouldRestoreInNewWindow('new-window', [tab(PAGE)], PAGE), true);
+  assert.equal(shouldRestoreInNewWindow('new-window-unless-only', [tab(PAGE)], PAGE), false);
+  assert.equal(shouldRestoreInNewWindow('new-window-unless-only', [tab(`${PAGE}#col-1`)], PAGE), false);
+  assert.equal(shouldRestoreInNewWindow('new-window-unless-only', [tab(PAGE), tab('https://a.test/')], PAGE), true);
+  assert.equal(shouldRestoreInNewWindow('new-window-unless-only', [tab(PAGE), tab(PAGE)], PAGE), true);
+  assert.equal(shouldRestoreInNewWindow('new-window-unless-only', [tab('https://a.test/')], PAGE), true);
+  assert.equal(shouldRestoreInNewWindow('new-window-unless-only', [], PAGE), true);
+});
+
+test('singleTabDisposition picks foreground only when focusClickedTab is enabled', () => {
+  assert.equal(singleTabDisposition(), 'newBackgroundTab');
+  assert.equal(singleTabDisposition({ focusClickedTab: false }), 'newBackgroundTab');
+  assert.equal(singleTabDisposition({ focusClickedTab: true }), 'newForegroundTab');
+});
+
+test('tabCreateOptions sets discarded and title only for background tabs on Firefox', () => {
+  const saved = { url: 'https://a.test/', title: 'Example' };
+  assert.deepEqual(tabCreateOptions(saved, 7), { windowId: 7, url: 'https://a.test/', active: false });
+  assert.deepEqual(
+    tabCreateOptions(saved, 7, { active: false, discard: true, isFirefox: true }),
+    { windowId: 7, url: 'https://a.test/', active: false, discarded: true, title: 'Example' },
+  );
+  assert.deepEqual(
+    tabCreateOptions({ url: 'https://a.test/', title: '' }, 7, { active: false, discard: true, isFirefox: true }),
+    { windowId: 7, url: 'https://a.test/', active: false, discarded: true },
+  );
+  assert.deepEqual(
+    tabCreateOptions(saved, 7, { active: true, discard: true, isFirefox: true }),
+    { windowId: 7, url: 'https://a.test/', active: true },
+  );
+  assert.deepEqual(
+    tabCreateOptions(saved, 7, { active: false, discard: true, isFirefox: false }),
+    { windowId: 7, url: 'https://a.test/', active: false },
+  );
 });

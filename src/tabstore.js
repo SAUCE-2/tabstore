@@ -3,6 +3,7 @@ import {
   openTabs,
   privateWindowNeedsPermission,
   restoreCollection,
+  restoreCollectionDefault,
   restoreCollectionInNewWindow,
   restoreCollectionInPrivateWindow,
   saveInto,
@@ -35,9 +36,10 @@ import {
   reorderCollection,
   setLocked,
   setStarred,
+  singleTabDisposition,
   starredFirst,
 } from './lib/collections.js';
-import { api, getTree, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
+import { api, getSettings, getTree, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
 import { initSyncUi } from './lib/sync-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -703,7 +705,7 @@ $('#collections').addEventListener('click', async (event) => {
   // The checkbox ticks itself; preventing that would undo the tick paintPicked() makes.
   if (!checkbox) event.preventDefault();
   if (target?.matches('.open') && !toggle && !range) {
-    await openTabs(sectionId(target), new Set([row.dataset.id]), await windowId());
+    await openTabs(sectionId(target), new Set([row.dataset.id]), await windowId(), singleTabDisposition(await getSettings()));
     return;
   }
   pick(clickSelection(picked, shownTabIds(), row.dataset.id, { range, toggle: toggle || checkbox }));
@@ -830,7 +832,7 @@ $('#collections').addEventListener('keydown', (event) => {
 
 $('#search').addEventListener('input', render);
 
-$('#restore').addEventListener('click', async () => restoreCollection(selectedId, await windowId()));
+$('#restore').addEventListener('click', async () => restoreCollectionDefault(selectedId, await windowId()));
 
 $('#dedupe-all').addEventListener('click', () => updateTree(({ collections }) => dedupeAll(collections)));
 

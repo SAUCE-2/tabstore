@@ -26,7 +26,26 @@
 
   <section class="card">
     <h2>Restoring</h2>
-    <label><input id="keep-after-restore" type="checkbox"> Keep collections after restoring</label>
+    <div class="options-stack">
+      <label class="checkbox"><input id="keep-after-restore" type="checkbox"> Keep collections after restoring</label>
+      <label class="checkbox"><input id="discard-restored-tabs" type="checkbox"> Unload restored tabs to save memory</label>
+      <div class="field-grid">
+        <label>Default restore target
+          <select id="restore-target">
+            <option value="current">Current window</option>
+            <option value="new-window">New window</option>
+            <option value="new-window-unless-only">New window unless TabStore is the only tab</option>
+          </select>
+        </label>
+        <label>When clicking a single tab
+          <select id="focus-clicked-tab">
+            <option value="background">Open in background</option>
+            <option value="foreground">Open and switch to it</option>
+          </select>
+        </label>
+      </div>
+      <p id="private-window-hint" class="sync-status" hidden>To restore in a private window, open Add-ons and themes, choose TabStore and set “Run in Private Windows” to Allow.</p>
+    </div>
   </section>
 
   <section class="card">

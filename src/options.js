@@ -1,3 +1,4 @@
+import { privateWindowNeedsPermission } from './lib/actions.js';
 import { exportText, importText } from './lib/collections.js';
 import { endpointOrigin } from './lib/s3.js';
 import { api, getCollections, getSettings, onStorageChanged, putCollections, updateSettings } from './lib/store.js';
@@ -25,6 +26,9 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 
 function renderSettings(settings) {
   $('#keep-after-restore').checked = settings.keepAfterRestore;
+  $('#discard-restored-tabs').checked = settings.discardRestoredTabs;
+  $('#restore-target').value = settings.restoreTarget;
+  $('#focus-clicked-tab').value = settings.focusClickedTab ? 'foreground' : 'background';
   $('#excluded-sites').replaceChildren(
     ...settings.excludedSites.map((site) => {
       const li = document.createElement('li');
@@ -46,6 +50,21 @@ $('#excluded-sites').addEventListener('click', async (event) => {
 $('#keep-after-restore').addEventListener('change', (event) => {
   const keepAfterRestore = event.target.checked;
   updateSettings(() => ({ keepAfterRestore }));
+});
+
+$('#discard-restored-tabs').addEventListener('change', (event) => {
+  const discardRestoredTabs = event.target.checked;
+  updateSettings(() => ({ discardRestoredTabs }));
+});
+
+$('#restore-target').addEventListener('change', (event) => {
+  const restoreTarget = event.target.value;
+  updateSettings(() => ({ restoreTarget }));
+});
+
+$('#focus-clicked-tab').addEventListener('change', (event) => {
+  const focusClickedTab = event.target.value === 'foreground';
+  updateSettings(() => ({ focusClickedTab }));
 });
 
 $('#export').addEventListener('click', async () => {
@@ -260,6 +279,7 @@ $('#open-onboarding').addEventListener('click', () => {
 });
 
 renderSettings(await getSettings());
+$('#private-window-hint').hidden = !(await privateWindowNeedsPermission());
 renderSyncConfig(await getSyncConfig());
 renderSyncStatus(await getSyncStatus(), await getSyncConflicts());
 renderEncryption();

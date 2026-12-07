@@ -1,6 +1,16 @@
 // Everything that touches browser tabs. The background script and the TabStore page both call
 // these, and the browser tests call them directly where a real toolbar click isn't possible.
-import { addTabs, excludeSite, newCollection, removeTabs, siteOf, tabsInScope, tabsToSave } from './collections.js';
+import {
+  addTabs,
+  excludeSite,
+  newCollection,
+  removeTabs,
+  shouldRestoreInNewWindow,
+  siteOf,
+  tabCreateOptions,
+  tabsInScope,
+  tabsToSave,
+} from './collections.js';
 import { api, getCollection, getSettings, putCollections, updateCollection, updateSettings } from './store.js';
 
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
@@ -65,15 +75,64 @@ export async function excludeSiteOf(url) {
   await updateSettings((s) => ({ excludedSites: excludeSite(s.excludedSites, url) }));
 }
 
+// Firefox calls them private windows and Chromium incognito windows. runtime.getBrowserInfo is
+// Firefox only.
+export const isFirefox = Boolean(api.runtime.getBrowserInfo);
+
+// Chromium loses a newly created tab's URL if tabs.discard() runs before its first navigation
+// commits, so wait until the tab has a committed URL (and is still in the background) to discard.
+function discardWhenCommitted(tabId) {
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    api.tabs.onUpdated.removeListener(onUpdated);
+    api.tabs.onRemoved.removeListener(onRemoved);
+  };
+  const tryDiscard = (tab) => {
+    if (done || !tab) return;
+    if (tab.active) return finish();
+    if (!tab.url || tab.url === 'about:blank') return;
+    finish();
+    if (!tab.discarded) api.tabs.discard(tabId).catch(() => {});
+  };
+  const onUpdated = (id, _info, tab) => {
+    if (id === tabId) tryDiscard(tab);
+  };
+  const onRemoved = (id) => {
+    if (id === tabId) finish();
+  };
+  const timer = setTimeout(finish, 15_000);
+  api.tabs.onUpdated.addListener(onUpdated);
+  api.tabs.onRemoved.addListener(onRemoved);
+  api.tabs.get(tabId).then(tryDiscard, finish);
+}
+
+async function createBackgroundTab(tab, windowId, discard) {
+  if (discard && isFirefox) {
+    try {
+      return await api.tabs.create(tabCreateOptions(tab, windowId, { active: false, discard: true, isFirefox: true }));
+    } catch {
+      // Fall back to a normal tab if Firefox refuses to create this URL discarded; a disallowed
+      // URL still fails here and stays in the collection.
+      return api.tabs.create(tabCreateOptions(tab, windowId, { active: false }));
+    }
+  }
+  const created = await api.tabs.create(tabCreateOptions(tab, windowId, { active: false }));
+  if (discard && created?.id != null) discardWhenCommitted(created.id);
+  return created;
+}
+
 // Where a restored tab opens, named after the address bar's onInputEntered dispositions. The
 // TabStore page itself is never replaced: a tab meant for it opens next to it instead.
 const OPEN = {
-  newBackgroundTab: (url, windowId) => api.tabs.create({ windowId, url, active: false }),
-  newForegroundTab: (url, windowId) => api.tabs.create({ windowId, url, active: true }),
-  currentTab: async (url, windowId) => {
+  newBackgroundTab: (tab, windowId, { discard }) => createBackgroundTab(tab, windowId, discard),
+  newForegroundTab: (tab, windowId) => api.tabs.create(tabCreateOptions(tab, windowId, { active: true })),
+  currentTab: async (tab, windowId) => {
     const [current] = await api.tabs.query({ windowId, active: true });
-    if (!current || current.url?.startsWith(pageUrl())) return OPEN.newForegroundTab(url, windowId);
-    return api.tabs.update(current.id, { url });
+    if (!current || current.url?.startsWith(pageUrl())) return OPEN.newForegroundTab(tab, windowId);
+    return api.tabs.update(current.id, { url: tab.url });
   },
 };
 
@@ -81,18 +140,20 @@ const OPEN = {
 // (about:newtab in Firefox, file:, javascript:) is skipped and stays in the collection, so nothing
 // is lost. The tabs that opened leave the collection unless it is locked or "Keep collections after
 // restoring" is on.
-async function restoreTabs(collection, tabs, windowId, where = 'newBackgroundTab') {
+async function restoreTabs(collection, tabs, windowId, where = 'newBackgroundTab', { activateFirst = false } = {}) {
+  const settings = await getSettings();
   const opened = new Set();
   const created = [];
   for (const tab of tabs) {
     try {
-      created.push(await OPEN[where](tab.url, windowId));
+      const target = activateFirst && !created.length ? 'newForegroundTab' : where;
+      created.push(await OPEN[target](tab, windowId, { discard: settings.discardRestoredTabs }));
       opened.add(tab.id);
     } catch {
       // Refused by the browser: leave it in the collection.
     }
   }
-  if (opened.size && !collection.locked && !(await getSettings()).keepAfterRestore) {
+  if (opened.size && !collection.locked && !settings.keepAfterRestore) {
     await updateCollection(collection.id, (c) => removeTabs(c, opened));
   }
   return created;
@@ -103,21 +164,27 @@ export async function restoreCollection(collectionId, windowId) {
   if (collection) await restoreTabs(collection, collection.tabs, windowId);
 }
 
+// Restores a collection using the user's default restore target setting.
+export async function restoreCollectionDefault(collectionId, windowId) {
+  const { restoreTarget } = await getSettings();
+  const windowTabs = restoreTarget === 'new-window-unless-only' ? await api.tabs.query({ windowId }) : [];
+  if (shouldRestoreInNewWindow(restoreTarget, windowTabs, pageUrl())) {
+    return restoreCollectionInNewWindow(collectionId);
+  }
+  return restoreCollection(collectionId, windowId);
+}
+
 // The new window starts with the browser's new tab page, which closes once a tab has restored.
 export async function restoreCollectionInNewWindow(collectionId) {
   const collection = await getCollection(collectionId);
   if (!collection) return;
   const { id, tabs } = await api.windows.create({ focused: true });
   const [start] = tabs ?? (await api.tabs.query({ windowId: id }));
-  const [first] = await restoreTabs(collection, collection.tabs, id);
+  const [first] = await restoreTabs(collection, collection.tabs, id, 'newBackgroundTab', { activateFirst: true });
   if (!first) return;
   await api.tabs.update(first.id, { active: true });
   await api.tabs.remove(start.id);
 }
-
-// Firefox calls them private windows and Chromium incognito windows. runtime.getBrowserInfo is
-// Firefox only.
-export const isFirefox = Boolean(api.runtime.getBrowserInfo);
 
 // Firefox opens a private window for an extension only if the user allowed it to run in private
 // windows. Chromium opens an incognito window for any extension.
