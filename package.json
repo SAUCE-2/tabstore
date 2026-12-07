@@ -1,6 +1,6 @@
 {
   "name": "tabstore",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Save your open tabs into collections with one click and restore them later. Optional sync through your own S3-compatible bucket.",
   "license": "GPL-3.0-or-later",
