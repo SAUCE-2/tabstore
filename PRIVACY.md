@@ -20,9 +20,9 @@ With sync off, TabStore makes no network requests of its own, except when you cl
 
 Sync is optional and off by default. When you turn it on, TabStore uploads your collections to **an S3-compatible bucket that you own and configure** (for example Cloudflare R2, AWS S3, Backblaze B2 or MinIO), and downloads changes from it. It contacts only the endpoint you enter, after your browser asks you to allow it. Nothing is sent to us.
 
-Collections are uploaded as plain JSON: they are **not encrypted** by TabStore, so anyone who can read the bucket can read your saved titles and URLs. Keep the bucket private. Your bucket provider's own privacy policy applies to the bucket and its access logs.
+Collections are uploaded as plain JSON: they are **not encrypted** by TabStore, so anyone who can read the bucket can read your saved titles and URLs. Keep the bucket private, and use an `https://` endpoint for any bucket that isn't on your own machine. Your bucket provider's own privacy policy applies to the bucket and its access logs.
 
-Turning sync off stops all uploads and downloads. TabStore doesn't delete what is already in your bucket; to remove it, turn sync off in every browser that uses the bucket first (otherwise one of them uploads your collections again), then delete it there.
+Turning sync off stops all uploads and downloads. TabStore doesn't delete what is already in your bucket; to remove it, turn sync off in every browser that uses the bucket first (otherwise one of them uploads your collections again), then delete it there, including any older versions if the bucket keeps them.
 
 ## What we don't do
 

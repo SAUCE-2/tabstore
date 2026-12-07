@@ -25,7 +25,7 @@ It describes what the current release does, including optional sync. Keep it, th
 > • Star the collections you use most to keep them at the top of the sidebar. Lock a collection to keep it as it is: restoring it keeps its tabs, and it can't be renamed, changed or deleted until you unlock it.
 > • Export your collections as text and import them again, one "url | title" per line.
 >
-> Optional sync between browsers goes through a bucket you own: Cloudflare R2, AWS S3, Backblaze B2, MinIO or any other S3-compatible storage. It is off by default, and a setup guide walks you through it. Collections are uploaded unencrypted, so keep the bucket private.
+> Optional sync between browsers goes through a bucket you own: Cloudflare R2, AWS S3, MinIO or other S3-compatible storage that supports conditional writes. It is off by default, and a setup guide walks you through it. Collections are uploaded unencrypted, so keep the bucket private.
 >
 > Source code and issue tracker: https://github.com/SAUCE-2/tabstore
 
@@ -93,7 +93,7 @@ Then tick all three certifications:
 - Category: **Tabs**.
 - Licence: GNU General Public License v3.0.
 - Privacy policy: paste the text of `PRIVACY.md` (AMO takes the text, not a URL).
-- Data collection is declared in the manifest as `data_collection_permissions: none`, because nothing is sent to the developer. Check this before the first listed AMO submission: Mozilla's policy may count sync uploads to the user's own bucket as transmission, which would need an optional `browsingActivity` permission asked for before sync starts.
+- Data collection is declared in the manifest as `data_collection_permissions: none`. That no longer fits once sync is on: Mozilla counts any data that leaves the browser, even to the user's own bucket. Before the next AMO submission, declare an optional `browsingActivity` data collection permission and ask for it before sync starts.
 - AMO asks for source code because the release zip is checked against it; the release workflow uploads `source-<tag>.zip` for that.
 
 ## Microsoft Edge Add-ons differences
