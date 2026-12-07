@@ -77,7 +77,8 @@ test('"New folder" makes a folder ready to rename, inside the open folder, and s
   await page.keyboard.type('Work');
   await page.keyboard.press('Enter');
   await until(async () => (await stored(page)).folders[0]?.name === 'Work');
-  assert.deepEqual(await outline(page), [' Work *']);
+  // The sidebar redraws on the storage change, a moment after the write.
+  await until(async () => (await outline(page)).join('|') === ' Work *', 'the sidebar to show the renamed folder');
   assert.equal(await page.$eval('#empty', (el) => el.hidden), true, 'a folder is something to show');
   assert.equal(await page.$eval('#restore', (el) => el.disabled), true, 'a folder has no tabs of its own to restore');
 
