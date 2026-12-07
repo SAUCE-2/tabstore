@@ -532,7 +532,8 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await control.click('#move-selected');
     await control.waitForSelector('#move-menu:popover-open');
     await control.click('#move-menu [data-target=""]');
-    await until(async () => (await collectionsOf(control)).length === 3);
+    // There were three collections before the move as well, so wait for the moved tabs instead.
+    await until(async () => (await collectionsOf(control)).some((c) => c.tabs.map((t) => t.title).join() === 'Avocado,Banana'));
     assert.deepEqual(titles(await collectionsOf(control)).sort(), [['Avocado', 'Banana'], ['Cherry'], ['Elder', 'Apple']].sort(), 'moved into a new collection, and the emptied one is gone');
 
     await clickRow(control, 'Avocado');
