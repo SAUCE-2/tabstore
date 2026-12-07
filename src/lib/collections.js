@@ -68,6 +68,15 @@ export function excludeSite(sites, url) {
   return !site || sites.includes(site) ? sites : [...sites, site].sort();
 }
 
+// How a saved tab's URL is shown on the TabStore page: the full URL, its domain, or hidden.
+// Non-http(s) and malformed URLs fall back to the full URL in domain mode.
+export function formatUrl(url, mode = 'full') {
+  if (mode === 'none') return '';
+  if (mode !== 'domain') return url;
+  const host = siteOf(url);
+  return host ? host.replace(/^www\.(?=.+\.)/, '') : url;
+}
+
 // Which of a window's tabs each "Save ..." menu item takes, relative to the tab it was used on.
 // `tabs` are the window's tabs; a tab with no group has groupId -1 (or none in older browsers).
 const SCOPES = {

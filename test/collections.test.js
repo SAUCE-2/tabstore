@@ -8,6 +8,7 @@ import {
   tabsInScope,
   siteOf,
   excludeSite,
+  formatUrl,
   removeTab,
   renameCollection,
   dedupeCollection,
@@ -89,6 +90,22 @@ test('excluding a site adds its host name once, and ignores URLs with no site', 
   assert.deepEqual(sites, ['a.test', 'b.test']);
   assert.equal(excludeSite(sites, 'https://a.test/y'), sites);
   assert.equal(excludeSite(sites, 'about:blank'), sites);
+});
+test('formatting a URL respects full, domain and none modes, falling back for non-http URLs', () => {
+  assert.equal(formatUrl('https://www.example.com/a/b?c=1#d'), 'https://www.example.com/a/b?c=1#d');
+  assert.equal(formatUrl('https://www.example.com/a/b?c=1#d', 'full'), 'https://www.example.com/a/b?c=1#d');
+  assert.equal(formatUrl('https://www.example.com/a/b?c=1#d', 'domain'), 'example.com');
+  assert.equal(formatUrl('https://WWW.BBC.co.uk/news', 'domain'), 'bbc.co.uk');
+  assert.equal(formatUrl('https://docs.example.com/guide', 'domain'), 'docs.example.com');
+  assert.equal(formatUrl('https://www.test/page', 'domain'), 'www.test', 'a bare www.<tld> host keeps its prefix');
+  assert.equal(formatUrl('http://127.0.0.1:8080/a', 'domain'), '127.0.0.1');
+  assert.equal(formatUrl('file:///home/a.html', 'domain'), 'file:///home/a.html');
+  assert.equal(formatUrl('about:blank', 'domain'), 'about:blank');
+  assert.equal(formatUrl('chrome://extensions', 'domain'), 'chrome://extensions');
+  assert.equal(formatUrl('not a url', 'domain'), 'not a url');
+  assert.equal(formatUrl('https://www.example.com/a', 'none'), '');
+  assert.equal(formatUrl('file:///home/a.html', 'none'), '');
+  assert.equal(formatUrl('https://www.example.com/a', 'unknown'), 'https://www.example.com/a');
 });
 test('each save scope takes the right tabs of the window, in tab order', () => {
   // Five tabs, out of order; tabs 1 and 2 are grouped and selected, tab 2 is the one clicked.
