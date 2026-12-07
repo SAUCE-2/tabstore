@@ -43,11 +43,16 @@ export async function launch() {
   };
 }
 
+const escapeHtml = (text) =>
+  text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 // A local site with one page per path, titled after the path, so saved titles are predictable.
+// The path is escaped before it goes into the page.
 export async function startSite() {
   const server = createServer((req, res) => {
+    const path = escapeHtml(req.url);
     res.setHeader('content-type', 'text/html');
-    res.end(`<!doctype html><title>${req.url.slice(1)}</title><p>${req.url}</p>`);
+    res.end(`<!doctype html><title>${path.slice(1)}</title><p>${path}</p>`);
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
