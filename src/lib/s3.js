@@ -73,7 +73,7 @@ export const originPattern = (endpoint) => {
 };
 
 export function s3Client({ endpoint, region, bucket, accessKeyId, secretAccessKey }, fetchFn = (...args) => fetch(...args)) {
-  const base = `${endpointOrigin(endpoint)}/${encode(bucket)}`;
+  const base = `${endpointOrigin(endpoint)}/${encode(bucket.trim())}`;
 
   async function request(method, key, { query = {}, headers = {}, body = '' } = {}) {
     const url = new URL(`${base}/${encodePath(key)}`);

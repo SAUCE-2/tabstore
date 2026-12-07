@@ -1,6 +1,7 @@
 // Launches Chromium or Firefox with the unpacked extension from src/ through Puppeteer.
 //   TABSTORE_BROWSER=chrome|firefox (default chrome), FIREFOX_PATH=<firefox binary> for a
 //   specific Firefox build (CI uses the minimum version and stable).
+import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
@@ -82,6 +83,15 @@ export async function openTabStore(browser, pageUrl) {
 // The open tabs as the extension sees them. Use it for tabs the extension opens itself: Firefox
 // reports those as about:blank to Puppeteer.
 export const tabsSeenByExtension = (page) => inExtension(page, ({ api }) => api.tabs.query({}));
+
+// Polls `check` until it returns truthy, or fails after ~5 seconds.
+export async function until(check, what = check.toString()) {
+  for (let i = 0; i < 100; i++) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
 
 // Runs code with the extension API (as `api`) and the extension's own modules, from inside a
 // TabStore page. `fn` gets { api, actions, store } plus `arg`.

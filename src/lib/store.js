@@ -43,10 +43,6 @@ export async function putFolders(folders) {
   if (folders.length) await api.storage.local.set(Object.fromEntries(folders.map((f) => [folderKey(f.id), f])));
 }
 
-async function deleteFolders(ids) {
-  if (ids.length) await api.storage.local.remove(ids.map(folderKey));
-}
-
 export async function getCollection(id) {
   return (await api.storage.local.get(collectionKey(id)))[collectionKey(id)];
 }
@@ -81,10 +77,13 @@ export function updateTree(change) {
   return navigator.locks.request(TREE_LOCK, async () => {
     const { collections, folders } = await getTree();
     const { changed = [], deleted = [], changedFolders = [], deletedFolders = [] } = change({ collections, folders });
-    await putFolders(changedFolders);
-    await putCollections(changed);
-    await deleteCollections(deleted);
-    await deleteFolders(deletedFolders);
+    const writes = {
+      ...Object.fromEntries(changedFolders.map((f) => [folderKey(f.id), f])),
+      ...Object.fromEntries(changed.map((c) => [collectionKey(c.id), c])),
+    };
+    const removals = [...deleted.map(collectionKey), ...deletedFolders.map(folderKey)];
+    if (Object.keys(writes).length) await api.storage.local.set(writes);
+    if (removals.length) await api.storage.local.remove(removals);
   });
 }
 

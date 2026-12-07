@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, launch, openTabStore } from './harness.js';
+import { inExtension, launch, openTabStore, until } from './harness.js';
 
 const md5 = (text) => createHash('md5').update(text).digest('hex');
 const escapeXml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -127,14 +127,6 @@ const putCollection = (page, collection) =>
 
 const deleteCollection = (page, id) =>
   inExtension(page, ({ store }, id) => store.deleteCollections([id]), id);
-
-const until = async (check, what = check.toString()) => {
-  for (let i = 0; i < 100; i++) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  assert.fail(`timed out waiting for ${what}`);
-};
 
 test('two browsers sync collections, edits and deletions through S3', async (t) => {
   const s3 = await startS3Mock();

@@ -89,7 +89,7 @@ export function plan({ local, remote, state, paused = new Set(), keyId = null })
     const localChanged = synced ? hash !== synced.hash || (synced.keyId ?? null) !== keyId : hash !== DELETED;
     const remoteChanged = synced ? etag !== synced.etag : etag !== null;
     if (!localChanged && !remoteChanged) continue;
-    if (remoteChanged && etag) steps.push({ key, action: 'fetch', etag, localChanged });
+    if (remoteChanged && etag) steps.push({ key, action: 'fetch', etag });
     else if (hash === DELETED) steps.push(etag ? { key, action: 'delete', etag } : { key, action: 'forget' });
     // Here the bucket is unchanged, or its object vanished (someone emptied the folder): upload.
     else steps.push({ key, action: 'upload', etag });

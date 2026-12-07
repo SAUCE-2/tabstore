@@ -137,10 +137,22 @@ async function hasEndpointPermission(endpoint) {
 
 // Call straight from a click handler with no await before it: Firefox rejects permissions.request()
 // once an awaited promise has ended the user input handler. An existing grant resolves without a prompt.
-export async function requestEndpointPermission(endpoint) {
-  const pattern = originPattern(endpoint);
-  if (!api.permissions) return true;
-  return api.permissions.request({ origins: [pattern] });
+export async function prepareSyncEndpoint(config) {
+  if (!isConfigured(config)) {
+    return { ok: false, error: 'Enter an endpoint, bucket, access key ID and secret access key.' };
+  }
+  let origin;
+  let pattern;
+  try {
+    origin = endpointOrigin(config.endpoint);
+    pattern = originPattern(config.endpoint);
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+  if (api.permissions && !(await api.permissions.request({ origins: [pattern] }))) {
+    return { ok: false, error: `Permission for ${origin} was not granted.` };
+  }
+  return { ok: true };
 }
 
 export async function testSyncConnection(config) {
@@ -151,7 +163,13 @@ export async function testSyncConnection(config) {
 
 async function formatSyncError(error, config) {
   if (error instanceof TypeError && !(await hasEndpointPermission(config.endpoint))) {
-    return `Permission for ${endpointOrigin(config.endpoint)} is missing. Open Options and save your sync settings to grant it.`;
+    let origin = config.endpoint;
+    try {
+      origin = endpointOrigin(config.endpoint);
+    } catch {
+      // Keep the raw endpoint string if it cannot be parsed.
+    }
+    return `Permission for ${origin} is missing. Open Options and save your sync settings to grant it.`;
   }
   return error?.message || String(error);
 }
@@ -278,150 +296,161 @@ async function putUnlessRaced(client, rKey, name, record, etag, key) {
 }
 
 // Runs one full two-way sync pass (retrying up to MAX_RETRIES times on 412 races).
-export function syncNow(fetchFn) {
-  return navigator.locks.request(SYNC_LOCK, async () => {
-    const config = await getSyncConfig();
-    if (!config.enabled || !isConfigured(config)) return { skipped: true };
+// Caller must hold SYNC_LOCK.
+async function runSyncPass(fetchFn) {
+  const config = await getSyncConfig();
+  if (!config.enabled || !isConfigured(config)) return { skipped: true };
 
-    await setStatus({ state: 'syncing', error: null });
-    const client = s3Client(config, fetchFn);
-    const folder = config.folder;
-    const prefix = folderPrefix(folder);
+  await setStatus({ state: 'syncing', error: null });
+  const client = s3Client(config, fetchFn);
+  const folder = config.folder;
+  const prefix = folderPrefix(folder);
 
-    try {
-      for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-        const objects = await client.list(prefix);
-        const remote = new Map();
-        for (const obj of objects) {
-          const k = localKey(obj.key, folder);
-          if (k) remote.set(k, obj.etag);
+  try {
+    let retry = false;
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      retry = false;
+      const objects = await client.list(prefix);
+      const remote = new Map();
+      for (const obj of objects) {
+        const k = localKey(obj.key, folder);
+        if (k) remote.set(k, obj.etag);
+      }
+      const key = await folderKey(client, objects, config);
+      const keyId = key?.id ?? null;
+
+      const all = await api.storage.local.get(null);
+      const state = { ...(all[SYNC_STATE_KEY] ?? {}) };
+      const conflicts = { ...(all[SYNC_CONFLICTS_KEY] ?? {}) };
+      const localRecords = new Map();
+      const localHashes = new Map();
+      for (const [k, value] of Object.entries(all)) {
+        if (!isSynced(k)) continue;
+        localRecords.set(k, value);
+        localHashes.set(k, await recordHash(value));
+      }
+
+      // A paused conflict's bucket copy is sealed too, without resolving the conflict. When
+      // another browser has changed that copy since, the current one is sealed instead.
+      for (const conflict of key ? Object.values(conflicts) : []) {
+        const rKey = remoteKey(conflict.key, folder);
+        const etag = remote.get(conflict.key);
+        let current = { record: conflict.remote, keyId: conflict.remoteKeyId ?? null };
+        if (!etag) continue;
+        if (etag !== conflict.remoteEtag) {
+          const fetched = await client.get(rKey);
+          if (!fetched || fetched.etag !== etag) continue;
+          current = await openRecord(key, conflict.key, fetched.body);
         }
-        const key = await folderKey(client, objects, config);
-        const keyId = key?.id ?? null;
+        if (current.keyId === keyId) continue;
+        const put = await putUnlessRaced(client, rKey, conflict.key, current.record, etag, key);
+        if (!put || etag !== conflict.remoteEtag) continue;
+        conflicts[conflict.key] = { ...conflict, remoteEtag: put.etag, remoteKeyId: keyId };
+        await api.storage.local.set({ [SYNC_CONFLICTS_KEY]: conflicts });
+      }
 
-        const all = await api.storage.local.get(null);
-        const state = { ...(all[SYNC_STATE_KEY] ?? {}) };
-        const conflicts = { ...(all[SYNC_CONFLICTS_KEY] ?? {}) };
-        const localRecords = new Map();
-        const localHashes = new Map();
-        for (const [k, value] of Object.entries(all)) {
-          if (!isSynced(k)) continue;
-          localRecords.set(k, value);
-          localHashes.set(k, await recordHash(value));
-        }
+      const steps = plan({ local: localHashes, remote, state, paused: new Set(Object.keys(conflicts)), keyId });
 
-        // A paused conflict's bucket copy is sealed too, without resolving the conflict. When
-        // another browser has changed that copy since, the current one is sealed instead.
-        for (const conflict of key ? Object.values(conflicts) : []) {
-          const rKey = remoteKey(conflict.key, folder);
-          const etag = remote.get(conflict.key);
-          let current = { record: conflict.remote, keyId: conflict.remoteKeyId ?? null };
-          if (!etag) continue;
-          if (etag !== conflict.remoteEtag) {
-            const fetched = await client.get(rKey);
-            if (!fetched || fetched.etag !== etag) continue;
-            current = await openRecord(key, conflict.key, fetched.body);
+      for (const step of steps) {
+        const rKey = remoteKey(step.key, folder);
+        let statePersisted = false;
+
+        if (step.action === 'forget') {
+          delete state[step.key];
+        } else if (step.action === 'upload' || step.action === 'delete') {
+          const record = step.action === 'upload' ? localRecords.get(step.key) : null;
+          const put = await putUnlessRaced(client, rKey, step.key, record, step.etag, key);
+          if (!put) {
+            retry = true;
+            continue;
           }
-          if (current.keyId === keyId) continue;
-          const put = await putUnlessRaced(client, rKey, conflict.key, current.record, etag, key);
-          if (!put || etag !== conflict.remoteEtag) continue;
-          conflicts[conflict.key] = { ...conflict, remoteEtag: put.etag, remoteKeyId: keyId };
-          await api.storage.local.set({ [SYNC_CONFLICTS_KEY]: conflicts });
-        }
+          state[step.key] = { etag: put.etag, hash: step.action === 'upload' ? localHashes.get(step.key) : DELETED, keyId };
+        } else if (step.action === 'fetch') {
+          const fetched = await client.get(rKey);
+          if (!fetched) {
+            retry = true;
+            continue;
+          }
+          const { record: remoteRecord, keyId: remoteKeyId } = await openRecord(key, step.key, fetched.body);
+          const remoteHash = await recordHash(remoteRecord);
+          // A record sealed under another key, or none, is uploaded again on the next round.
+          if (remoteKeyId !== keyId) retry = true;
 
-        const steps = plan({ local: localHashes, remote, state, paused: new Set(Object.keys(conflicts)), keyId });
-        let retry = false;
+          // Re-read the local record under the tree lock, which every edit holds, so an edit made
+          // while the request was in flight is never overwritten.
+          let uploadLocal = null;
+          await navigator.locks.request(TREE_LOCK, async () => {
+            const current = (await api.storage.local.get(step.key))[step.key] ?? null;
+            const currentHash = await recordHash(current);
+            const synced = state[step.key];
+            const localChanged = synced ? currentHash !== synced.hash : currentHash !== DELETED;
+            const outcome = resolve({ localChanged, localHash: currentHash, remoteHash, syncedHash: synced?.hash });
 
-        for (const step of steps) {
-          const rKey = remoteKey(step.key, folder);
-          if (step.action === 'forget') {
-            delete state[step.key];
-          } else if (step.action === 'upload' || step.action === 'delete') {
-            const record = step.action === 'upload' ? localRecords.get(step.key) : null;
-            const put = await putUnlessRaced(client, rKey, step.key, record, step.etag, key);
+            if (outcome === 'same') {
+              state[step.key] = { etag: fetched.etag, hash: currentHash, keyId: remoteKeyId };
+            } else if (outcome === 'remote') {
+              state[step.key] = { etag: fetched.etag, hash: remoteHash, keyId: remoteKeyId };
+              if (remoteRecord) {
+                await api.storage.local.set({ [step.key]: remoteRecord, [SYNC_STATE_KEY]: state });
+              } else {
+                await api.storage.local.set({ [SYNC_STATE_KEY]: state });
+                await api.storage.local.remove(step.key);
+              }
+              statePersisted = true;
+            } else if (outcome === 'local') {
+              uploadLocal = { record: current, hash: currentHash };
+            } else if (outcome === 'conflict') {
+              conflicts[step.key] = {
+                key: step.key,
+                local: current,
+                remote: remoteRecord,
+                remoteEtag: fetched.etag,
+                remoteKeyId,
+                detectedAt: Date.now(),
+              };
+            }
+          });
+
+          if (uploadLocal) {
+            const put = await putUnlessRaced(client, rKey, step.key, uploadLocal.record, fetched.etag, key);
             if (!put) {
               retry = true;
               continue;
             }
-            state[step.key] = { etag: put.etag, hash: step.action === 'upload' ? localHashes.get(step.key) : DELETED, keyId };
-          } else if (step.action === 'fetch') {
-            const fetched = await client.get(rKey);
-            if (!fetched) {
-              retry = true;
-              continue;
-            }
-            const { record: remoteRecord, keyId: remoteKeyId } = await openRecord(key, step.key, fetched.body);
-            const remoteHash = await recordHash(remoteRecord);
-            // A record sealed under another key, or none, is uploaded again on the next round.
-            if (remoteKeyId !== keyId) retry = true;
-
-            // Re-read the local record under the tree lock, which every edit holds, so an edit made
-            // while the request was in flight is never overwritten.
-            let uploadLocal = null;
-            await navigator.locks.request(TREE_LOCK, async () => {
-              const current = (await api.storage.local.get(step.key))[step.key] ?? null;
-              const currentHash = await recordHash(current);
-              const synced = state[step.key];
-              const localChanged = synced ? currentHash !== synced.hash : currentHash !== DELETED;
-              const outcome = resolve({ localChanged, localHash: currentHash, remoteHash, syncedHash: synced?.hash });
-
-              if (outcome === 'same') {
-                state[step.key] = { etag: fetched.etag, hash: currentHash, keyId: remoteKeyId };
-              } else if (outcome === 'remote') {
-                state[step.key] = { etag: fetched.etag, hash: remoteHash, keyId: remoteKeyId };
-                if (remoteRecord) {
-                  await api.storage.local.set({ [step.key]: remoteRecord, [SYNC_STATE_KEY]: state });
-                } else {
-                  await api.storage.local.set({ [SYNC_STATE_KEY]: state });
-                  await api.storage.local.remove(step.key);
-                }
-              } else if (outcome === 'local') {
-                uploadLocal = { record: current, hash: currentHash };
-              } else if (outcome === 'conflict') {
-                conflicts[step.key] = {
-                  key: step.key,
-                  local: current,
-                  remote: remoteRecord,
-                  remoteEtag: fetched.etag,
-                  remoteKeyId,
-                  detectedAt: Date.now(),
-                };
-              }
-            });
-
-            if (uploadLocal) {
-              const put = await putUnlessRaced(client, rKey, step.key, uploadLocal.record, fetched.etag, key);
-              if (!put) {
-                retry = true;
-                continue;
-              }
-              state[step.key] = { etag: put.etag, hash: uploadLocal.hash, keyId };
-            }
+            state[step.key] = { etag: put.etag, hash: uploadLocal.hash, keyId };
           }
-
-          await api.storage.local.set({ [SYNC_STATE_KEY]: state, [SYNC_CONFLICTS_KEY]: conflicts });
         }
 
-        if (!retry) break;
+        if (!statePersisted) {
+          await api.storage.local.set({ [SYNC_STATE_KEY]: state, [SYNC_CONFLICTS_KEY]: conflicts });
+        }
       }
 
-      const lastSyncAt = Date.now();
-      await setStatus({ state: 'idle', lastSyncAt, error: null });
-      return { ok: true, lastSyncAt };
-    } catch (error) {
-      const message = await formatSyncError(error, config);
-      await setStatus({ state: 'error', error: message });
-      return { ok: false, error: message };
+      if (!retry) break;
     }
-  });
+
+    if (retry) throw new Error('Sync conflicted with another browser repeatedly. Try again.');
+
+    const lastSyncAt = Date.now();
+    await setStatus({ state: 'idle', lastSyncAt, error: null });
+    return { ok: true, lastSyncAt };
+  } catch (error) {
+    const message = await formatSyncError(error, config);
+    await setStatus({ state: 'error', error: message });
+    return { ok: false, error: message };
+  }
+}
+
+export function syncNow(fetchFn) {
+  return navigator.locks.request(SYNC_LOCK, () => runSyncPass(fetchFn));
 }
 
 // Resolves a paused conflict:
 //   'local'  — keep this browser's copy and upload it over the bucket's copy
 //   'remote' — replace this browser's copy with the bucket's copy
 //   'both'   — accept the bucket's copy and save this browser's copy as a new collection
-export async function resolveConflict(key, choice, fetchFn) {
-  await navigator.locks.request(SYNC_LOCK, async () => {
+export function resolveConflict(key, choice, fetchFn) {
+  return navigator.locks.request(SYNC_LOCK, async () => {
     await navigator.locks.request(TREE_LOCK, async () => {
       const stored = await api.storage.local.get([SYNC_STATE_KEY, SYNC_CONFLICTS_KEY, key]);
       const state = { ...(stored[SYNC_STATE_KEY] ?? {}) };
@@ -431,35 +460,38 @@ export async function resolveConflict(key, choice, fetchFn) {
 
       const currentLocal = stored[key] ?? conflict.local;
       const remoteHash = await recordHash(conflict.remote);
+      const writes = {};
 
       if (choice === 'local') {
-        // Remember the bucket copy as last synced, so the next pass uploads this browser's copy
+        // Remember the bucket copy as last synced, so the sync pass uploads this browser's copy
         // conditionally on conflict.remoteEtag, and a bucket copy rewritten with the same contents
         // meanwhile (re-encrypted) still counts as unchanged.
         state[key] = { etag: conflict.remoteEtag, hash: remoteHash, keyId: conflict.remoteKeyId ?? null };
       } else if (choice === 'remote') {
-        await api.storage.local.set({ [key]: conflict.remote });
+        writes[key] = conflict.remote;
         state[key] = { etag: conflict.remoteEtag, hash: remoteHash, keyId: conflict.remoteKeyId ?? null };
       } else if (choice === 'both') {
         const copyId = crypto.randomUUID();
-        const copy = {
+        writes[key] = conflict.remote;
+        writes[collectionKey(copyId)] = {
           ...currentLocal,
           id: copyId,
           name: currentLocal.name ? `${currentLocal.name} (copy)` : 'Conflict copy',
           updatedAt: Date.now(),
         };
-        await api.storage.local.set({ [key]: conflict.remote, [collectionKey(copyId)]: copy });
         state[key] = { etag: conflict.remoteEtag, hash: remoteHash, keyId: conflict.remoteKeyId ?? null };
       } else {
         throw new Error(`Unknown conflict resolution choice: ${choice}`);
       }
 
       delete conflicts[key];
-      await api.storage.local.set({ [SYNC_STATE_KEY]: state, [SYNC_CONFLICTS_KEY]: conflicts });
+      writes[SYNC_STATE_KEY] = state;
+      writes[SYNC_CONFLICTS_KEY] = conflicts;
+      await api.storage.local.set(writes);
     });
-  });
 
-  return syncNow(fetchFn);
+    return runSyncPass(fetchFn);
+  });
 }
 
 // Returns true if any changed synced key differs from what was last synced, so remote writes

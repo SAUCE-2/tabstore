@@ -2,7 +2,7 @@
 // Each test starts its own browser, so no state leaks between tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, kind, launch, openTabStore, startSite } from './harness.js';
+import { inExtension, kind, launch, openTabStore, startSite, until } from './harness.js';
 
 async function setup(t) {
   const env = await launch();
@@ -24,14 +24,6 @@ const titles = (collections) => collections.map((c) => c.tabs.map((x) => x.title
 const treeLabels = (page) => page.$$eval('#tree .node .label', (els) => els.map((el) => el.textContent));
 const shownTabs = (page) => page.$$eval('.collection .tabs .open', (els) => els.map((el) => el.textContent));
 const openUrls = (page) => inExtension(page, async ({ api }) => (await api.tabs.query({ currentWindow: true })).map((t) => t.url));
-
-const until = async (check, what = check.toString()) => {
-  for (let i = 0; i < 100; i++) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  assert.fail(`timed out waiting for ${what}`);
-};
 
 // Opens a tab in the same window as `page` and waits until its title has loaded.
 function openPageTab(page, url) {

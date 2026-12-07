@@ -1,15 +1,7 @@
 // First-install onboarding flow in a real browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, launch, openTabStore, tabsSeenByExtension } from './harness.js';
-
-const until = async (check, what = check.toString()) => {
-  for (let i = 0; i < 100; i++) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  assert.fail(`timed out waiting for ${what}`);
-};
+import { inExtension, launch, openTabStore, tabsSeenByExtension, until } from './harness.js';
 
 test('fresh install opens the onboarding page automatically', async (t) => {
   const { browser, optionsUrl, onboardingUrl } = await launch();

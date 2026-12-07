@@ -2,7 +2,7 @@
 // with its keyboard use. Each test starts its own browser, so no state leaks between tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, launch, openTabStore } from './harness.js';
+import { inExtension, launch, openTabStore, until } from './harness.js';
 
 async function setup(t) {
   const env = await launch();
@@ -11,14 +11,6 @@ async function setup(t) {
   for (const other of await env.browser.pages()) if (other !== page) await other.close();
   return { ...env, page };
 }
-
-const until = async (check, what = check.toString()) => {
-  for (let i = 0; i < 100; i++) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  assert.fail(`timed out waiting for ${what}`);
-};
 
 // Collections from import text, put straight into storage, optionally inside a folder.
 const seed = (page, text, folderId) =>

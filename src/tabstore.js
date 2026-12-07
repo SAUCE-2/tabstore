@@ -79,6 +79,7 @@ if (params.has('search')) {
 
 const selected = () => collections.find((c) => c.id === selectedId) ?? folders.find((f) => f.id === selectedId);
 const isFolder = (id) => folders.some((f) => f.id === id);
+const isLocked = (id) => Boolean(collections.find((c) => c.id === id)?.locked);
 const folderOfSelected = () => {
   if (isFolder(selectedId)) return selectedId;
   const folderId = selected()?.folderId;
@@ -186,7 +187,11 @@ function collectionSection(collection, tabs) {
       link.textContent = tab.title || tab.url;
       li.querySelector('.pick').setAttribute('aria-label', `Select ${link.textContent}`);
       li.querySelector('.url').textContent = tab.url;
-      if (collection.locked) li.querySelector('.remove').remove();
+      if (collection.locked) {
+        li.draggable = false;
+        li.querySelector('.move').remove();
+        li.querySelector('.remove').remove();
+      }
       return li;
     }),
   );
@@ -343,10 +348,14 @@ function render() {
   }
 }
 
-async function refresh() {
+async function loadTree() {
   ({ collections, folders } = await getTree());
   collections = starredFirst(collections);
   tree = buildTree(folders, collections);
+}
+
+async function refresh() {
+  await loadTree();
   render();
 }
 
@@ -420,7 +429,7 @@ function placeFolder(id, parentId) {
 }
 
 // Items are placed before an id, so "after" means before the next item in the list, or at the end.
-const idOf = (li) => (li ? (li.dataset.id ?? li.querySelector('[data-id]')?.dataset.id ?? null) : null);
+const idOf = (li) => li?.dataset.id ?? null;
 const nextId = (el) => idOf(el.closest('li').nextElementSibling);
 const treeItemId = (el) => el.closest('[role="treeitem"]').dataset.id;
 
@@ -434,17 +443,18 @@ const isTabLike = (item) => item.kind === 'tab' || item.kind === 'outside';
 const dropTargets = {
   // A saved tab: tabs land before or after it.
   tab: {
-    place: (item, el, event) => isTabLike(item) && halfOf(el, event),
+    place: (item, el, event) => isTabLike(item) && !isLocked(sectionId(el)) && halfOf(el, event),
     drop: (item, el, place) => placeTab(item, sectionId(el), place === 'before' ? el.dataset.id : nextId(el)),
   },
   // An open collection in the main pane: tabs go in at the end.
   tabs: {
-    place: (item) => isTabLike(item) && 'into',
+    place: (item, el) => isTabLike(item) && !isLocked(el.dataset.id) && 'into',
     drop: (item, el) => placeTab(item, el.dataset.id),
   },
   // A collection in the sidebar: tabs go in at the end, collections land before or after it.
   collection: {
-    place: (item, el, event) => (item.kind === 'collection' ? halfOf(el, event) : item.kind !== 'folder' && 'into'),
+    place: (item, el, event) =>
+      item.kind === 'collection' ? halfOf(el, event) : item.kind !== 'folder' && !isLocked(treeItemId(el)) && 'into',
     drop: (item, el, place) => {
       const targetId = treeItemId(el);
       if (item.kind !== 'collection') return placeTab(item, targetId);
@@ -553,6 +563,7 @@ document.addEventListener('keydown', (event) => {
   if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
   const item = dragItemOf(event.target);
   if (!item || (item.kind !== 'tab' && item.kind !== 'collection') || !event.target.matches('.open, [role="treeitem"]')) return;
+  if (item.kind === 'tab' && isLocked(item.collectionId)) return;
   event.preventDefault();
   const li = event.target.closest('li');
   const neighbour = event.key === 'ArrowUp' ? li.previousElementSibling : li.nextElementSibling;
@@ -561,6 +572,13 @@ document.addEventListener('keydown', (event) => {
   if (item.kind === 'tab') placeTab(item, item.collectionId, beforeId);
   else placeCollection(item.id, beforeId);
 });
+
+function moveChoice(text, icon) {
+  const button = moveItemTemplate.cloneNode(true).firstElementChild;
+  button.querySelector('use').setAttribute('href', `#${icon}`);
+  button.querySelector('.label').textContent = text;
+  return button;
+}
 
 let moving = null;
 let moveButton = null;
@@ -574,31 +592,27 @@ document.addEventListener('click', (event) => {
 
 moveItemMenu.addEventListener('beforetoggle', (event) => {
   if (event.newState !== 'open' || !moving) return;
-  const choice = (id, text, icon) => {
-    const button = moveItemTemplate.cloneNode(true).firstElementChild;
-    button.dataset.to = id;
-    button.querySelector('use').setAttribute('href', `#${icon}`);
-    button.querySelector('.label').textContent = text;
-    return button;
-  };
+  const fresh = moveChoice('New collection', 'i-plus');
+  fresh.dataset.to = '';
   moveItemMenu.replaceChildren(
-    ...collections.filter((c) => c.id !== moving.collectionId).map((c) => choice(c.id, label(c), 'i-move')),
-    choice('', 'New collection', 'i-plus'),
+    ...collections
+      .filter((c) => c.id !== moving.collectionId)
+      .map((c) => {
+        const button = moveChoice(label(c), c.locked ? 'i-lock' : 'i-move');
+        button.dataset.to = c.id;
+        button.disabled = Boolean(c.locked);
+        return button;
+      }),
+    fresh,
   );
-  // Under the button, or above it when the button is near the bottom of the window.
-  const box = moveButton.getBoundingClientRect();
-  const below = innerHeight - box.bottom > 200;
-  moveItemMenu.style.top = below ? `${box.bottom + 4}px` : 'auto';
-  moveItemMenu.style.bottom = below ? 'auto' : `${innerHeight - box.top + 4}px`;
-  moveItemMenu.style.maxHeight = `${(below ? innerHeight - box.bottom : box.top) - 12}px`;
-  moveItemMenu.style.left = `${Math.max(8, Math.min(box.left, innerWidth - 240))}px`;
+  placePopover(moveItemMenu, moveButton, { align: 'left' });
 });
 
 moveItemMenu.addEventListener('click', (event) => {
-  const to = event.target.closest('[data-to]')?.dataset.to;
-  if (to === undefined || !moving) return;
+  const button = event.target.closest('button[data-to]');
+  if (!button || button.disabled || !moving) return;
   moveItemMenu.hidePopover();
-  placeTab(moving, to || null);
+  placeTab(moving, button.dataset.to || null);
 });
 
 // Opening an item from the sidebar or a folder ends a search.
@@ -678,7 +692,7 @@ $('#tree').addEventListener('focusin', (event) => {
 $('#new-folder').addEventListener('click', async () => {
   const folder = newFolder('New folder', folderOfSelected());
   await updateTree(() => ({ changedFolders: [folder] }));
-  await refresh();
+  await loadTree();
   select(folder.id);
   const input = $(`#collections .folder[data-id="${folder.id}"] .name`);
   input.focus();
@@ -773,17 +787,11 @@ $('#delete-selected').addEventListener('click', async () => {
 // Lists "New collection" and every collection. One that already holds every picked tab is disabled.
 moveMenu.addEventListener('beforetoggle', (event) => {
   if (event.newState !== 'open') return;
-  placeUnder(moveMenu, $('#move-selected'));
-  const item = (text, icon) => {
-    const button = moveItemTemplate.cloneNode(true).firstElementChild;
-    button.querySelector('use').setAttribute('href', `#${icon}`);
-    button.querySelector('.label').textContent = text;
-    return button;
-  };
-  const fresh = item('New collection', 'i-plus');
+  placePopover(moveMenu, $('#move-selected'));
+  const fresh = moveChoice('New collection', 'i-plus');
   fresh.dataset.target = '';
   const targets = collections.map((c) => {
-    const button = item(label(c), c.locked ? 'i-lock' : 'i-move');
+    const button = moveChoice(label(c), c.locked ? 'i-lock' : 'i-move');
     button.dataset.target = c.id;
     button.disabled = Boolean(c.locked) || [...picked.selected].every((id) => c.tabs.some((t) => t.id === id));
     return button;
@@ -845,18 +853,21 @@ $('#dedupe-all').addEventListener('click', () => updateTree(({ collections }) =>
 
 $('#options').addEventListener('click', () => api.runtime.openOptionsPage());
 
-// Menus are popovers in the top layer, so each is placed under its button by hand.
-function placeUnder(popover, button) {
+// Menus are popovers in the top layer, so each is placed by hand: under its button, or above it
+// when the button is near the bottom of the window.
+function placePopover(popover, button, { align = 'right' } = {}) {
   const box = button.getBoundingClientRect();
-  popover.style.top = `${box.bottom + 4}px`;
-  popover.style.maxHeight = `${innerHeight - box.bottom - 12}px`;
-  // Align right edges unless that would push a narrow-screen menu off the left edge.
-  if (box.right >= Math.min(innerWidth - 8, 240)) {
+  const below = innerHeight - box.bottom > 200 || box.top < innerHeight - box.bottom;
+  popover.style.top = below ? `${box.bottom + 4}px` : 'auto';
+  popover.style.bottom = below ? 'auto' : `${innerHeight - box.top + 4}px`;
+  popover.style.maxHeight = `${(below ? innerHeight - box.bottom : box.top) - 12}px`;
+  // Align right edges for toolbar menus unless that would push a narrow-screen menu off the left edge.
+  if (align === 'right' && box.right >= Math.min(innerWidth - 8, 240)) {
     popover.style.left = '';
     popover.style.right = `${Math.max(8, innerWidth - box.right)}px`;
   } else {
     popover.style.right = '';
-    popover.style.left = `${Math.max(8, box.left)}px`;
+    popover.style.left = `${Math.max(8, Math.min(box.left, innerWidth - 240))}px`;
   }
 }
 
@@ -869,7 +880,7 @@ menu.addEventListener('beforetoggle', (event) => {
   menu.dataset.target = selectedId;
   const folder = isFolder(selectedId);
   for (const el of menu.querySelectorAll('[data-for="collection"]')) el.hidden = folder;
-  placeUnder(menu, $('#more'));
+  placePopover(menu, $('#more'));
 });
 menu.addEventListener('toggle', (event) => {
   if (event.newState === 'closed') {
@@ -904,8 +915,9 @@ moveDialog.addEventListener('close', async () => {
   const target = $('#move-target').value || null;
   if (isFolder(id)) await placeFolder(id, target);
   else await updateCollection(id, (c) => moveCollection(c, target));
-  await refresh();
+  await loadTree();
   if (selectedId === id) select(id);
+  else render();
 });
 
 // The Star and Lock items say what they'll do, and a locked collection's Rename, Remove duplicates
@@ -926,8 +938,9 @@ const menuActions = {
   'restore-here': async (id) => restoreCollection(id, await windowId()),
   'restore-new-window': (id) => restoreCollectionInNewWindow(id),
   'restore-private-window': restoreInPrivateWindow,
-  copy: async () => {
-    const collection = selected();
+  copy: async (id) => {
+    const collection = collections.find((c) => c.id === id);
+    if (!collection) return;
     try {
       await navigator.clipboard.writeText(exportText([collection]));
       showStatus(`Copied ${plural(collection.tabs.length, 'link')}.`);
@@ -935,10 +948,10 @@ const menuActions = {
       showStatus('Couldn’t copy to the clipboard.');
     }
   },
-  rename: () => {
-    const input = $(`#collections [data-id="${selectedId}"] .name`);
-    input.focus();
-    input.select();
+  rename: (id) => {
+    const input = $(`#collections [data-id="${id}"] .name`);
+    input?.focus();
+    input?.select();
   },
   move: (id) => openMoveDialog(id),
   star: (id) => {
@@ -954,15 +967,16 @@ const menuActions = {
   delete: async (id) => {
     const folder = folders.find((f) => f.id === id);
     if (!folder) {
-      if (selected()?.locked) return;
-      setSelected(selected()?.folderId ?? '');
+      const collection = collections.find((c) => c.id === id);
+      if (!collection || collection.locked) return;
+      setSelected(collection.folderId ?? '');
       return updateCollection(id, deleteCollection);
     }
     const parent = folders.find((f) => f.id === folderPath(folders, id).at(-1));
     const node = findNode(id);
     setSelected(parent?.id ?? '');
     await updateTree((all) => deleteFolder(all.folders, all.collections, id));
-    if (node.folders.length + node.collections.length) {
+    if (node && node.folders.length + node.collections.length) {
       showStatus(`Deleted “${folder.name}”. What was in it moved to ${parent ? `“${parent.name}”` : 'the top level'}.`);
     }
   },
@@ -998,7 +1012,7 @@ onStorageChanged(async (changes) => {
   if (touchesTree(changes)) await refresh();
 });
 
-await refresh();
+await loadTree();
 reveal(selectedId);
 render();
 await initSyncUi();

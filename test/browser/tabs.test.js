@@ -4,7 +4,7 @@
 import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, kind, launch, openTabStore, startSite } from './harness.js';
+import { inExtension, kind, launch, openTabStore, startSite, until } from './harness.js';
 
 async function setup(t) {
   const env = await launch();
@@ -51,7 +51,7 @@ const windowState = (control, windowId) =>
       let tabs;
       for (let i = 0; i < 100; i++) {
         tabs = await api.tabs.query({ windowId });
-        if (!tabs.some((t) => t.url === 'about:blank')) break;
+        if (!tabs.some((t) => !t.url || t.url === 'about:blank')) break;
         await new Promise((r) => setTimeout(r, 50));
       }
       return {
@@ -82,13 +82,6 @@ async function menu(page, action) {
 // Adds collections from import text straight to storage, for tests that only need them to exist.
 const seed = (page, text) =>
   inExtension(page, async ({ store }, text) => store.putCollections((await import('/lib/collections.js')).importText(text)), text);
-const until = async (check, what = check.toString()) => {
-  for (let i = 0; i < 100; i++) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  assert.fail(`timed out waiting for ${what}`);
-};
 
 describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () => {
   test('saving a window stores its unpinned tabs in order, closes them and switches to a pinned TabStore tab', async (t) => {
@@ -639,6 +632,8 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await control.waitForSelector('.collection.locked .locked-badge:not([hidden])');
     assert.equal(await control.$eval('.collection .name', (el) => el.readOnly), true);
     assert.equal(await control.$$eval('.collection .remove', (els) => els.length), 0, 'no tab delete buttons');
+    assert.equal(await control.$$eval('.collection .move', (els) => els.length), 0, 'no tab move buttons');
+    assert.equal(await control.$$eval('.collection .tabs li[draggable="true"]', (els) => els.length), 0, 'locked tabs are not draggable');
     assert.equal(await control.$eval('#tree .node .lock', (el) => el.hasAttribute('hidden')), false, 'the sidebar shows the lock');
 
     await control.click('#more');
