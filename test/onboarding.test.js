@@ -67,4 +67,9 @@ test('summariseSetup reflects restore preference, imports and sync state', () =>
   assert.equal(configured[1], 'Imported 5 tabs in 1 collection.');
   assert.equal(configured[2], 'Sync: on (my-tabs)');
   assert.equal(summariseSetup({ syncEnabled: true, syncBucket: 'my-tabs', syncEncrypted: true })[1], 'Sync: on (my-tabs, encrypted)');
+  assert.equal(
+    summariseSetup({ importedTabs: 3, importedCollections: 2, importedFolders: 1 })[1],
+    'Imported 3 tabs in 2 collections and 1 folder.',
+  );
+  assert.equal(summariseSetup({ importedFolders: 2 })[1], 'Imported 2 folders.');
 });

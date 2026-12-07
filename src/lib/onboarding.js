@@ -1,6 +1,7 @@
 // Pure logic for the onboarding flow: step order, S3-compatible provider presets and setup
 // summary. No browser APIs, so it is unit-tested in test/onboarding.test.js.
 
+import { formatImportSummary } from './collections.js';
 import { endpointOrigin } from './s3.js';
 
 export const STEPS = ['preferences', 'sync', 'done'];
@@ -74,13 +75,12 @@ export function detectProvider(endpoint) {
   return match ? match[0] : 'custom';
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
 // Short summary lines for the final step of onboarding.
 export function summariseSetup({
   keepAfterRestore = false,
   importedTabs = 0,
   importedCollections = 0,
+  importedFolders = 0,
   syncEnabled = false,
   syncBucket = '',
   syncEncrypted = false,
@@ -88,9 +88,12 @@ export function summariseSetup({
   const items = [
     `Keep collections after restoring: ${keepAfterRestore ? 'on' : 'off'}`,
   ];
-  if (importedCollections > 0) {
-    items.push(`Imported ${plural(importedTabs, 'tab')} in ${plural(importedCollections, 'collection')}.`);
-  }
+  const importSummary = formatImportSummary({
+    tabs: importedTabs,
+    collections: importedCollections,
+    folders: importedFolders,
+  });
+  if (importSummary) items.push(importSummary);
   items.push(
     syncEnabled && syncBucket.trim()
       ? `Sync: on (${syncBucket.trim()}${syncEncrypted ? ', encrypted' : ''})`

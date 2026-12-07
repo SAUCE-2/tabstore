@@ -15,12 +15,17 @@ import {
   renameCollection,
   dedupeCollection,
   dedupeAll,
+  BACKUP_VERSION,
   COPY_FORMATS,
+  exportJson,
   exportText,
   formatCopy,
   formatHtml,
+  formatImportSummary,
   formatText,
+  importJson,
   importText,
+  parseImport,
   clickSelection,
   limitSelection,
   pickTabs,
@@ -305,6 +310,283 @@ test('import reads collections separated by blank lines, titles optional, and ro
   assert.deepEqual(collections[1].tabs.map(({ url, title }) => [url, title]), [['https://c.test/', 'C']]);
   assert.ok(collections[0].createdAt < collections[1].createdAt, 'import keeps the order of the text');
   assert.equal(exportText(importText(exportText(collections), { now: 1, id: ids })), exportText(collections));
+});
+
+test('importText validates http(s) URLs, skips headings and unsafe schemes, and drops empty blocks', () => {
+  const text = [
+    '# Reading list',
+    'just some notes | with a pipe',
+    'javascript:alert(1) | XSS',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    'file:///etc/passwd',
+    'chrome://settings',
+    'about:blank',
+    'ftp://files.example.com/a',
+    'http:no-slashes',
+    'https://a.test/has space',
+    '',
+    'Notes before links',
+    'HTTP://localhost:8080/page | Local',
+    'https://[2001:db8::1]/path?q=1#top | IPv6',
+    'javascript:void(0) | Ignored',
+    '',
+    'Another heading only',
+    '',
+    'https://valid.test/',
+  ].join('\n');
+
+  const collections = importText(text, { now: 100, id: ids });
+  assert.equal(collections.length, 2);
+  assert.deepEqual(
+    collections[0].tabs.map(({ url, title }) => [url, title]),
+    [
+      ['HTTP://localhost:8080/page', 'Local'],
+      ['https://[2001:db8::1]/path?q=1#top', 'IPv6'],
+    ],
+  );
+  assert.deepEqual(
+    collections[1].tabs.map(({ url, title }) => [url, title]),
+    [['https://valid.test/', 'https://valid.test/']],
+  );
+  assert.deepEqual(
+    collections.map((c) => c.createdAt),
+    [100, 101],
+    'dropped blocks do not leave timestamp gaps',
+  );
+  assert.deepEqual(importText('Just notes\n\njavascript:alert(1)\n'), []);
+  assert.deepEqual(importText(null), []);
+});
+
+test('exportJson and importJson round-trip folders, hierarchy, metadata and manual order with remapped IDs', () => {
+  const parent = { id: 'f-parent', name: 'Work', parentId: null, createdAt: 10, updatedAt: 11 };
+  const child = { id: 'f-child', name: 'Docs', parentId: 'f-parent', createdAt: 20, updatedAt: 25 };
+  const emptyFolder = { id: 'f-empty', name: 'Archive', parentId: null, createdAt: 30, updatedAt: 30 };
+
+  const inChild = {
+    id: 'c-1',
+    name: 'Specs',
+    createdAt: 100,
+    updatedAt: 150,
+    folderId: 'f-child',
+    position: 2.5,
+    starred: true,
+    locked: true,
+    tabs: [
+      { id: 't-1', url: 'https://a.test/', title: 'Alpha' },
+      { id: 't-2', url: 'https://b.test/', title: '' },
+    ],
+  };
+  const atRoot = {
+    id: 'c-2',
+    name: '',
+    createdAt: 200,
+    updatedAt: 200,
+    position: 1,
+    tabs: [{ id: 't-3', url: 'https://c.test/', title: 'Gamma' }],
+  };
+
+  const json = exportJson({ collections: [inChild, atRoot], folders: [child, emptyFolder, parent] });
+  const raw = JSON.parse(json);
+  assert.equal(raw.v, BACKUP_VERSION);
+  assert.equal(raw.folders.length, 3);
+  assert.equal(raw.collections.length, 2);
+
+  const restored = importJson(`\uFEFF${json}`, { now: 999, id: ids });
+  assert.equal(restored.folders.length, 3);
+  assert.equal(restored.collections.length, 2);
+
+  // Every ID is freshly generated and distinct from originals.
+  const originalIds = new Set(['f-parent', 'f-child', 'f-empty', 'c-1', 'c-2', 't-1', 't-2', 't-3']);
+  const restoredIds = [
+    ...restored.folders.map((f) => f.id),
+    ...restored.collections.map((c) => c.id),
+    ...restored.collections.flatMap((c) => c.tabs.map((t) => t.id)),
+  ];
+  assert.equal(new Set(restoredIds).size, restoredIds.length, 'every imported ID is unique');
+  for (const newId of restoredIds) assert.ok(!originalIds.has(newId), `${newId} should not reuse an original ID`);
+
+  // Hierarchy and metadata are preserved.
+  const work = restored.folders.find((f) => f.name === 'Work');
+  const docs = restored.folders.find((f) => f.name === 'Docs');
+  const archive = restored.folders.find((f) => f.name === 'Archive');
+  assert.equal(work.parentId, null);
+  assert.equal(work.createdAt, 10);
+  assert.equal(work.updatedAt, 11);
+  assert.equal(docs.parentId, work.id);
+  assert.equal(docs.createdAt, 20);
+  assert.equal(docs.updatedAt, 25);
+  assert.equal(archive.parentId, null);
+
+  const specs = restored.collections.find((c) => c.name === 'Specs');
+  assert.equal(specs.folderId, docs.id);
+  assert.equal(specs.createdAt, 100);
+  assert.equal(specs.updatedAt, 150);
+  assert.equal(specs.position, 2.5);
+  assert.equal(specs.starred, true);
+  assert.equal(specs.locked, true);
+  assert.deepEqual(
+    specs.tabs.map(({ url, title }) => [url, title]),
+    [
+      ['https://a.test/', 'Alpha'],
+      ['https://b.test/', ''],
+    ],
+  );
+
+  const unnamed = restored.collections.find((c) => c.name === '');
+  assert.equal(unnamed.folderId, undefined);
+  assert.equal(unnamed.position, 1);
+  assert.equal(unnamed.starred, undefined);
+  assert.equal(unnamed.locked, undefined);
+
+  // Importing the same backup a second time produces another completely disjoint set of IDs.
+  const second = importJson(json, { now: 1000, id: ids });
+  const secondIds = new Set([
+    ...second.folders.map((f) => f.id),
+    ...second.collections.map((c) => c.id),
+    ...second.collections.flatMap((c) => c.tabs.map((t) => t.id)),
+  ]);
+  for (const firstId of restoredIds) assert.ok(!secondIds.has(firstId));
+
+  // Sidebar tree shape matches the original.
+  const treeNames = (level) => [
+    ...level.folders.map((n) => [n.folder.name, treeNames(n)]),
+    ...level.collections.map((c) => c.name || 'unnamed'),
+  ];
+  assert.deepEqual(
+    treeNames(buildTree(restored.folders, restored.collections)),
+    treeNames(buildTree([parent, child, emptyFolder], [inChild, atRoot])),
+  );
+});
+
+test('importJson strictly validates schema, rejects unsupported versions, sanitises records and breaks cycles', () => {
+  assert.throws(() => importJson(null), /Invalid JSON backup/);
+  assert.throws(() => importJson('{not json'), /Invalid JSON backup/);
+  assert.throws(() => importJson('[]'), /Unsupported backup format/);
+  assert.throws(() => importJson('null'), /Unsupported backup format/);
+  assert.throws(() => importJson('{}'), /Unsupported backup format/);
+  assert.throws(() => importJson(JSON.stringify({ v: 0, folders: [], collections: [] })), /Unsupported backup format/);
+  assert.throws(() => importJson(JSON.stringify({ v: 2, folders: [], collections: [] })), /newer version of TabStore/);
+  assert.throws(() => importJson(JSON.stringify({ v: 1, collections: 'bad' })), /Invalid backup format/);
+  assert.throws(() => importJson(JSON.stringify({ v: 1, folders: 'bad', collections: [] })), /Invalid backup format/);
+
+  // Crafted backup: forward child reference, duplicate folder ID, empty folder name, loop,
+  // missing parent, __proto__ ID, unsafe URLs, invalid types and unknown properties.
+  const crafted = JSON.stringify({
+    v: 1,
+    folders: [
+      null,
+      { id: '', name: 'No ID', parentId: null },
+      { id: 'blank', name: '   ', parentId: null },
+      { id: 'child', name: 'Child', parentId: '__proto__', createdAt: 2 },
+      { id: '__proto__', name: 'Root', parentId: 'missing', createdAt: 1 },
+      { id: '__proto__', name: 'Duplicate Root', parentId: null, createdAt: 99 },
+      { id: 'loop-a', name: 'Loop A', parentId: 'loop-b', createdAt: 3 },
+      { id: 'loop-b', name: 'Loop B', parentId: 'loop-a', createdAt: 4 },
+    ],
+    collections: [
+      'not an object',
+      { id: 'empty', name: 'Empty', tabs: [{ url: 'javascript:alert(1)', title: 'Bad' }] },
+      {
+        id: 'mixed',
+        name: '  Clean  ',
+        folderId: 'child',
+        createdAt: 'not a number',
+        position: 'bad',
+        starred: 'true',
+        locked: 1,
+        extra: 'stripped',
+        tabs: [
+          null,
+          { url: 'javascript:alert(1)', title: 'XSS' },
+          { url: 'data:text/html,hi', title: 'Data' },
+          { url: 'vbscript:msgbox(1)', title: 'VBS' },
+          { url: 'file:///etc/hosts', title: 'File' },
+          { url: 'https://a.test/\u0000bad', title: 'Control' },
+          { url: '  https://ok.test/  ', title: 'OK', extra: true },
+          { url: 'https://notitle.test/', title: 42 },
+        ],
+      },
+      {
+        id: 'orphan',
+        name: 123,
+        folderId: 'does-not-exist',
+        tabs: [{ url: 'https://orphan.test/', title: 'Orphan' }],
+      },
+    ],
+  });
+
+  const { folders, collections } = importJson(crafted, { now: 500, id: ids });
+  assert.deepEqual(
+    folders.map((f) => f.name),
+    ['Child', 'Root', 'Loop A', 'Loop B'],
+  );
+  const root = folders.find((f) => f.name === 'Root');
+  const child = folders.find((f) => f.name === 'Child');
+  const loopA = folders.find((f) => f.name === 'Loop A');
+  const loopB = folders.find((f) => f.name === 'Loop B');
+  assert.equal(root.parentId, null, 'missing parent becomes top level');
+  assert.equal(child.parentId, root.id, 'forward reference and __proto__ id remap safely');
+  assert.equal(loopA.parentId, null, 'cycle broken on import');
+  assert.equal(loopB.parentId, null, 'cycle broken on import');
+
+  assert.equal(collections.length, 2);
+  const [mixed, orphan] = collections;
+  assert.equal(mixed.name, 'Clean');
+  assert.equal(mixed.folderId, child.id);
+  assert.equal(mixed.createdAt, 500);
+  assert.equal(mixed.updatedAt, 500);
+  assert.equal(mixed.position, undefined);
+  assert.equal(mixed.starred, undefined);
+  assert.equal(mixed.locked, undefined);
+  assert.equal('extra' in mixed, false);
+  assert.deepEqual(
+    mixed.tabs.map(({ url, title }) => [url, title]),
+    [
+      ['https://ok.test/', 'OK'],
+      ['https://notitle.test/', ''],
+    ],
+  );
+  assert.deepEqual(Object.keys(mixed.tabs[0]).sort(), ['id', 'title', 'url']);
+
+  assert.equal(orphan.name, '');
+  assert.equal(orphan.folderId, undefined, 'dangling folderId lands at top level');
+  assert.equal(orphan.createdAt, 501);
+});
+
+test('parseImport auto-detects JSON backups vs plain text and honours explicit format', () => {
+  const backup = exportJson({
+    folders: [{ id: 'f1', name: 'Work', parentId: null, createdAt: 1, updatedAt: 1 }],
+    collections: [{ id: 'c1', name: 'Tabs', folderId: 'f1', createdAt: 2, updatedAt: 2, tabs: [{ id: 't1', url: 'https://a.test/', title: 'A' }] }],
+  });
+
+  const fromJson = parseImport(backup, { id: ids });
+  assert.equal(fromJson.folders.length, 1);
+  assert.equal(fromJson.collections.length, 1);
+  assert.equal(fromJson.collections[0].name, 'Tabs');
+
+  const fromText = parseImport('https://a.test/ | A\n', { id: ids });
+  assert.equal(fromText.folders.length, 0);
+  assert.equal(fromText.collections.length, 1);
+
+  const noteWithBrace = parseImport('{notes}\nhttps://a.test/ | A\n', { id: ids });
+  assert.equal(noteWithBrace.folders.length, 0);
+  assert.equal(noteWithBrace.collections.length, 1);
+
+  assert.throws(() => parseImport('{"v": 99, "collections": []}', { id: ids }), /newer version/);
+  assert.throws(() => parseImport('{"v": 1, "collections": [', { id: ids }), /Invalid JSON backup/);
+  assert.throws(() => parseImport('https://a.test/ | A\n', { format: 'json', id: ids }), /Invalid JSON backup/);
+  assert.equal(parseImport(backup, { format: 'text', id: ids }).collections.length, 0);
+});
+
+test('formatImportSummary formats singular and plural counts cleanly', () => {
+  assert.equal(formatImportSummary({ tabs: 1, collections: 1 }), 'Imported 1 tab in 1 collection.');
+  assert.equal(formatImportSummary({ tabs: 3, collections: 2 }), 'Imported 3 tabs in 2 collections.');
+  assert.equal(formatImportSummary({ tabs: 2, collections: 1, folders: 1 }), 'Imported 2 tabs in 1 collection and 1 folder.');
+  assert.equal(formatImportSummary({ tabs: 5, collections: 2, folders: 3 }), 'Imported 5 tabs in 2 collections and 3 folders.');
+  assert.equal(formatImportSummary({ folders: 1 }), 'Imported 1 folder.');
+  assert.equal(formatImportSummary({ folders: 2 }), 'Imported 2 folders.');
+  assert.equal(formatImportSummary({}), '');
 });
 
 const order = ['a', 'b', 'c', 'd', 'e'];

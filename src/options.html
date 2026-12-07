@@ -137,18 +137,21 @@
   </section>
 
   <section class="card">
-    <h2>Export as text</h2>
-    <button id="export" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</button>
+    <h2>Export</h2>
+    <div class="row">
+      <button id="export-json" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download JSON</button>
+      <button id="export" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download text</button>
+    </div>
   </section>
 
   <section class="card">
-    <h2>Import from text</h2>
-    <textarea id="import-text" rows="6" aria-label="Text to import"></textarea>
+    <h2>Import</h2>
+    <textarea id="import-text" rows="6" aria-label="Text or JSON to import"></textarea>
     <div class="row">
       <button id="import" type="button"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>Import</button>
-      <label class="file"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>Import file <input id="import-file" type="file" accept=".txt,text/plain"></label>
+      <label class="file"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg>Import file <input id="import-file" type="file" accept=".json,.txt,application/json,text/plain"></label>
     </div>
-    <p id="import-result" role="status"></p>
+    <p id="import-result" class="sync-status" role="status"></p>
   </section>
   <template id="remove-site">
     <button class="remove icon-only" type="button"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
