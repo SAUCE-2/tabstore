@@ -25,7 +25,6 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 function renderSettings(settings) {
-  $('#use-action-popup').checked = settings.useActionPopup;
   $('#toolbar-action').value = settings.toolbarAction;
   $('#skip-duplicates').checked = settings.skipDuplicates;
   $('#save-pinned-tabs').checked = settings.savePinnedTabs;
@@ -51,11 +50,6 @@ function renderSettings(settings) {
 $('#excluded-sites').addEventListener('click', async (event) => {
   const site = event.target.closest('[data-site]')?.dataset.site;
   if (site) await updateSettings((s) => ({ excludedSites: s.excludedSites.filter((x) => x !== site) }));
-});
-
-$('#use-action-popup').addEventListener('change', (event) => {
-  const useActionPopup = event.target.checked;
-  updateSettings(() => ({ useActionPopup }));
 });
 
 $('#toolbar-action').addEventListener('change', (event) => {

@@ -102,10 +102,46 @@ export function tabsInScope(scope, tabs, tab) {
 // Which save scope the toolbar button uses: 'window' saves the window, 'current' saves the
 // active tab, and 'smart' saves the highlighted tabs when more than one is highlighted,
 // otherwise the whole window.
+export const TOOLBAR_ACTIONS = ['window', 'smart', 'current', 'popup'];
+
+// Resolves the toolbar button action from stored settings, mapping the legacy `useActionPopup`
+// flag (which previously took precedence over `toolbarAction`) to 'popup'.
+export function resolveToolbarAction(settings = {}) {
+  if (settings?.toolbarAction === 'popup' || settings?.useActionPopup) return 'popup';
+  return TOOLBAR_ACTIONS.includes(settings?.toolbarAction) ? settings.toolbarAction : 'window';
+}
+
 export function toolbarScope(action, tabs) {
   if (action === 'current') return 'this';
   if (action === 'smart' && tabs.filter((t) => t.highlighted).length > 1) return 'selected';
   return 'window';
+}
+
+// Plans saving tabs from multiple windows as one collection per window that has tabs to save.
+// Respects excluded sites, `savePinnedTabs` and `skipDuplicates` (deduplicating against both
+// `existing` collections and earlier windows in the same batch). Returns `{ collections, savedTabs,
+// tabIds }`, where `tabIds` are all eligible tabs to close (including duplicates when
+// `skipDuplicates` is on) and `savedTabs` are the browser tabs actually saved.
+export function planWindowCollections(
+  windowTabLists,
+  extensionUrl,
+  { excludedSites = [], savePinnedTabs = false, skipDuplicates = false, existing = [], now = Date.now(), id = randomId } = {},
+) {
+  const seen = skipDuplicates ? new Set(existing.flatMap((c) => c.tabs.map((t) => t.url))) : null;
+  const collections = [];
+  const savedTabs = [];
+  const tabIds = [];
+  for (const windowTabs of windowTabLists) {
+    const eligible = tabsToSave(tabsInScope('window', windowTabs), extensionUrl, excludedSites, { savePinnedTabs });
+    if (!eligible.length) continue;
+    for (const tab of eligible) tabIds.push(tab.id);
+    const toSave = seen ? eligible.filter((t) => !seen.has(t.url) && seen.add(t.url)) : eligible;
+    if (toSave.length) {
+      collections.push(newCollection(toSave, { now: now + collections.length, id }));
+      savedTabs.push(...toSave);
+    }
+  }
+  return { collections, savedTabs, tabIds };
 }
 
 const queryWords = (query) => query.trim().toLowerCase().split(/\s+/).filter(Boolean);

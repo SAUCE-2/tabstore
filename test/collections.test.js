@@ -7,7 +7,10 @@ import {
   droppedLinks,
   skipSavedDuplicates,
   tabsInScope,
+  TOOLBAR_ACTIONS,
+  resolveToolbarAction,
   toolbarScope,
+  planWindowCollections,
   siteOf,
   excludeSite,
   formatUrl,
@@ -178,6 +181,81 @@ test('toolbarScope picks the right scope for window, current and smart actions',
   assert.equal(toolbarScope('smart', oneSelected), 'window', 'a single highlighted tab falls back to the window');
   assert.equal(toolbarScope('smart', twoSelected), 'selected', 'multiple highlighted tabs save the selection');
   assert.equal(toolbarScope('unknown', twoSelected), 'window');
+});
+
+test('resolveToolbarAction handles every toolbar action and legacy useActionPopup', () => {
+  assert.deepEqual(TOOLBAR_ACTIONS, ['window', 'smart', 'current', 'popup']);
+  assert.equal(resolveToolbarAction(), 'window');
+  assert.equal(resolveToolbarAction({}), 'window');
+  assert.equal(resolveToolbarAction({ toolbarAction: 'window' }), 'window');
+  assert.equal(resolveToolbarAction({ toolbarAction: 'smart' }), 'smart');
+  assert.equal(resolveToolbarAction({ toolbarAction: 'current' }), 'current');
+  assert.equal(resolveToolbarAction({ toolbarAction: 'popup' }), 'popup');
+  assert.equal(resolveToolbarAction({ toolbarAction: 'unknown' }), 'window');
+  assert.equal(resolveToolbarAction({ useActionPopup: true }), 'popup');
+  assert.equal(resolveToolbarAction({ useActionPopup: true, toolbarAction: 'window' }), 'popup');
+  assert.equal(resolveToolbarAction({ useActionPopup: true, toolbarAction: 'smart' }), 'popup');
+  assert.equal(resolveToolbarAction({ useActionPopup: false, toolbarAction: 'current' }), 'current');
+});
+
+test('planWindowCollections creates one collection per window, respecting filters and skipDuplicates', () => {
+  const win1 = [
+    tab('https://b.test/', { id: 2, index: 1 }),
+    tab('https://a.test/', { id: 1, index: 0 }),
+    tab('https://pinned.test/', { id: 3, index: 2, pinned: true }),
+    tab(PAGE, { id: 4, index: 3 }),
+  ];
+  const winEmpty = [
+    tab('https://excluded.test/', { id: 5, index: 0 }),
+    tab('https://pinned-only.test/', { id: 6, index: 1, pinned: true }),
+  ];
+  const win2 = [
+    tab('https://c.test/', { id: 7, index: 0 }),
+    tab('https://b.test/', { id: 8, index: 1 }),
+  ];
+
+  const basic = planWindowCollections([win1, winEmpty, win2], EXTENSION, {
+    excludedSites: ['excluded.test'],
+    now: 100,
+    id: ids,
+  });
+  assert.deepEqual(
+    basic.collections.map((c) => [c.createdAt, c.tabs.map((t) => t.url)]),
+    [
+      [100, ['https://a.test/', 'https://b.test/']],
+      [101, ['https://c.test/', 'https://b.test/']],
+    ],
+  );
+  assert.deepEqual(basic.tabIds, [1, 2, 7, 8]);
+
+  // With savePinnedTabs on, pinned web tabs are included too (still skipping excluded and TabStore).
+  const withPinned = planWindowCollections([win1, winEmpty], EXTENSION, {
+    excludedSites: ['excluded.test'],
+    savePinnedTabs: true,
+    now: 200,
+    id: ids,
+  });
+  assert.deepEqual(
+    withPinned.collections.map((c) => c.tabs.map((t) => t.url)),
+    [['https://a.test/', 'https://b.test/', 'https://pinned.test/'], ['https://pinned-only.test/']],
+  );
+  assert.deepEqual(withPinned.tabIds, [1, 2, 3, 6]);
+
+  // With skipDuplicates on, URLs in existing collections, earlier windows or repeated in a window
+  // are skipped when creating collections, while every eligible tab id is still returned to close.
+  const existing = [newCollection([tab('https://a.test/')], { now: 1, id: ids })];
+  const win3AllDupes = [tab('https://a.test/', { id: 9, index: 0 }), tab('https://c.test/', { id: 10, index: 1 })];
+  const deduped = planWindowCollections([win1, win2, win3AllDupes], EXTENSION, {
+    skipDuplicates: true,
+    existing,
+    now: 300,
+    id: ids,
+  });
+  assert.deepEqual(
+    deduped.collections.map((c) => c.tabs.map((t) => t.url)),
+    [['https://b.test/'], ['https://c.test/']],
+  );
+  assert.deepEqual(deduped.tabIds, [1, 2, 7, 8, 9, 10]);
 });
 
 test('opening or deleting a tab removes it from its collection', () => {

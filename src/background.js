@@ -8,8 +8,8 @@ import { initBackgroundSync } from './lib/sync.js';
 api.action.onClicked.addListener((tab) => runToolbarAction(tab));
 
 async function applyActionPopup() {
-  const { useActionPopup } = await getSettings();
-  await api.action.setPopup({ popup: useActionPopup ? 'popup.html' : '' });
+  const { toolbarAction } = await getSettings();
+  await api.action.setPopup({ popup: toolbarAction === 'popup' ? 'popup.html' : '' });
 }
 
 api.runtime.onStartup.addListener(() => {
@@ -25,8 +25,9 @@ api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   saveChosenTabs(message.windowId, message.tabIds, {
     collectionId: message.collectionId ?? null,
     name: message.name ?? '',
+    closeTabs: message.closeTabs ?? true,
   }).then(
-    (collection) => sendResponse({ ok: Boolean(collection), id: collection?.id ?? null }),
+    ({ ok, collection }) => sendResponse({ ok, id: collection?.id ?? null }),
     (error) => sendResponse({ ok: false, error: error.message }),
   );
   return true;

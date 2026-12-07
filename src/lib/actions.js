@@ -4,6 +4,7 @@ import {
   addTabs,
   excludeSite,
   newCollection,
+  planWindowCollections,
   removeTabs,
   shouldRestoreInNewWindow,
   siteOf,
@@ -71,9 +72,32 @@ export async function runToolbarAction(tab) {
   return saveAndClose(tab.windowId, tabsInScope(toolbarScope(toolbarAction, tabs), tabs, tab));
 }
 
+// Saves every normal window that has eligible tabs into its own collection. Opens TabStore in
+// `windowId` first so the browser does not exit when closing tabs across windows.
 export async function saveAllWindows(windowId) {
-  const windows = await api.windows.getAll({ populate: true, windowTypes: ['normal'] });
-  return saveAndClose(windowId, windows.flatMap((w) => w.tabs));
+  const [settings, windows] = await Promise.all([
+    getSettings(),
+    api.windows.getAll({ populate: true, windowTypes: ['normal'] }),
+  ]);
+  await openPage(windowId);
+  const existing = settings.skipDuplicates ? await getCollections() : [];
+  const { collections, savedTabs, tabIds } = planWindowCollections(
+    windows.map((w) => w.tabs ?? []),
+    api.runtime.getURL(''),
+    {
+      excludedSites: settings.excludedSites,
+      savePinnedTabs: settings.savePinnedTabs,
+      skipDuplicates: settings.skipDuplicates,
+      existing,
+    },
+  );
+  if (!tabIds.length) return [];
+  if (collections.length) {
+    await putCollections(collections);
+    if (isFirefox) await cacheFavicons(savedTabs);
+  }
+  await api.tabs.remove(tabIds);
+  return collections;
 }
 
 // Saves part of a window, relative to `tab`: see tabsInScope for the scopes.
@@ -96,33 +120,45 @@ export async function runCommand(command, tab) {
 }
 
 // Saves the chosen open tabs in `windowId` into a new collection (optionally named) or appends
-// them to an existing unlocked collection, opens TabStore and closes the saved tabs.
-export async function saveChosenTabs(windowId, tabIds, { collectionId = null, name = '' } = {}) {
+// them to an existing unlocked collection. When `closeTabs` is true, opens TabStore and closes
+// the chosen tabs; when `skipDuplicates` is on, already-saved URLs are not saved again (and still
+// close if `closeTabs` is true).
+export async function saveChosenTabs(windowId, tabIds, { collectionId = null, name = '', closeTabs = true } = {}) {
   const settings = await getSettings();
   const picked = new Set(tabIds);
-  const toSave = tabsToSave(
+  const eligible = tabsToSave(
     tabsInScope('window', await api.tabs.query({ windowId })),
     api.runtime.getURL(''),
     settings.excludedSites,
     { savePinnedTabs: settings.savePinnedTabs },
   ).filter((t) => picked.has(t.id));
-  if (!toSave.length) return null;
-  let saved = null;
+  if (!eligible.length) return { ok: false, collection: null };
+
+  const toSave = settings.skipDuplicates ? skipSavedDuplicates(eligible, await getCollections()) : eligible;
+  let collection = null;
   if (collectionId == null) {
-    saved = newCollection(toSave, { name });
-    await putCollections([saved]);
-  } else {
+    if (toSave.length) {
+      collection = newCollection(toSave, { name });
+      await putCollections([collection]);
+    }
+  } else if (toSave.length) {
     await updateCollection(collectionId, (c) => {
       const after = addTabs(c, toSave);
-      if (after !== c) saved = after;
+      if (after !== c) collection = after;
       return after;
     });
-    if (!saved) return null;
+    if (!collection) return { ok: false, collection: null };
+  } else {
+    const target = await getCollection(collectionId);
+    if (!target || target.locked) return { ok: false, collection: null };
+    collection = target;
   }
-  if (isFirefox) await cacheFavicons(toSave);
-  await openPage(windowId);
-  await api.tabs.remove(toSave.map((t) => t.id));
-  return saved;
+  if (isFirefox && toSave.length) await cacheFavicons(toSave);
+  if (closeTabs) {
+    await openPage(windowId);
+    await api.tabs.remove(eligible.map((t) => t.id));
+  }
+  return { ok: true, collection };
 }
 
 // Saves tabs, or links ({ url, title }), into a collection just before the saved tab `beforeId`

@@ -103,14 +103,16 @@ describe('Keyboard shortcuts', { concurrency: Math.min(4, availableParallelism()
       [['left'], ['mid'], ['right']],
     );
 
-    // save-all: saves tabs from all normal windows (including openWin's 'open-a').
+    // save-all: saves tabs from all normal windows, one collection per window (including openWin's 'open-a').
     const extraWin = await newWindow(control, [site.url('extra')]);
     const extraTab = await inExtension(control, async ({ api }, win) => (await api.tabs.query({ windowId: win }))[0], extraWin);
     await inExtension(control, ({ actions }, tab) => actions.runCommand('save-all', tab), extraTab);
     const afterAll = await inExtension(control, ({ store }) => store.getCollections());
-    const savedAllTitles = afterAll[0].tabs.map((x) => x.title);
-    assert.ok(savedAllTitles.includes('open-a'));
-    assert.ok(savedAllTitles.includes('extra'));
+    assert.equal(afterAll.length, 5);
+    assert.deepEqual(
+      afterAll.slice(0, 2).map((c) => c.tabs.map((x) => x.title)).sort(),
+      [['extra'], ['open-a']],
+    );
   });
 
   test('pressing "/" focuses search without typing "/", unless focus is in an editable element', async (t) => {
