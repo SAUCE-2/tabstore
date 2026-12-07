@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   newCollection,
+  defaultPopupSelection,
   tabsToSave,
   droppedLinks,
   tabsInScope,
@@ -40,6 +41,7 @@ import {
   singleTabDisposition,
   starredFirst,
   tabCreateOptions,
+  unlockedCollections,
   deleteCollection,
 } from '../src/lib/collections.js';
 
@@ -508,5 +510,40 @@ test('tabCreateOptions sets discarded and title only for background tabs on Fire
   assert.deepEqual(
     tabCreateOptions(saved, 7, { active: false, discard: true, isFirefox: false }),
     { windowId: 7, url: 'https://a.test/', active: false },
+  );
+});
+
+test('newCollection accepts an optional trimmed name', () => {
+  const collection = newCollection([tab('https://a.test/')], { name: '  Work  ', now: 1000, id: ids });
+  assert.equal(collection.name, 'Work');
+  assert.equal(newCollection([tab('https://a.test/')], { name: '   ', now: 1000, id: ids }).name, '');
+});
+
+test('defaultPopupSelection picks all tabs unless multiple tabs are highlighted', () => {
+  const oneHighlighted = [
+    { id: 1, highlighted: true },
+    { id: 2, highlighted: false },
+    { id: 3, highlighted: false },
+  ];
+  assert.deepEqual([...defaultPopupSelection(oneHighlighted)], [1, 2, 3]);
+
+  const multiHighlighted = [
+    { id: 1, highlighted: true },
+    { id: 2, highlighted: false },
+    { id: 3, highlighted: true },
+  ];
+  assert.deepEqual([...defaultPopupSelection(multiHighlighted)], [1, 3]);
+
+  assert.deepEqual([...defaultPopupSelection([])], []);
+});
+
+test('unlockedCollections excludes locked collections and sorts starred first, then by position', () => {
+  const oldest = newCollection([tab('https://a.test/')], { now: 1, id: ids });
+  const starred = setStarred(newCollection([tab('https://b.test/')], { now: 2, id: ids }), true, 2);
+  const locked = setLocked(newCollection([tab('https://c.test/')], { now: 3, id: ids }), true, 3);
+  const newest = newCollection([tab('https://d.test/')], { now: 4, id: ids });
+  assert.deepEqual(
+    unlockedCollections([oldest, locked, newest, starred]).map((c) => c.id),
+    [starred.id, newest.id, oldest.id],
   );
 });

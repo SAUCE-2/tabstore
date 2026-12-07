@@ -1,11 +1,36 @@
 // Entry point for both browsers: Chromium runs it as a service worker, Firefox as an event page.
 // Listeners are registered at the top level so the browser can wake the script for them.
-import { excludeSiteOf, openPage, saveAllWindows, saveTabs, saveWindow } from './lib/actions.js';
+import { excludeSiteOf, openPage, saveAllWindows, saveChosenTabs, saveTabs, saveWindow } from './lib/actions.js';
 import * as omnibox from './lib/omnibox.js';
-import { api } from './lib/store.js';
+import { api, getSettings, onStorageChanged } from './lib/store.js';
 import { initBackgroundSync } from './lib/sync.js';
 
 api.action.onClicked.addListener((tab) => saveWindow(tab.windowId));
+
+async function applyActionPopup() {
+  const { useActionPopup } = await getSettings();
+  await api.action.setPopup({ popup: useActionPopup ? 'popup.html' : '' });
+}
+
+api.runtime.onStartup.addListener(() => {
+  applyActionPopup();
+});
+
+onStorageChanged((changes) => {
+  if (changes.settings) applyActionPopup();
+});
+
+api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type !== 'save-chosen') return;
+  saveChosenTabs(message.windowId, message.tabIds, {
+    collectionId: message.collectionId ?? null,
+    name: message.name ?? '',
+  }).then(
+    (collection) => sendResponse({ ok: Boolean(collection), id: collection?.id ?? null }),
+    (error) => sendResponse({ ok: false, error: error.message }),
+  );
+  return true;
+});
 
 // A page's right-click menu gets every item (the browser nests them under "TabStore"), wherever
 // on the page it opens: 'page' alone leaves it out over links, images and selected text. The
@@ -32,6 +57,7 @@ const MENU = [
 ];
 
 api.runtime.onInstalled.addListener(async ({ reason }) => {
+  await applyActionPopup();
   // Menu items outlive updates, so clear them before creating them again.
   await api.contextMenus.removeAll();
   MENU.forEach(({ button, ...item }, i) =>
@@ -58,4 +84,5 @@ if (api.omnibox) {
   api.omnibox.onInputEntered.addListener((text, disposition) => omnibox.enter(text, disposition));
 }
 
+applyActionPopup();
 initBackgroundSync();

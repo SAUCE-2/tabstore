@@ -13,8 +13,16 @@ const randomId = () => crypto.randomUUID();
 
 const toTab = ({ url, title }, id) => ({ id: id(), url, title: title ?? '' });
 
-export function newCollection(tabs, { now = Date.now(), id = randomId } = {}) {
-  return { id: id(), name: '', createdAt: now, updatedAt: now, tabs: tabs.map((t) => toTab(t, id)) };
+export function newCollection(tabs, { name = '', now = Date.now(), id = randomId } = {}) {
+  return { id: id(), name: name.trim(), createdAt: now, updatedAt: now, tabs: tabs.map((t) => toTab(t, id)) };
+}
+
+// Which saveable open tabs start checked in the popup: if more than one is highlighted in the
+// browser, only the highlighted ones; otherwise all of them.
+export function defaultPopupSelection(tabs) {
+  const highlighted = tabs.filter((t) => t.highlighted);
+  const picked = highlighted.length > 1 ? highlighted : tabs;
+  return new Set(picked.map((t) => t.id));
 }
 
 // Pinned tabs stay open on purpose, TabStore's own pages (anything under `extensionUrl`) are
@@ -184,6 +192,9 @@ export function setStarred(collection, starred, now = Date.now()) {
 
 // Starred collections first; otherwise the order is kept (sort() is stable).
 export const starredFirst = (collections) => [...collections].sort((a, b) => Boolean(b.starred) - Boolean(a.starred));
+
+// Unlocked collections in sidebar order (starred first, then by position), for append targets.
+export const unlockedCollections = (collections) => starredFirst(sortCollections(collections.filter((c) => !c.locked)));
 
 // What store.updateCollection takes as "delete it": null, unless the collection is locked.
 export const deleteCollection = (collection) => (collection.locked ? collection : null);
