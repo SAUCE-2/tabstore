@@ -56,9 +56,23 @@ export function providerById(id) {
 export function detectProvider(endpoint) {
   const value = (endpoint ?? '').trim().toLowerCase();
   if (!value) return 'r2';
-  if (value.includes('r2.cloudflarestorage.com')) return 'r2';
-  if (value.includes('amazonaws.com')) return 'aws';
-  if (value.includes('backblazeb2.com')) return 'b2';
+
+  const matchesHost = (host, domain) => host === domain || host.endsWith(`.${domain}`);
+
+  let host = '';
+  try {
+    host = new URL(value).hostname.toLowerCase();
+  } catch {
+    try {
+      host = new URL(`https://${value}`).hostname.toLowerCase();
+    } catch {
+      return 'custom';
+    }
+  }
+
+  if (matchesHost(host, 'r2.cloudflarestorage.com')) return 'r2';
+  if (matchesHost(host, 'amazonaws.com')) return 'aws';
+  if (matchesHost(host, 'backblazeb2.com')) return 'b2';
   return 'custom';
 }
 
