@@ -1,0 +1,134 @@
+import { openPage } from './lib/actions.js';
+import { defaultPopupSelection, siteOf, tabsInScope, tabsToSave, unlockedCollections } from './lib/collections.js';
+import { api, getCollections, getSettings } from './lib/store.js';
+
+const $ = (selector) => document.querySelector(selector);
+const tabTemplate = $('#popup-tab-template').content;
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const label = (collection) => collection.name || dateFormat.format(collection.createdAt);
+
+async function resolveWindowId() {
+  const param = Number(new URLSearchParams(location.search).get('windowId'));
+  return Number.isInteger(param) && param > 0 ? param : (await api.windows.getCurrent()).id;
+}
+
+const windowId = await resolveWindowId();
+const [windowTabs, settings, collections] = await Promise.all([
+  api.tabs.query({ windowId }),
+  getSettings(),
+  getCollections(),
+]);
+
+const saveable = tabsToSave(tabsInScope('window', windowTabs), api.runtime.getURL(''), settings.excludedSites);
+let selected = defaultPopupSelection(saveable);
+const targets = unlockedCollections(collections);
+
+function showError(message = '') {
+  const el = $('#error');
+  el.textContent = message;
+  el.hidden = !message;
+}
+
+function updateControls() {
+  const total = saveable.length;
+  const count = selected.size;
+  $('#tabs-bar').hidden = total === 0;
+  $('#empty').hidden = total > 0;
+  $('#tab-count').textContent = `${count} of ${plural(total, 'tab')}`;
+  $('#select-all').disabled = count === total;
+  $('#select-none').disabled = count === 0;
+  $('#save').disabled = count === 0;
+  $('#collection-name').hidden = $('#destination').value !== '';
+}
+
+function renderTabs() {
+  $('#tab-list').replaceChildren(
+    ...saveable.map((tab) => {
+      const li = tabTemplate.cloneNode(true).firstElementChild;
+      const checkbox = li.querySelector('.pick');
+      checkbox.dataset.id = String(tab.id);
+      checkbox.checked = selected.has(tab.id);
+      li.querySelector('.popup-tab-title').textContent = tab.title || tab.url;
+      li.querySelector('.popup-tab-url').textContent = siteOf(tab.url) || tab.url;
+      return li;
+    }),
+  );
+}
+
+function renderDestinations() {
+  const select = $('#destination');
+  select.append(
+    ...targets.map((collection) =>
+      Object.assign(document.createElement('option'), {
+        value: collection.id,
+        textContent: `${label(collection)} (${plural(collection.tabs.length, 'tab')})`,
+      }),
+    ),
+  );
+}
+
+$('#tab-list').addEventListener('change', (event) => {
+  const checkbox = event.target.closest('.pick');
+  if (!checkbox) return;
+  const id = Number(checkbox.dataset.id);
+  if (checkbox.checked) selected.add(id);
+  else selected.delete(id);
+  showError();
+  updateControls();
+});
+
+$('#select-all').addEventListener('click', () => {
+  selected = new Set(saveable.map((t) => t.id));
+  for (const checkbox of $('#tab-list').querySelectorAll('.pick')) checkbox.checked = true;
+  showError();
+  updateControls();
+});
+
+$('#select-none').addEventListener('click', () => {
+  selected = new Set();
+  for (const checkbox of $('#tab-list').querySelectorAll('.pick')) checkbox.checked = false;
+  showError();
+  updateControls();
+});
+
+$('#destination').addEventListener('change', () => {
+  showError();
+  updateControls();
+});
+
+$('#open-tabstore').addEventListener('click', async () => {
+  await openPage(windowId);
+  window.close();
+});
+
+$('#save-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!selected.size) return;
+  showError();
+  $('#save').disabled = true;
+  const collectionId = $('#destination').value || null;
+  const name = collectionId ? '' : $('#collection-name').value;
+  try {
+    const result = await api.runtime.sendMessage({
+      type: 'save-chosen',
+      windowId,
+      tabIds: [...selected],
+      collectionId,
+      name,
+    });
+    if (result?.ok) {
+      window.close();
+      return;
+    }
+    showError(result?.error || 'Could not save tabs.');
+  } catch (error) {
+    showError(error.message || 'Could not save tabs.');
+  }
+  updateControls();
+});
+
+renderDestinations();
+renderTabs();
+updateControls();
+document.documentElement.dataset.ready = 'true';

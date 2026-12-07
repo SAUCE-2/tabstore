@@ -39,6 +39,7 @@ export async function launch() {
     id,
     pageUrl: `${origin}/tabstore.html`,
     optionsUrl: `${origin}/options.html`,
+    popupUrl: `${origin}/popup.html`,
     onboardingUrl,
   };
 }

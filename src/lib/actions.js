@@ -52,6 +52,33 @@ export async function saveTabs(scope, tab) {
   return saveAndClose(tab.windowId, tabsInScope(scope, await api.tabs.query({ windowId: tab.windowId }), tab));
 }
 
+// Saves the chosen open tabs in `windowId` into a new collection (optionally named) or appends
+// them to an existing unlocked collection, opens TabStore and closes the saved tabs.
+export async function saveChosenTabs(windowId, tabIds, { collectionId = null, name = '' } = {}) {
+  const picked = new Set(tabIds);
+  const toSave = tabsToSave(
+    tabsInScope('window', await api.tabs.query({ windowId })),
+    api.runtime.getURL(''),
+    (await getSettings()).excludedSites,
+  ).filter((t) => picked.has(t.id));
+  if (!toSave.length) return null;
+  let saved = null;
+  if (collectionId == null) {
+    saved = newCollection(toSave, { name });
+    await putCollections([saved]);
+  } else {
+    await updateCollection(collectionId, (c) => {
+      const after = addTabs(c, toSave);
+      if (after !== c) saved = after;
+      return after;
+    });
+    if (!saved) return null;
+  }
+  await openPage(windowId);
+  await api.tabs.remove(toSave.map((t) => t.id));
+  return saved;
+}
+
 // Saves tabs, or links ({ url, title }), into a collection just before the saved tab `beforeId`
 // (null for the end), or into a new collection when `collectionId` is null. Pinned tabs, TabStore's
 // own pages and never-saved sites are left out, like a save. Returns what was saved.

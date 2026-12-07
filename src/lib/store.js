@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS = {
   discardRestoredTabs: false,
   restoreTarget: 'current',
   focusClickedTab: false,
+  useActionPopup: false,
   excludedSites: [],
 };
 
