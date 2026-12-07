@@ -200,7 +200,8 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await control.keyboard.type('Reading');
     await control.keyboard.press('Enter');
     await until(async () => (await collectionsOf(control))[0].name === 'Reading');
-    assert.equal(await other.$eval('.collection .name', (el) => el.value), 'Reading');
+    // The other tab redraws on the storage change, a moment after the write.
+    await until(async () => (await other.$eval('.collection .name', (el) => el.value)) === 'Reading', 'the other tab to show the new name');
 
     await menu(control, 'delete');
     assert.equal(await control.$eval('#more-menu [data-action="delete"]', (el) => el.textContent), 'Confirm delete');
