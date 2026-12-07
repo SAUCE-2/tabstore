@@ -2,12 +2,13 @@
 // changes) and can also be called from Options or the TabStore page; navigator.locks serialises
 // every pass across all extension contexts.
 
-import { TREE_LOCK, api, collectionKey, pruneStoredFavicons } from './store.js';
+import { TREE_LOCK, api, pruneStoredFavicons } from './store.js';
 import { S3Error, endpointOrigin, originPattern, s3Client, sha256 } from './s3.js';
 import { MARKER_NAME, createMarker, markerKeyId, openRecord, sealRecord, unlockMarker } from './encryption.js';
 import {
   DELETED,
   canonicalJson,
+  copyRecord,
   encodeRecord,
   folderPrefix,
   isSynced,
@@ -195,7 +196,7 @@ const markerName = (config) => folderPrefix(config.folder) + MARKER_NAME;
 // The key to seal records with on this pass, or null when the folder isn't encrypted. It never
 // falls back to uploading unencrypted: a folder whose marker vanished while this browser holds a
 // key stops syncing, as does an encrypted folder this browser has no key for.
-async function folderKey(client, objects, config) {
+async function encryptionKey(client, objects, config) {
   const key = await getKey();
   const expected = (await encryptedTargets()).includes(targetId(config));
   const name = markerName(config);
@@ -317,7 +318,7 @@ async function runSyncPass(fetchFn) {
         const k = localKey(obj.key, folder);
         if (k) remote.set(k, obj.etag);
       }
-      const key = await folderKey(client, objects, config);
+      const key = await encryptionKey(client, objects, config);
       const keyId = key?.id ?? null;
 
       const all = await api.storage.local.get(null);
@@ -451,7 +452,7 @@ export function syncNow(fetchFn) {
 // Resolves a paused conflict:
 //   'local'  — keep this browser's copy and upload it over the bucket's copy
 //   'remote' — replace this browser's copy with the bucket's copy
-//   'both'   — accept the bucket's copy and save this browser's copy as a new collection
+//   'both'   — accept the bucket's copy and save this browser's copy as a new collection or folder
 export function resolveConflict(key, choice, fetchFn) {
   return navigator.locks.request(SYNC_LOCK, async () => {
     await navigator.locks.request(TREE_LOCK, async () => {
@@ -474,14 +475,9 @@ export function resolveConflict(key, choice, fetchFn) {
         writes[key] = conflict.remote;
         state[key] = { etag: conflict.remoteEtag, hash: remoteHash, keyId: conflict.remoteKeyId ?? null };
       } else if (choice === 'both') {
-        const copyId = crypto.randomUUID();
+        const copy = copyRecord(key, currentLocal, crypto.randomUUID());
         writes[key] = conflict.remote;
-        writes[collectionKey(copyId)] = {
-          ...currentLocal,
-          id: copyId,
-          name: currentLocal.name ? `${currentLocal.name} (copy)` : 'Conflict copy',
-          updatedAt: Date.now(),
-        };
+        writes[copy.key] = copy.record;
         state[key] = { etag: conflict.remoteEtag, hash: remoteHash, keyId: conflict.remoteKeyId ?? null };
       } else {
         throw new Error(`Unknown conflict resolution choice: ${choice}`);

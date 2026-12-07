@@ -61,3 +61,16 @@ test('a marker with too few iterations or from a newer version is refused', asyn
   await assert.rejects(unlockMarker(JSON.stringify({ ...marker, v: 2 }), 'pass'), /newer version/);
   await assert.rejects(createMarker(''), /Enter a passphrase/);
 });
+
+test('folder records seal, open and authenticate against their folder key', async () => {
+  const { key } = await createMarker('pass');
+  const { key: other } = await createMarker('pass');
+  const folder = { id: 'f1', name: 'Secret folder', parentId: null, createdAt: 1, updatedAt: 1 };
+  const sealed = await sealRecord(key, 'folder:f1', encodeRecord(folder));
+  assert.doesNotMatch(sealed, /Secret folder/);
+  assert.deepEqual(await openRecord(key, 'folder:f1', sealed), { record: folder, keyId: key.id });
+  await assert.rejects(openRecord(key, 'list:f1', sealed), /A collection in the bucket is damaged/);
+  await assert.rejects(openRecord(key, 'folder:other', sealed), /A folder in the bucket is damaged/);
+  await assert.rejects(openRecord(null, 'folder:f1', sealed), /A folder in the bucket is encrypted/);
+  await assert.rejects(openRecord(other, 'folder:f1', sealed), /A folder in the bucket was encrypted with another passphrase/);
+});

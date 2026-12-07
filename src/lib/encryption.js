@@ -7,12 +7,13 @@
 //
 // A sealed record is { v: 2, keyId, iv, data }: `data` is the plain record body (see encodeRecord
 // in sync-plan.js) encrypted with a fresh random IV. The record's storage key is the additional
-// authenticated data, so the bucket can't swap one collection's object for another's.
+// authenticated data, so the bucket can't swap one record's object for another's.
 //
-// What it doesn't hide: how many collections there are, their random ids, their sizes and when
-// they change. Whoever can write to the bucket can still delete records or put back older copies.
+// What it doesn't hide: how many collections and folders there are, their random ids, their sizes
+// and when they change. Whoever can write to the bucket can still delete records or put back older
+// copies.
 
-import { decodeRecord } from './sync-plan.js';
+import { decodeRecord, recordKind } from './sync-plan.js';
 
 export const MARKER_NAME = 'encryption.json';
 const ITERATIONS = 600_000;
@@ -115,13 +116,14 @@ export async function sealRecord(key, name, body) {
 export async function openRecord(key, name, body) {
   const parsed = JSON.parse(body);
   if (parsed?.v !== 2) return { record: decodeRecord(body), keyId: null };
-  if (!key) throw new Error('A collection in the bucket is encrypted. Enter the passphrase in Options.');
-  if (parsed.keyId !== key.id) throw new Error('A collection in the bucket was encrypted with another passphrase.');
+  const what = recordKind(name) === 'folder' ? 'A folder' : 'A collection';
+  if (!key) throw new Error(`${what} in the bucket is encrypted. Enter the passphrase in Options.`);
+  if (parsed.keyId !== key.id) throw new Error(`${what} in the bucket was encrypted with another passphrase.`);
   let plain;
   try {
     plain = await open(fromBase64(key.raw), name, parsed);
   } catch {
-    throw new Error('A collection in the bucket is damaged or was changed by something other than TabStore.');
+    throw new Error(`${what} in the bucket is damaged or was changed by something other than TabStore.`);
   }
   return { record: decodeRecord(plain), keyId: key.id };
 }

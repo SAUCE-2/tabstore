@@ -2,7 +2,7 @@
 
 # TabStore
 
-A browser extension for Chromium and Firefox. Save your open tabs into collections, restore them later, and sync the collections between browsers through **your own** S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO). Sync is optional and off by default. Set a passphrase and collections are encrypted in the browser (AES-256-GCM) before they are uploaded; without one they are uploaded as plain JSON.
+A browser extension for Chromium and Firefox. Save your open tabs into collections, restore them later, and sync your collections and folders between browsers through **your own** S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO). Sync is optional and off by default. Set a passphrase and collections and folders are encrypted in the browser (AES-256-GCM) before they are uploaded; without one they are uploaded as plain JSON.
 
 > Early development. Nothing is published to the stores yet.
 

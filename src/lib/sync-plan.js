@@ -1,6 +1,6 @@
 // What a sync does, decided without touching the network or storage, so node:test covers it.
 //
-// Every synced record (each collection) is one object in the bucket, and each browser remembers,
+// Every synced record (each collection and each folder) is one object in the bucket, and each browser remembers,
 // per record, the ETag and content hash it last synced. Comparing the two with what is there now
 // tells whether this browser, the bucket, or both changed the record since. Writes are conditional
 // on the ETag, so a browser that lost a race finds out (412) instead of overwriting.
@@ -10,12 +10,33 @@
 // together; a tombstone in the same object is one conditional write. Tombstones are never pruned.
 
 // Which storage.local keys are synced, and where in the bucket (under the chosen folder).
-const KINDS = [{ prefix: 'list:', remote: 'collections/' }];
+const KINDS = [
+  { kind: 'collection', prefix: 'list:', remote: 'collections/' },
+  { kind: 'folder', prefix: 'folder:', remote: 'folders/' },
+];
 
 // The hash stored for a record that is deleted, here or in the bucket.
 export const DELETED = 'deleted';
 
-export const isSynced = (key) => KINDS.some((k) => key.startsWith(k.prefix));
+export const recordKind = (key) => KINDS.find((k) => key.startsWith(k.prefix))?.kind ?? null;
+
+export const isSynced = (key) => Boolean(recordKind(key));
+
+// Copies a conflicting local record under a new storage key of the same kind so "Keep both" can
+// keep it beside the bucket's copy.
+export function copyRecord(key, record, copyId, now = Date.now()) {
+  const kind = KINDS.find((k) => key.startsWith(k.prefix));
+  if (!kind) throw new Error(`Unknown synced key: ${key}`);
+  return {
+    key: kind.prefix + copyId,
+    record: {
+      ...record,
+      id: copyId,
+      name: record.name ? `${record.name} (copy)` : 'Conflict copy',
+      updatedAt: now,
+    },
+  };
+}
 
 export function remoteKey(key, folder = '') {
   const kind = KINDS.find((k) => key.startsWith(k.prefix));
