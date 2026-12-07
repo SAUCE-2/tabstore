@@ -32,6 +32,35 @@
   "omnibox": {
     "keyword": "ts"
   },
+  "commands": {
+    "open": {
+      "description": "Open TabStore"
+    },
+    "save-window": {
+      "description": "Save all tabs in this window"
+    },
+    "save-group": {
+      "description": "Save all tabs in this tab group"
+    },
+    "save-selected": {
+      "description": "Save selected tabs"
+    },
+    "save-this": {
+      "description": "Save only this tab"
+    },
+    "save-others": {
+      "description": "Save all tabs except this one"
+    },
+    "save-left": {
+      "description": "Save tabs on the left"
+    },
+    "save-right": {
+      "description": "Save tabs on the right"
+    },
+    "save-all": {
+      "description": "Save tabs from all windows"
+    }
+  },
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true

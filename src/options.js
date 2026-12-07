@@ -1,6 +1,7 @@
-import { privateWindowNeedsPermission } from './lib/actions.js';
+import { isFirefox, privateWindowNeedsPermission } from './lib/actions.js';
 import { exportText, importText } from './lib/collections.js';
 import { endpointOrigin } from './lib/s3.js';
+import { shortcutSettingsHint } from './lib/shortcuts.js';
 import { api, getCollections, getSettings, onStorageChanged, putCollections, updateSettings } from './lib/store.js';
 import {
   SYNC_CONFIG_KEY,
@@ -284,6 +285,7 @@ $('#open-onboarding').addEventListener('click', () => {
   api.tabs.create({ url: api.runtime.getURL('onboarding.html') });
 });
 
+$('#shortcuts-hint').textContent = shortcutSettingsHint(isFirefox);
 renderSettings(await getSettings());
 $('#private-window-hint').hidden = !(await privateWindowNeedsPermission());
 renderSyncConfig(await getSyncConfig());

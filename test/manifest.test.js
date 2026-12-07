@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { COMMANDS } from '../src/lib/shortcuts.js';
 
 const read = async (path) => JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8'));
 
@@ -23,4 +24,15 @@ test('manifest description fits the 132-character store summary', async () => {
 test('package.json description matches the manifest, so the two never drift', async () => {
   const [pkg, manifest] = await Promise.all([read('../package.json'), read('../src/manifest.json')]);
   assert.equal(pkg.description, manifest.description);
+});
+
+test('manifest commands match shortcuts.js and stay within Chromium suggested_key limits', async () => {
+  const { commands } = await read('../src/manifest.json');
+  assert.deepEqual(Object.keys(commands).sort(), Object.keys(COMMANDS).sort());
+  let suggested = 0;
+  for (const [name, entry] of Object.entries(commands)) {
+    assert.ok(typeof entry.description === 'string' && entry.description.trim().length > 0, `${name} needs a description`);
+    if (entry.suggested_key) suggested += 1;
+  }
+  assert.ok(suggested <= 4, `Chromium allows at most 4 suggested_key bindings, found ${suggested}`);
 });

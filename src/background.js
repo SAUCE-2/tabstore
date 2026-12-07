@@ -1,6 +1,6 @@
 // Entry point for both browsers: Chromium runs it as a service worker, Firefox as an event page.
 // Listeners are registered at the top level so the browser can wake the script for them.
-import { excludeSiteOf, openPage, saveAllWindows, saveChosenTabs, saveTabs, saveWindow } from './lib/actions.js';
+import { excludeSiteOf, openPage, runCommand, saveAllWindows, saveChosenTabs, saveTabs, saveWindow } from './lib/actions.js';
 import * as omnibox from './lib/omnibox.js';
 import { api, getSettings, onStorageChanged } from './lib/store.js';
 import { initBackgroundSync } from './lib/sync.js';
@@ -82,6 +82,11 @@ if (api.omnibox) {
   api.omnibox.setDefaultSuggestion(omnibox.defaultSuggestion);
   api.omnibox.onInputChanged.addListener(async (text, suggest) => suggest(await omnibox.suggestions(text)));
   api.omnibox.onInputEntered.addListener((text, disposition) => omnibox.enter(text, disposition));
+}
+
+// Not in Firefox for Android, which has no keyboard shortcut API.
+if (api.commands) {
+  api.commands.onCommand.addListener((command, tab) => runCommand(command, tab));
 }
 
 applyActionPopup();
