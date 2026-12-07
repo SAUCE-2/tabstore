@@ -3,7 +3,7 @@
 // object in the bucket when syncing. Collection keys start "list:" because collections were called
 // lists in v0.1; renaming them would lose saved tabs.
 
-import { sortCollections } from './collections.js';
+import { resolveToolbarAction, sortCollections } from './collections.js';
 import { emptyFaviconCache, mergeFavicons, pruneFavicons } from './favicons.js';
 
 export const api = globalThis.browser ?? globalThis.chrome;
@@ -26,7 +26,6 @@ export const DEFAULT_SETTINGS = {
   discardRestoredTabs: false,
   restoreTarget: 'current',
   focusClickedTab: false,
-  useActionPopup: false,
   urlDisplay: 'full',
   toolbarAction: 'window',
   skipDuplicates: false,
@@ -142,7 +141,9 @@ export function pruneStoredFavicons() {
 
 export async function getSettings() {
   const { settings } = await api.storage.local.get('settings');
-  return { ...DEFAULT_SETTINGS, ...settings };
+  const merged = { ...DEFAULT_SETTINGS, ...settings, toolbarAction: resolveToolbarAction(settings) };
+  delete merged.useActionPopup;
+  return merged;
 }
 
 // Read-modify-write of the settings, serialised like updateCollection. `change` gets the current
@@ -150,7 +151,13 @@ export async function getSettings() {
 export function updateSettings(change) {
   return navigator.locks.request('tabstore-settings', async () => {
     const settings = await getSettings();
-    await api.storage.local.set({ settings: { ...settings, ...change(settings) } });
+    const patch = change(settings);
+    const merged = { ...settings, ...patch };
+    if (patch && 'useActionPopup' in patch && !('toolbarAction' in patch)) {
+      merged.toolbarAction = patch.useActionPopup ? 'popup' : merged.toolbarAction === 'popup' ? 'window' : merged.toolbarAction;
+    }
+    delete merged.useActionPopup;
+    await api.storage.local.set({ settings: merged });
   });
 }
 

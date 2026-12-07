@@ -137,6 +137,7 @@ $('#save-form').addEventListener('submit', async (event) => {
   $('#save').disabled = true;
   const collectionId = $('#destination').value || null;
   const name = collectionId ? '' : $('#collection-name').value;
+  const closeTabs = $('#close-tabs').checked;
   try {
     const result = await api.runtime.sendMessage({
       type: 'save-chosen',
@@ -144,6 +145,7 @@ $('#save-form').addEventListener('submit', async (event) => {
       tabIds: [...selected],
       collectionId,
       name,
+      closeTabs,
     });
     if (result?.ok) {
       window.close();

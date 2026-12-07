@@ -471,4 +471,5 @@ body[data-url-display="none"] .tabs .open { margin-right: auto; }
   padding: 0.35rem 0.6rem;
 }
 .popup-footer button.primary { justify-content: center; }
+.popup-option { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.9rem; cursor: pointer; }
 .popup-error { margin: 0; font-size: 0.85rem; color: var(--danger); }

@@ -80,18 +80,28 @@ async function navigateReady(page, url) {
 }
 
 describe('Action popup', { concurrency: Math.min(4, availableParallelism()) }, () => {
-  test('off by default, and toggling the option configures and clears the toolbar popup', async (t) => {
+  test('off by default, selecting popup configures and clears the toolbar popup, and legacy useActionPopup still works', async (t) => {
     const { browser, optionsUrl, control } = await setup(t);
     assert.equal(await getPopup(control), '');
 
     const options = await openTabStore(browser, optionsUrl);
-    assert.equal(await options.$eval('#use-action-popup', (el) => el.checked), false);
+    assert.equal(await options.$('#use-action-popup'), null, 'no duplicate toolbar button control');
+    assert.equal(await options.$eval('#toolbar-action', (el) => el.value), 'window');
 
-    await options.click('#use-action-popup');
+    await options.select('#toolbar-action', 'popup');
     await until(async () => (await getPopup(control)).endsWith('/popup.html'), 'popup to be set');
 
-    await options.click('#use-action-popup');
+    await options.select('#toolbar-action', 'window');
     await until(async () => (await getPopup(control)) === '', 'popup to be cleared');
+
+    // Legacy stored useActionPopup: true still resolves to popup and clears when changed.
+    await inExtension(control, ({ api }) => api.storage.local.set({ settings: { useActionPopup: true, toolbarAction: 'smart' } }));
+    await until(async () => (await getPopup(control)).endsWith('/popup.html'), 'legacy useActionPopup to set popup');
+    await until(async () => (await options.$eval('#toolbar-action', (el) => el.value)) === 'popup');
+
+    await options.select('#toolbar-action', 'smart');
+    await until(async () => (await getPopup(control)) === '', 'changing away from legacy popup clears it');
+    assert.equal((await inExtension(control, ({ store }) => store.getSettings())).toolbarAction, 'smart');
   });
 
   test('lists saveable tabs, supports select all/none, and saves checked tabs into a named collection', async (t) => {
@@ -194,6 +204,97 @@ describe('Action popup', { concurrency: Math.min(4, availableParallelism()) }, (
       ['c', true],
     ]);
     assert.equal(await popup.$eval('#tab-count', (el) => el.textContent), '2 of 3 tabs');
+  });
+
+  test('unchecking "Close saved tabs" saves tabs without closing them or opening TabStore', async (t) => {
+    const { browser, popupUrl, control, site } = await setup(t);
+    const popup = await browser.newPage();
+    const win = await newWindow(control, [site.url('a'), site.url('b')]);
+    await navigateReady(popup, `${popupUrl}?windowId=${win}`);
+
+    assert.equal(await popup.$eval('#close-tabs', (el) => el.checked), true);
+    await popup.click('#close-tabs');
+    await popup.type('#collection-name', 'Keep open');
+    await popup.click('#save');
+
+    await until(async () => (await windowState(control, win)).collections.length === 1);
+    const { collections, tabs } = await windowState(control, win);
+    assert.equal(collections[0].name, 'Keep open');
+    assert.deepEqual(collections[0].tabs.map((x) => x.title), ['a', 'b']);
+    assert.deepEqual(
+      tabs.map((x) => [x.url, x.page]),
+      [
+        [site.url('a'), false],
+        [site.url('b'), false],
+      ],
+      'tabs stay open and TabStore is not opened in that window',
+    );
+  });
+
+  test('respects skipDuplicates when creating or appending from the popup', async (t) => {
+    const { browser, popupUrl, control, site } = await setup(t);
+    const { existingId } = await inExtension(
+      control,
+      async ({ store }, url) => {
+        const { newCollection } = await import('/lib/collections.js');
+        const existing = newCollection([{ url, title: 'a' }], { name: 'Saved', now: 100 });
+        await store.putCollections([existing]);
+        await store.updateSettings(() => ({ skipDuplicates: true }));
+        return { existingId: existing.id };
+      },
+      site.url('a'),
+    );
+
+    // Partial duplicates into a new collection: only one copy of "b" is saved, all chosen tabs close.
+    const popup1 = await browser.newPage();
+    const win1 = await newWindow(control, [site.url('a'), site.url('b'), site.url('b')]);
+    await navigateReady(popup1, `${popupUrl}?windowId=${win1}`);
+    await popup1.type('#collection-name', 'Fresh');
+    await popup1.click('#save');
+
+    await until(async () => {
+      const { collections, tabs } = await windowState(control, win1);
+      return collections.length === 2 && tabs.length === 1 && tabs[0].page;
+    });
+    const after1 = await windowState(control, win1);
+    assert.deepEqual(
+      after1.collections.find((c) => c.name === 'Fresh').tabs.map((x) => x.title),
+      ['b'],
+    );
+
+    // All chosen tabs already saved: no new collection created, chosen tabs still close cleanly.
+    const popup2 = await browser.newPage();
+    const win2 = await newWindow(control, [site.url('a')]);
+    await navigateReady(popup2, `${popupUrl}?windowId=${win2}`);
+    await popup2.click('#save');
+
+    await until(async () => {
+      const { tabs } = await windowState(control, win2);
+      return tabs.length === 1 && tabs[0].page;
+    });
+    assert.equal((await windowState(control, win2)).collections.length, 2);
+
+    // Appending with skipDuplicates on and closeTabs off: only new URL appended, tabs stay open.
+    const popup3 = await browser.newPage();
+    const win3 = await newWindow(control, [site.url('b'), site.url('c')]);
+    await navigateReady(popup3, `${popupUrl}?windowId=${win3}`);
+    await popup3.select('#destination', existingId);
+    await popup3.click('#close-tabs');
+    await popup3.click('#save');
+
+    await until(async () => {
+      const { collections } = await windowState(control, win3);
+      return collections.find((c) => c.id === existingId)?.tabs.length === 2;
+    });
+    const after3 = await windowState(control, win3);
+    assert.deepEqual(
+      after3.collections.find((c) => c.id === existingId).tabs.map((x) => x.title),
+      ['a', 'c'],
+    );
+    assert.deepEqual(
+      after3.tabs.map((x) => x.url),
+      [site.url('b'), site.url('c')],
+    );
   });
 
   test('"Open TabStore" opens a pinned TabStore tab without saving anything', async (t) => {

@@ -121,16 +121,47 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     assert.deepEqual(tabs.map((x) => [x.page, x.pinned, x.active]), [[true, true, true], [false, false, false]]);
   });
 
-  test('"Save tabs from all windows" saves every window into one collection', async (t) => {
+  test('"Save tabs from all windows" saves each window into its own collection', async (t) => {
     const { control, site } = await setup(t);
     const one = await newWindow(control, [site.url('a')]);
     const two = await newWindow(control, [site.url('b'), site.url('c')]);
+    const pinnedOnly = await newWindow(control, [site.url('p')], [0]);
     await inExtension(control, ({ actions }, id) => actions.saveAllWindows(id), two);
-    const [collection] = await collectionsOf(control);
-    const urls = collection.tabs.map((x) => x.url);
-    for (const name of ['a', 'b', 'c']) assert.ok(urls.includes(site.url(name)), name);
+    const collections = await collectionsOf(control);
+    assert.equal(collections.length, 2, 'one collection per window with saveable tabs');
+    assert.deepEqual(
+      collections.map((c) => c.tabs.map((x) => x.title)).sort(),
+      [['a'], ['b', 'c']],
+    );
     assert.equal((await windowState(control, two)).tabs.filter((x) => !x.page).length, 0);
     assert.equal((await inExtension(control, ({ api }) => api.windows.getAll())).some((w) => w.id === one), false, 'an emptied window closes');
+    assert.deepEqual(
+      (await windowState(control, pinnedOnly)).tabs.map((x) => x.url),
+      [site.url('p')],
+      'a window with only pinned tabs stays open',
+    );
+  });
+
+  test('"Save tabs from all windows" respects skipDuplicates across existing collections and windows', async (t) => {
+    const { control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('a')]));
+    await inExtension(control, ({ store }) => store.updateSettings(() => ({ skipDuplicates: true })));
+
+    const win1 = await newWindow(control, [site.url('a'), site.url('b')]);
+    const win2 = await newWindow(control, [site.url('b'), site.url('c')]);
+    const win3 = await newWindow(control, [site.url('a'), site.url('c')]);
+    await inExtension(control, ({ actions }, id) => actions.saveAllWindows(id), win2);
+
+    const collections = await collectionsOf(control);
+    assert.equal(collections.length, 3);
+    assert.deepEqual(
+      collections.map((c) => c.tabs.map((x) => x.title)).sort(),
+      [['a'], ['b'], ['c']],
+    );
+    assert.equal((await windowState(control, win2)).tabs.filter((x) => !x.page).length, 0);
+    const openIds = (await inExtension(control, ({ api }) => api.windows.getAll())).map((w) => w.id);
+    assert.equal(openIds.includes(win1), false);
+    assert.equal(openIds.includes(win3), false);
   });
 
   test('"Restore tabs" opens the tabs in the TabStore window and removes the collection', async (t) => {
@@ -1129,6 +1160,8 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await until(async () => (await read()).toolbarAction === 'smart');
     await options.select('#toolbar-action', 'current');
     await until(async () => (await read()).toolbarAction === 'current');
+    await options.select('#toolbar-action', 'popup');
+    await until(async () => (await read()).toolbarAction === 'popup');
 
     await options.click('#skip-duplicates');
     await until(async () => (await read()).skipDuplicates === true);
