@@ -2,7 +2,7 @@
 // changes) and can also be called from Options or the TabStore page; navigator.locks serialises
 // every pass across all extension contexts.
 
-import { api } from './store.js';
+import { TREE_LOCK, api, collectionKey } from './store.js';
 import { S3Error, endpointOrigin, originPattern, s3Client, sha256 } from './s3.js';
 import {
   DELETED,
@@ -18,12 +18,14 @@ import {
 } from './sync-plan.js';
 
 export const SYNC_CONFIG_KEY = 'syncConfig';
-export const SYNC_STATE_KEY = 'syncState';
+const SYNC_STATE_KEY = 'syncState';
 export const SYNC_CONFLICTS_KEY = 'syncConflicts';
 export const SYNC_STATUS_KEY = 'syncStatus';
-export const PERIODIC_ALARM = 'tabstore-sync-periodic';
+const PERIODIC_ALARM = 'tabstore-sync-periodic';
+// One sync pass, or one change to the sync settings, at a time.
+const SYNC_LOCK = 'tabstore-sync';
 
-export const DEFAULT_SYNC_CONFIG = {
+const DEFAULT_SYNC_CONFIG = {
   enabled: false,
   endpoint: '',
   region: 'auto',
@@ -34,7 +36,7 @@ export const DEFAULT_SYNC_CONFIG = {
   intervalMinutes: 15,
 };
 
-export const DEFAULT_SYNC_STATUS = {
+const DEFAULT_SYNC_STATUS = {
   state: 'idle',
   lastSyncAt: null,
   error: null,
@@ -43,7 +45,7 @@ export const DEFAULT_SYNC_STATUS = {
 const MAX_RETRIES = 3;
 const DEBOUNCE_MS = 3000;
 
-export const recordHash = async (record) => (record ? sha256(canonicalJson(record)) : DELETED);
+const recordHash = async (record) => (record ? sha256(canonicalJson(record)) : DELETED);
 
 export async function getSyncConfig() {
   const { [SYNC_CONFIG_KEY]: config } = await api.storage.local.get(SYNC_CONFIG_KEY);
@@ -67,7 +69,7 @@ export function isConfigured(config) {
 // Saves sync settings. Changing the target bucket or folder resets the remembered ETags and
 // conflicts so records from different locations are never mixed.
 export async function saveSyncConfig(patch) {
-  const updated = await navigator.locks.request('tabstore-sync', async () => {
+  const updated = await navigator.locks.request(SYNC_LOCK, async () => {
     const prev = await getSyncConfig();
     const next = { ...prev, ...patch };
     const interval = Number(next.intervalMinutes);
@@ -84,20 +86,27 @@ export async function saveSyncConfig(patch) {
     await api.storage.local.set(writes);
     return next;
   });
-  await schedulePeriodicSync(updated);
+  await schedulePeriodicSync();
   return updated;
 }
 
-export async function schedulePeriodicSync(config) {
-  if (!api.alarms) return;
-  const cfg = config ?? (await getSyncConfig());
-  await api.alarms.clear(PERIODIC_ALARM);
-  if (cfg.enabled && isConfigured(cfg)) {
-    api.alarms.create(PERIODIC_ALARM, { periodInMinutes: cfg.intervalMinutes });
-  }
+// Makes the periodic alarm match the settings. It runs each time the background script starts,
+// which in Chromium is every time the service worker wakes, so it leaves a matching alarm alone:
+// creating it again would restart the interval, and frequent wakes would put the sync off forever.
+// It reads the settings under SYNC_LOCK, so a run that started before a save can't undo it.
+function schedulePeriodicSync() {
+  return navigator.locks.request(SYNC_LOCK, async () => {
+    const config = await getSyncConfig();
+    const alarm = await api.alarms.get(PERIODIC_ALARM);
+    if (!config.enabled || !isConfigured(config)) {
+      if (alarm) await api.alarms.clear(PERIODIC_ALARM);
+    } else if (alarm?.periodInMinutes !== config.intervalMinutes) {
+      await api.alarms.create(PERIODIC_ALARM, { periodInMinutes: config.intervalMinutes });
+    }
+  });
 }
 
-export async function hasEndpointPermission(endpoint) {
+async function hasEndpointPermission(endpoint) {
   if (!api.permissions) return true;
   try {
     return await api.permissions.contains({ origins: [originPattern(endpoint)] });
@@ -132,9 +141,20 @@ async function setStatus(patch) {
   await api.storage.local.set({ [SYNC_STATUS_KEY]: { ...prev, ...patch } });
 }
 
+// A conditional PUT that returns { etag } (the new ETag), or null when another browser wrote first
+// (412), so the pass goes round again.
+async function putUnlessRaced(client, key, record, etag) {
+  try {
+    return { etag: await client.put(key, encodeRecord(record), etag) };
+  } catch (err) {
+    if (err instanceof S3Error && err.status === 412) return null;
+    throw err;
+  }
+}
+
 // Runs one full two-way sync pass (retrying up to MAX_RETRIES times on 412 races).
 export function syncNow(fetchFn) {
-  return navigator.locks.request('tabstore-sync', async () => {
+  return navigator.locks.request(SYNC_LOCK, async () => {
     const config = await getSyncConfig();
     if (!config.enabled || !isConfigured(config)) return { skipped: true };
 
@@ -170,29 +190,14 @@ export function syncNow(fetchFn) {
           const rKey = remoteKey(step.key, folder);
           if (step.action === 'forget') {
             delete state[step.key];
-          } else if (step.action === 'upload') {
-            const record = localRecords.get(step.key);
-            try {
-              const etag = await client.put(rKey, encodeRecord(record), step.etag);
-              state[step.key] = { etag, hash: localHashes.get(step.key) };
-            } catch (err) {
-              if (err instanceof S3Error && err.status === 412) {
-                retry = true;
-                continue;
-              }
-              throw err;
+          } else if (step.action === 'upload' || step.action === 'delete') {
+            const record = step.action === 'upload' ? localRecords.get(step.key) : null;
+            const put = await putUnlessRaced(client, rKey, record, step.etag);
+            if (!put) {
+              retry = true;
+              continue;
             }
-          } else if (step.action === 'delete') {
-            try {
-              const etag = await client.put(rKey, encodeRecord(null), step.etag);
-              state[step.key] = { etag, hash: DELETED };
-            } catch (err) {
-              if (err instanceof S3Error && err.status === 412) {
-                retry = true;
-                continue;
-              }
-              throw err;
-            }
+            state[step.key] = { etag: put.etag, hash: step.action === 'upload' ? localHashes.get(step.key) : DELETED };
           } else if (step.action === 'fetch') {
             const fetched = await client.get(rKey);
             if (!fetched) {
@@ -202,10 +207,10 @@ export function syncNow(fetchFn) {
             const remoteRecord = decodeRecord(fetched.body);
             const remoteHash = await recordHash(remoteRecord);
 
-            // Re-read the local record under the collections lock so an edit made while the
-            // network request was in flight is never overwritten.
+            // Re-read the local record under the tree lock, which every edit holds, so an edit made
+            // while the request was in flight is never overwritten.
             let uploadLocal = null;
-            await navigator.locks.request('tabstore-collections', async () => {
+            await navigator.locks.request(TREE_LOCK, async () => {
               const current = (await api.storage.local.get(step.key))[step.key] ?? null;
               const currentHash = await recordHash(current);
               const synced = state[step.key];
@@ -236,16 +241,12 @@ export function syncNow(fetchFn) {
             });
 
             if (uploadLocal) {
-              try {
-                const etag = await client.put(rKey, encodeRecord(uploadLocal.record), fetched.etag);
-                state[step.key] = { etag, hash: uploadLocal.hash };
-              } catch (err) {
-                if (err instanceof S3Error && err.status === 412) {
-                  retry = true;
-                  continue;
-                }
-                throw err;
+              const put = await putUnlessRaced(client, rKey, uploadLocal.record, fetched.etag);
+              if (!put) {
+                retry = true;
+                continue;
               }
+              state[step.key] = { etag: put.etag, hash: uploadLocal.hash };
             }
           }
 
@@ -271,8 +272,8 @@ export function syncNow(fetchFn) {
 //   'remote' — replace this browser's copy with the bucket's copy
 //   'both'   — accept the bucket's copy and save this browser's copy as a new collection
 export async function resolveConflict(key, choice, fetchFn) {
-  await navigator.locks.request('tabstore-sync', async () => {
-    await navigator.locks.request('tabstore-collections', async () => {
+  await navigator.locks.request(SYNC_LOCK, async () => {
+    await navigator.locks.request(TREE_LOCK, async () => {
       const stored = await api.storage.local.get([SYNC_STATE_KEY, SYNC_CONFLICTS_KEY, key]);
       const state = { ...(stored[SYNC_STATE_KEY] ?? {}) };
       const conflicts = { ...(stored[SYNC_CONFLICTS_KEY] ?? {}) };
@@ -297,7 +298,7 @@ export async function resolveConflict(key, choice, fetchFn) {
           name: currentLocal.name ? `${currentLocal.name} (copy)` : 'Conflict copy',
           updatedAt: Date.now(),
         };
-        await api.storage.local.set({ [key]: conflict.remote, [`list:${copyId}`]: copy });
+        await api.storage.local.set({ [key]: conflict.remote, [collectionKey(copyId)]: copy });
         state[key] = { etag: conflict.remoteEtag, hash: remoteHash };
       } else {
         throw new Error(`Unknown conflict resolution choice: ${choice}`);
@@ -332,15 +333,9 @@ export function initBackgroundSync() {
     syncNow();
   });
 
-  api.runtime.onInstalled.addListener(() => {
-    schedulePeriodicSync();
+  api.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === PERIODIC_ALARM) syncNow();
   });
-
-  if (api.alarms) {
-    api.alarms.onAlarm.addListener((alarm) => {
-      if (alarm.name === PERIODIC_ALARM) syncNow();
-    });
-  }
 
   api.storage.onChanged.addListener(async (changes, area) => {
     if (area !== 'local') return;

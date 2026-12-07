@@ -38,7 +38,7 @@ const seedFolders = (page, folders) =>
     folders,
   );
 const focus = (page) => inExtension(page, async ({ api }) => api.tabs.update((await api.tabs.getCurrent()).id, { active: true }));
-const stored = (page) => inExtension(page, async ({ store }) => ({ collections: await store.getCollections(), folders: await store.getFolders() }));
+const stored = (page) => inExtension(page, ({ store }) => store.getTree());
 // The visible tree as indented lines: "  name (count)", with + for a closed folder, - for an
 // open one, and * for the selected item.
 const outline = (page) =>

@@ -698,7 +698,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     });
     await until(async () => (await collectionsOf(control))[0].locked === true);
     // Wait for every queued collection write to finish before checking the final state.
-    await control.evaluate(() => navigator.locks.request('tabstore-collections', () => {}));
+    await inExtension(control, ({ store }) => navigator.locks.request(store.TREE_LOCK, () => {}));
     assert.equal((await collectionsOf(control))[0].locked, true, 'two clicks labelled Lock leave it locked');
 
     const winId = await controlWindow(control);
