@@ -368,6 +368,7 @@ async function refresh() {
   render();
 }
 
+
 function showStatus(text, ms = 4000) {
   $('#status').textContent = text;
   clearTimeout(showStatus.timer);

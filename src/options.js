@@ -26,6 +26,9 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 
 function renderSettings(settings) {
   $('#use-action-popup').checked = settings.useActionPopup;
+  $('#toolbar-action').value = settings.toolbarAction;
+  $('#skip-duplicates').checked = settings.skipDuplicates;
+  $('#save-pinned-tabs').checked = settings.savePinnedTabs;
   $('#keep-after-restore').checked = settings.keepAfterRestore;
   $('#discard-restored-tabs').checked = settings.discardRestoredTabs;
   $('#restore-target').value = settings.restoreTarget;
@@ -53,6 +56,21 @@ $('#excluded-sites').addEventListener('click', async (event) => {
 $('#use-action-popup').addEventListener('change', (event) => {
   const useActionPopup = event.target.checked;
   updateSettings(() => ({ useActionPopup }));
+});
+
+$('#toolbar-action').addEventListener('change', (event) => {
+  const toolbarAction = event.target.value;
+  updateSettings(() => ({ toolbarAction }));
+});
+
+$('#skip-duplicates').addEventListener('change', (event) => {
+  const skipDuplicates = event.target.checked;
+  updateSettings(() => ({ skipDuplicates }));
+});
+
+$('#save-pinned-tabs').addEventListener('change', (event) => {
+  const savePinnedTabs = event.target.checked;
+  updateSettings(() => ({ savePinnedTabs }));
 });
 
 $('#keep-after-restore').addEventListener('change', (event) => {

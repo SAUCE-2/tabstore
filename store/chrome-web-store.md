@@ -16,7 +16,7 @@ It describes what the current release does, including optional sync. Keep it, th
 
 > TabStore saves your open tabs into collections so you can close them and get them back later. It is free and open source, with no account, no servers and no tracking. Your collections are kept in your browser, and leave it only if you turn on sync, for a bucket you own.
 >
-> • Click the TabStore button to save the window's unpinned tabs into a new collection and close them. Pinned tabs stay open and aren't saved.
+> • Click the TabStore button to save the window's unpinned tabs into a new collection and close them. In options, you can change what the button saves (the whole window, selected tabs when more than one is highlighted, or only the current tab), skip tabs that are already saved, or include pinned tabs.
 > • Right-click a page to save only part of the window: just this tab, every tab except this one, the tabs to its left or right, the selected tabs or the tab group. You can also save the tabs from all windows at once, or open TabStore without saving. The button's right-click menu has the most used of these.
 > • Choose "Never save tabs from this site" to keep a site's tabs open whenever you save.
 > • Find your collections in the sidebar. Restore a whole collection (in this window, a new window or an incognito/private window), or a single tab. Restored tabs leave the collection unless it is locked or you turn on "Keep collections after restoring", except in an incognito/private window where they always stay.

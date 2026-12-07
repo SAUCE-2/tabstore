@@ -989,4 +989,121 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
       return state.find((x) => x.url === site.url('b'))?.active === true;
     }, 'clicked tab to become active');
   });
+
+  test('the options page changes saving options and persists them', async (t) => {
+    const { browser, optionsUrl } = await setup(t);
+    const options = await openTabStore(browser, optionsUrl);
+    const read = () => inExtension(options, ({ store }) => store.getSettings());
+
+    assert.equal((await read()).toolbarAction, 'window');
+    assert.equal((await read()).skipDuplicates, false);
+    assert.equal((await read()).savePinnedTabs, false);
+
+    await options.select('#toolbar-action', 'smart');
+    await until(async () => (await read()).toolbarAction === 'smart');
+    await options.select('#toolbar-action', 'current');
+    await until(async () => (await read()).toolbarAction === 'current');
+
+    await options.click('#skip-duplicates');
+    await until(async () => (await read()).skipDuplicates === true);
+
+    await options.click('#save-pinned-tabs');
+    await until(async () => (await read()).savePinnedTabs === true);
+  });
+
+  test('toolbar button action respects current, smart and window settings', async (t) => {
+    const { control, site } = await setup(t);
+    const runAction = (win) =>
+      inExtension(
+        control,
+        async ({ api, actions }, windowId) => {
+          const [active] = await api.tabs.query({ windowId, active: true });
+          return actions.runToolbarAction(active);
+        },
+        win,
+      );
+
+    // "current" saves only the active tab.
+    await inExtension(control, ({ store }) => store.updateSettings(() => ({ toolbarAction: 'current' })));
+    const winCurrent = await newWindow(control, [site.url('a'), site.url('b')]);
+    await inExtension(
+      control,
+      async ({ api }, { win, url }) => {
+        const target = (await api.tabs.query({ windowId: win })).find((x) => x.url === url);
+        await api.tabs.update(target.id, { active: true });
+      },
+      { win: winCurrent, url: site.url('b') },
+    );
+    await runAction(winCurrent);
+    assert.deepEqual(titles(await collectionsOf(control)), [['b']]);
+    assert.deepEqual(
+      (await windowState(control, winCurrent)).tabs.filter((x) => !x.page).map((x) => x.url),
+      [site.url('a')],
+    );
+
+    // "smart" saves highlighted tabs when more than one is highlighted, otherwise the whole window.
+    await inExtension(control, ({ store }) => store.updateSettings(() => ({ toolbarAction: 'smart' })));
+    const winSmart = await newWindow(control, [site.url('c'), site.url('d'), site.url('e')]);
+    await inExtension(
+      control,
+      async ({ api }, win) => {
+        const tabs = await api.tabs.query({ windowId: win });
+        await api.tabs.highlight({ windowId: win, tabs: [tabs[0].index, tabs[2].index] });
+      },
+      winSmart,
+    );
+    await runAction(winSmart);
+    assert.deepEqual(titles(await collectionsOf(control))[0], ['c', 'e']);
+    assert.deepEqual(
+      (await windowState(control, winSmart)).tabs.filter((x) => !x.page).map((x) => x.url),
+      [site.url('d')],
+    );
+
+    // Only one tab left (not multi-selected): "smart" falls back to saving the window.
+    await inExtension(
+      control,
+      async ({ api }, { win, url }) => {
+        const target = (await api.tabs.query({ windowId: win })).find((x) => x.url === url);
+        await api.tabs.update(target.id, { active: true });
+      },
+      { win: winSmart, url: site.url('d') },
+    );
+    await runAction(winSmart);
+    assert.deepEqual(titles(await collectionsOf(control))[0], ['d']);
+    assert.deepEqual((await windowState(control, winSmart)).tabs.filter((x) => !x.page), []);
+  });
+
+  test('skipDuplicates skips already-saved and repeated URLs while still closing those browser tabs', async (t) => {
+    const { control, site } = await setup(t);
+    await save(control, await newWindow(control, [site.url('a')]));
+    await inExtension(control, ({ store }) => store.updateSettings(() => ({ skipDuplicates: true })));
+
+    // One already-saved URL, one new URL open twice: only one copy of "b" is saved, all three close.
+    const win = await newWindow(control, [site.url('a'), site.url('b'), site.url('b')]);
+    await save(control, win);
+    assert.deepEqual(titles(await collectionsOf(control)), [['b'], ['a']]);
+    assert.deepEqual((await windowState(control, win)).tabs.filter((x) => !x.page), []);
+
+    // All tabs already saved: no new collection is created, and the duplicate tab still closes.
+    const winAllDupes = await newWindow(control, [site.url('a')]);
+    await save(control, winAllDupes);
+    assert.equal((await collectionsOf(control)).length, 2);
+    assert.deepEqual((await windowState(control, winAllDupes)).tabs.filter((x) => !x.page), []);
+  });
+
+  test('savePinnedTabs allows saving and closing pinned web tabs while keeping TabStore pinned', async (t) => {
+    const { control, site } = await setup(t);
+    await inExtension(control, ({ store }) => store.updateSettings(() => ({ savePinnedTabs: true })));
+    const win = await newWindow(control, [site.url('pinned'), site.url('normal')], [0]);
+    await save(control, win);
+
+    const { collections, tabs } = await windowState(control, win);
+    assert.equal(collections.length, 1);
+    assert.deepEqual(collections[0].tabs.map((x) => x.title), ['pinned', 'normal']);
+    assert.deepEqual(
+      tabs.map((x) => [x.page ? 'tabstore' : x.url, x.pinned, x.active]),
+      [['tabstore', true, true]],
+      'pinned web tab closed, TabStore tab stays pinned and active',
+    );
+  });
 });
