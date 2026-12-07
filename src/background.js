@@ -10,8 +10,11 @@ api.action.onClicked.addListener((tab) => saveWindow(tab.windowId));
 // A page's right-click menu gets every item (the browser nests them under "TabStore"), wherever
 // on the page it opens: 'page' alone leaves it out over links, images and selected text. The
 // toolbar button's menu allows only six top-level items, so it gets the ones marked `button`;
-// a plain click on the button already saves the window.
-const ON_PAGE = ['page', 'frame', 'selection', 'link', 'editable', 'image', 'video', 'audio'];
+// a plain click on the button already saves the window. Browsers that know the 'tab' context
+// (Firefox, Chrome 150+) also show it on a tab's right-click menu in the tab strip, where "this
+// tab" means the tab clicked; older Chrome rejects that context.
+const TAB = api.contextMenus?.ContextType?.TAB;
+const MENU_CONTEXTS = ['page', 'frame', 'selection', 'link', 'editable', 'image', 'video', 'audio', ...(TAB ? [TAB] : [])];
 const MENU = [
   { id: 'open', title: 'Open TabStore', button: true },
   { type: 'separator' },
@@ -32,7 +35,7 @@ api.runtime.onInstalled.addListener(async ({ reason }) => {
   // Menu items outlive updates, so clear them before creating them again.
   await api.contextMenus.removeAll();
   MENU.forEach(({ button, ...item }, i) =>
-    api.contextMenus.create({ id: item.id ?? `separator-${i}`, ...item, contexts: button ? [...ON_PAGE, 'action'] : ON_PAGE }),
+    api.contextMenus.create({ id: item.id ?? `separator-${i}`, ...item, contexts: button ? [...MENU_CONTEXTS, 'action'] : MENU_CONTEXTS }),
   );
   if (reason === 'install') {
     await api.tabs.create({ url: api.runtime.getURL('onboarding.html') });
