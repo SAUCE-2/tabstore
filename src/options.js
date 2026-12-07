@@ -1,5 +1,5 @@
 import { isFirefox, privateWindowNeedsPermission } from './lib/actions.js';
-import { exportText, importText } from './lib/collections.js';
+import { COPY_FORMATS, exportText, importText } from './lib/collections.js';
 import { shortcutSettingsHint } from './lib/shortcuts.js';
 import { api, getCollections, getSettings, onStorageChanged, putCollections, updateSettings } from './lib/store.js';
 import {
@@ -31,6 +31,7 @@ function renderSettings(settings) {
   $('#restore-target').value = settings.restoreTarget;
   $('#focus-clicked-tab').value = settings.focusClickedTab ? 'foreground' : 'background';
   $('#url-display').value = settings.urlDisplay;
+  $('#copy-format').value = COPY_FORMATS.includes(settings.copyFormat) ? settings.copyFormat : 'url-title';
   $('#excluded-sites').replaceChildren(
     ...settings.excludedSites.map((site) => {
       const li = document.createElement('li');
@@ -77,6 +78,11 @@ $('#focus-clicked-tab').addEventListener('change', (event) => {
 $('#url-display').addEventListener('change', (event) => {
   const urlDisplay = event.target.value;
   updateSettings(() => ({ urlDisplay }));
+});
+
+$('#copy-format').addEventListener('change', (event) => {
+  const copyFormat = event.target.value;
+  updateSettings(() => ({ copyFormat }));
 });
 
 $('#export').addEventListener('click', async () => {

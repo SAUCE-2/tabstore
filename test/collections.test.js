@@ -13,7 +13,11 @@ import {
   renameCollection,
   dedupeCollection,
   dedupeAll,
+  COPY_FORMATS,
   exportText,
+  formatCopy,
+  formatHtml,
+  formatText,
   importText,
   clickSelection,
   limitSelection,
@@ -168,6 +172,77 @@ test('export writes "url | title" lines with a blank line between collections, o
   const a = newCollection([tab('https://a.test/')], { now: 2, id: ids });
   const b = newCollection([{ url: 'https://b.test/', title: '' }, tab('https://c.test/')], { now: 1, id: ids });
   assert.equal(exportText([a, b]), 'https://b.test/ | \nhttps://c.test/ | HTTPS://C.TEST/\n\nhttps://a.test/ | HTTPS://A.TEST/\n');
+});
+
+test('formatText formats collections as url-title, title-url, url or markdown, oldest first', () => {
+  const newer = newCollection([{ url: 'https://c.test/', title: 'C' }], { now: 2, id: ids });
+  const older = newCollection(
+    [
+      { url: 'https://a.test/', title: 'Alpha' },
+      { url: 'https://b.test/', title: '' },
+    ],
+    { now: 1, id: ids },
+  );
+
+  assert.deepEqual(COPY_FORMATS, ['url-title', 'title-url', 'url', 'markdown', 'rich']);
+  assert.equal(formatText([newer, older]), 'https://a.test/ | Alpha\nhttps://b.test/ | \n\nhttps://c.test/ | C\n');
+  assert.equal(formatText([newer, older], 'url-title'), 'https://a.test/ | Alpha\nhttps://b.test/ | \n\nhttps://c.test/ | C\n');
+  assert.equal(formatText([newer, older], 'title-url'), 'Alpha | https://a.test/\nhttps://b.test/ | https://b.test/\n\nC | https://c.test/\n');
+  assert.equal(formatText([newer, older], 'url'), 'https://a.test/\nhttps://b.test/\n\nhttps://c.test/\n');
+  assert.equal(
+    formatText([newer, older], 'markdown'),
+    '[Alpha](https://a.test/)\n[https://b.test/](https://b.test/)\n\n[C](https://c.test/)\n',
+  );
+  assert.equal(formatText([newer, older], 'unknown'), formatText([newer, older], 'url-title'), 'unknown formats fall back to url-title');
+  assert.equal(formatText([], 'url'), '');
+});
+
+test('markdown formatting escapes brackets, backslashes, angle brackets, newlines and URL parentheses cleanly', () => {
+  const collection = newCollection(
+    [
+      { url: 'https://en.wikipedia.org/wiki/Foo_(bar)', title: 'Foo [bar] \\ <baz>' },
+      { url: 'https://a.test/path with spaces<1>\\x', title: 'Line 1\nLine 2\r\nLine 3' },
+      { url: 'https://b.test/(x)', title: '' },
+    ],
+    { now: 1, id: ids },
+  );
+  assert.equal(
+    formatText([collection], 'markdown'),
+    '[Foo \\[bar\\] \\\\ \\<baz\\>](https://en.wikipedia.org/wiki/Foo_%28bar%29)\n' +
+      '[Line 1 Line 2 Line 3](https://a.test/path%20with%20spaces%3C1%3E%5Cx)\n' +
+      '[https://b.test/(x)](https://b.test/%28x%29)\n',
+  );
+});
+
+test('formatHtml and formatCopy build escaped HTML lists for rich links and plain text for every format', () => {
+  const older = newCollection(
+    [
+      { url: 'https://a.test/?x=1&y="2"', title: 'Tom & Jerry <3 \'quote\'' },
+      { url: 'https://b.test/', title: '' },
+    ],
+    { now: 1, id: ids },
+  );
+  const newer = newCollection([{ url: 'https://c.test/', title: 'C' }], { now: 2, id: ids });
+
+  const expectedHtml =
+    '<ul><li><a href="https://a.test/?x=1&amp;y=&quot;2&quot;">Tom &amp; Jerry &lt;3 &apos;quote&apos;</a></li>' +
+    '<li><a href="https://b.test/">https://b.test/</a></li></ul>\n' +
+    '<ul><li><a href="https://c.test/">C</a></li></ul>';
+
+  assert.equal(formatHtml([newer, older]), expectedHtml);
+  assert.equal(formatHtml([]), '');
+  assert.deepEqual(formatCopy([newer, older], 'rich'), {
+    text: 'https://a.test/?x=1&y="2" | Tom & Jerry <3 \'quote\'\nhttps://b.test/ | \n\nhttps://c.test/ | C\n',
+    html: expectedHtml,
+  });
+  assert.deepEqual(formatCopy([newer], 'markdown'), {
+    text: '[C](https://c.test/)\n',
+    html: null,
+  });
+  assert.deepEqual(formatCopy([newer]), {
+    text: 'https://c.test/ | C\n',
+    html: null,
+  });
 });
 
 test('import reads collections separated by blank lines, titles optional, and round-trips export', () => {

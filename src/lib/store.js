@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS = {
   useActionPopup: false,
   urlDisplay: 'full',
   excludedSites: [],
+  copyFormat: 'url-title',
 };
 
 const valuesUnder = (all, prefix) => Object.entries(all).filter(([k]) => k.startsWith(prefix)).map(([, value]) => value);

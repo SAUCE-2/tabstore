@@ -253,11 +253,49 @@ export function dedupeAll(collections, now = Date.now()) {
 
 const byAge = (collections) => [...collections].sort((a, b) => a.createdAt - b.createdAt);
 
+export const COPY_FORMATS = ['url-title', 'title-url', 'url', 'markdown', 'rich'];
+
+const escapeMarkdownText = (text) => text.replace(/\r?\n/g, ' ').replace(/[\\[\]<>]/g, '\\$&');
+const escapeMarkdownUrl = (url) => url.replace(/[()<>\\\s]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
+
+const LINE_FORMATS = {
+  'url-title': (t) => `${t.url} | ${t.title}`,
+  'title-url': (t) => `${t.title || t.url} | ${t.url}`,
+  url: (t) => t.url,
+  markdown: (t) => `[${escapeMarkdownText(t.title || t.url)}](${escapeMarkdownUrl(t.url)})`,
+};
+
+// Plain-text formatting for copying or exporting, oldest collection first, a blank line between
+// collections. Unknown formats fall back to "url | title".
+export function formatText(collections, format = 'url-title') {
+  const line = LINE_FORMATS[format] ?? LINE_FORMATS['url-title'];
+  return byAge(collections)
+    .filter((collection) => collection.tabs.length)
+    .map((collection) => collection.tabs.map(line).join('\n') + '\n')
+    .join('\n');
+}
+
+export function formatHtml(collections) {
+  return byAge(collections)
+    .filter((collection) => collection.tabs.length)
+    .map(
+      (collection) =>
+        `<ul>${collection.tabs.map((t) => `<li><a href="${escapeXml(t.url)}">${escapeXml(t.title || t.url)}</a></li>`).join('')}</ul>`,
+    )
+    .join('\n');
+}
+
+// Clipboard payload for the chosen format: plain text always, plus HTML for rich links.
+export function formatCopy(collections, format = 'url-title') {
+  return {
+    text: formatText(collections, format === 'rich' ? 'url-title' : format),
+    html: format === 'rich' ? formatHtml(collections) : null,
+  };
+}
+
 // Plain-text format: one "url | title" per line, a blank line between collections.
 export function exportText(collections) {
-  return byAge(collections)
-    .map((collection) => collection.tabs.map((t) => `${t.url} | ${t.title}`).join('\n') + '\n')
-    .join('\n');
+  return formatText(collections, 'url-title');
 }
 
 export function importText(text, { now = Date.now(), id = randomId } = {}) {

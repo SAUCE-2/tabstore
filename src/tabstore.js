@@ -17,12 +17,12 @@ import {
   deleteCollection,
   deleteFolder,
   deleteTabs,
-  exportText,
   flattenFolders,
   folderPath,
+  formatCopy,
   formatUrl,
-  LINK_DRAG_TYPES,
   limitSelection,
+  LINK_DRAG_TYPES,
   matchesQuery,
   moveCollection,
   moveFolder,
@@ -769,14 +769,28 @@ $('#open-selected').addEventListener('click', async () => {
   for (const c of groups) await openTabs(c.id, new Set(c.tabs.map((t) => t.id)), win);
 });
 
-$('#copy-selected').addEventListener('click', async () => {
+async function copyCollections(targetCollections) {
+  const count = targetCollections.reduce((sum, c) => sum + c.tabs.length, 0);
   try {
-    await navigator.clipboard.writeText(exportText(pickedCollections()));
-    showStatus(`Copied ${plural(picked.selected.size, 'link')}.`);
+    const { copyFormat } = await getSettings();
+    const { text, html } = formatCopy(targetCollections, copyFormat);
+    if (html && typeof ClipboardItem === 'function' && typeof navigator.clipboard.write === 'function') {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/plain': new Blob([text], { type: 'text/plain' }),
+        }),
+      ]);
+    } else {
+      await navigator.clipboard.writeText(text);
+    }
+    showStatus(`Copied ${plural(count, 'link')}.`);
   } catch {
     showStatus('Couldn’t copy to the clipboard.');
   }
-});
+}
+
+$('#copy-selected').addEventListener('click', () => copyCollections(pickedCollections()));
 
 $('#delete-selected').addEventListener('click', async () => {
   if (!deleteArmed) {
@@ -947,15 +961,9 @@ const menuActions = {
   'restore-here': async (id) => restoreCollection(id, await windowId()),
   'restore-new-window': (id) => restoreCollectionInNewWindow(id),
   'restore-private-window': restoreInPrivateWindow,
-  copy: async (id) => {
+  copy: (id) => {
     const collection = collections.find((c) => c.id === id);
-    if (!collection) return;
-    try {
-      await navigator.clipboard.writeText(exportText([collection]));
-      showStatus(`Copied ${plural(collection.tabs.length, 'link')}.`);
-    } catch {
-      showStatus('Couldn’t copy to the clipboard.');
-    }
+    if (collection) return copyCollections([collection]);
   },
   rename: (id) => {
     const input = $(`#collections [data-id="${id}"] .name`);
