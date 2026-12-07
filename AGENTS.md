@@ -10,3 +10,6 @@
 - User-facing claims (manifest `description`, `store/chrome-web-store.md`, `PRIVACY.md`, README intro, onboarding text) must match what the code does. Change them in the same PR as the behaviour. Sync uploads collections unencrypted today.
 - Don't name OneTab anywhere (UI, docs, listing); describe the `url | title` format instead.
 - British English everywhere.
+- No taglines, helper text or secondary labels in the UI. If a screen needs them to make sense, fix the layout instead. Error messages, empty states and counts stay.
+  - Good: a "Search" placeholder; a lock icon on a locked item
+  - Bad: "You can skip setup at any time."; "Search titles and URLs"; a tooltip saying "Unlock the collection first"
