@@ -14,7 +14,16 @@ import {
   toolbarScope,
 } from './collections.js';
 import { resolveCommand } from './shortcuts.js';
-import { api, getCollection, getCollections, getSettings, putCollections, updateCollection, updateSettings } from './store.js';
+import {
+  api,
+  cacheFavicons,
+  getCollection,
+  getCollections,
+  getSettings,
+  putCollections,
+  updateCollection,
+  updateSettings,
+} from './store.js';
 
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
 
@@ -46,6 +55,7 @@ async function saveAndClose(windowId, tabs) {
   if (toSave.length) {
     collection = newCollection(toSave);
     await putCollections([collection]);
+    if (isFirefox) await cacheFavicons(toSave);
   }
   await api.tabs.remove(eligible.map((t) => t.id));
   return collection;
@@ -109,6 +119,7 @@ export async function saveChosenTabs(windowId, tabIds, { collectionId = null, na
     });
     if (!saved) return null;
   }
+  if (isFirefox) await cacheFavicons(toSave);
   await openPage(windowId);
   await api.tabs.remove(toSave.map((t) => t.id));
   return saved;

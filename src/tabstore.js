@@ -40,8 +40,19 @@ import {
   singleTabDisposition,
   starredFirst,
 } from './lib/collections.js';
+import { emptyFaviconCache, faviconSrc } from './lib/favicons.js';
 import { shouldFocusSearch } from './lib/shortcuts.js';
-import { api, getSettings, getTree, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
+import {
+  FAVICONS_KEY,
+  api,
+  getFavicons,
+  getSettings,
+  getTree,
+  onStorageChanged,
+  touchesTree,
+  updateCollection,
+  updateTree,
+} from './lib/store.js';
 import { initSyncUi } from './lib/sync-ui.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -60,9 +71,12 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const windowId = async () => (await api.windows.getCurrent()).id;
 const label = (collection) => collection.name || dateFormat.format(collection.createdAt);
 
+const extensionUrl = api.runtime.getURL('');
+
 let collections = [];
 let folders = [];
 let tree = buildTree([], []);
+let favicons = emptyFaviconCache();
 let urlDisplay = 'full';
 // The collection or folder shown in the main pane, and the one Restore and More act on. Kept in
 // the URL hash, so a reload shows the same one.
@@ -169,6 +183,29 @@ function setSelected(id) {
   history.replaceState(null, '', id ? `#${id}` : location.pathname);
 }
 
+function applyFavicon(container, src) {
+  const img = container.querySelector('.favicon-img');
+  const fallback = container.querySelector('.favicon-fallback');
+  if (!src) {
+    img.hidden = true;
+    img.removeAttribute('src');
+    fallback.removeAttribute('hidden');
+    return;
+  }
+  img.addEventListener(
+    'error',
+    () => {
+      img.hidden = true;
+      img.removeAttribute('src');
+      fallback.removeAttribute('hidden');
+    },
+    { once: true },
+  );
+  img.src = src;
+  img.hidden = false;
+  fallback.setAttribute('hidden', '');
+}
+
 function collectionSection(collection, tabs) {
   const section = collectionTemplate.cloneNode(true).firstElementChild;
   section.dataset.id = collection.id;
@@ -184,6 +221,7 @@ function collectionSection(collection, tabs) {
     ...tabs.map((tab) => {
       const li = tabTemplate.cloneNode(true).firstElementChild;
       li.dataset.id = tab.id;
+      applyFavicon(li, faviconSrc(tab.url, { isFirefox, extensionUrl, cache: favicons }));
       const link = li.querySelector('.open');
       link.href = tab.url;
       link.textContent = tab.title || tab.url;
@@ -355,6 +393,10 @@ function render() {
 async function loadSettings() {
   ({ urlDisplay } = await getSettings());
   document.body.dataset.urlDisplay = urlDisplay;
+}
+
+async function loadFavicons() {
+  favicons = isFirefox ? await getFavicons() : emptyFaviconCache();
 }
 
 async function loadTree() {
@@ -1027,16 +1069,20 @@ addEventListener('resize', () => {
 addEventListener('hashchange', () => select(location.hash.slice(1)));
 
 onStorageChanged(async (changes) => {
-  let settingsChanged = false;
+  let needsRender = false;
   if ('settings' in changes) {
     await loadSettings();
-    settingsChanged = true;
+    needsRender = true;
+  }
+  if (isFirefox && FAVICONS_KEY in changes) {
+    await loadFavicons();
+    needsRender = true;
   }
   if (touchesTree(changes)) await refresh();
-  else if (settingsChanged) render();
+  else if (needsRender) render();
 });
 
-await Promise.all([loadSettings(), loadTree()]);
+await Promise.all([loadSettings(), loadTree(), loadFavicons()]);
 reveal(selectedId);
 render();
 await initSyncUi();

@@ -238,12 +238,16 @@ body:is([data-dragging="tab"], [data-dragging="outside"]) .drop-hint { display: 
 .collection.locked .name:hover, .collection.locked .name:focus { border-color: transparent; }
 
 .tabs { list-style: none; margin: 0.5rem 0 0; padding: 0; }
-.tabs li { display: flex; align-items: baseline; gap: 0.75rem; padding: 0.2rem 0.4rem; margin: 0 -0.4rem; border-radius: 6px; min-width: 0; }
+.tabs li { display: flex; align-items: baseline; gap: 0.5rem; padding: 0.2rem 0.4rem; margin: 0 -0.4rem; border-radius: 6px; min-width: 0; }
 .tabs li.picked { background: var(--selected); }
 .pick { margin: 0; padding: 0; align-self: center; accent-color: var(--accent); flex: none; }
+.favicon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; align-self: center; color: var(--muted); }
+.favicon-img { width: 16px; height: 16px; display: block; object-fit: contain; border-radius: 2px; }
+.favicon-img[hidden] { display: none; }
+.favicon-fallback { width: 16px; height: 16px; stroke-width: 1.75; }
 .open { color: var(--accent); text-decoration: none; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .open:hover { text-decoration: underline; }
-.url { color: var(--muted); font-size: 0.85em; flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.url { color: var(--muted); font-size: 0.85em; flex: 1 1 0; margin-left: 0.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .url[hidden] { display: none; }
 body[data-url-display="none"] .tabs .open { margin-right: auto; }
 .remove { border: none; background: none; color: var(--muted); padding: 0.1rem; align-self: center; }

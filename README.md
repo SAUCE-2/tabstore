@@ -38,6 +38,7 @@ To load it by hand, point "Load unpacked" (`chrome://extensions`) or "Load Tempo
 | `src/popup.html`, `.js` | The optional toolbar popup for choosing open tabs and a destination collection before saving. |
 | `src/onboarding.html`, `.js` | The guided setup page opened on first install (and re-openable from Options or the empty TabStore page). |
 | `src/lib/collections.js` | The collection model: pure functions, no browser APIs. Collections were called lists in v0.1, so their storage keys still start `list:`. |
+| `src/lib/favicons.js` | Pure favicon helpers: local Chromium `_favicon` URLs, safe data-URI validation and local-only cache merging/pruning. |
 | `src/lib/onboarding.js` | Pure onboarding helpers: step navigation, S3 provider presets and setup summary. |
 | `src/lib/store.js`, `actions.js`, `omnibox.js` | Storage (`storage.local`, one key per collection), tab actions and address bar search. |
 | `src/lib/sync-plan.js` | Pure sync logic: which records to upload, download or delete, and how conflicts resolve. |

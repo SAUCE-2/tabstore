@@ -58,12 +58,13 @@ Screenshots and promo tiles are 24-bit PNGs with no alpha channel, as the store 
 
 | Permission | Justification |
 | --- | --- |
-| `tabs` | Reads the titles and URLs of the open tabs so they can be saved into a collection. |
+| `tabs` | Reads the titles, URLs and icons of the open tabs so they can be saved into a collection. |
 | `storage` | Keeps the saved collections and the settings in the browser's extension storage. |
 | `unlimitedStorage` | Extension storage is capped at 10 MB without it, and people who save thousands of tabs go past that. |
 | `alarms` | Runs the periodic background sync (every 15 minutes by default) when the user has turned sync on. |
 | Host permission (`optional_host_permissions`) | **Requested at runtime, only for the bucket endpoint the user types in.** The extension signs S3 requests to that one endpoint itself, so the bucket needs no CORS rules. No other site is contacted and no page content is read. |
 | `contextMenus` | Adds TabStore's save options (this tab, all but this tab, tabs to the left or right, selected tabs, the tab group, all windows) and "Never save tabs from this site" to the right-click menu of web pages. The toolbar button's right-click menu gets a shorter set: open TabStore, the tab group, selected tabs, this tab, all but this tab, and all windows. |
+| `favicon` | Shows saved sites' icons from Chromium's local favicon cache without making network requests. |
 
 **Remote code:** No, I am not using remote code. (All code ships in the package; there is no `eval` and no remote code is loaded or run.)
 

@@ -4,16 +4,19 @@
 // lists in v0.1; renaming them would lose saved tabs.
 
 import { sortCollections } from './collections.js';
+import { emptyFaviconCache, mergeFavicons, pruneFavicons } from './favicons.js';
 
 export const api = globalThis.browser ?? globalThis.chrome;
 
 const PREFIX = 'list:';
 const FOLDER_PREFIX = 'folder:';
+export const FAVICONS_KEY = 'favicons';
 export const collectionKey = (id) => PREFIX + id;
 const folderKey = (id) => FOLDER_PREFIX + id;
 // Every read-modify-write of collections or folders holds this lock, across the background script,
 // every open page and sync.
 export const TREE_LOCK = 'tabstore-tree';
+const FAVICONS_LOCK = 'tabstore-favicons';
 
 // True when a storage change touched a collection or a folder.
 export const touchesTree = (changes) => Object.keys(changes).some((k) => k.startsWith(PREFIX) || k.startsWith(FOLDER_PREFIX));
@@ -57,29 +60,40 @@ export async function putCollections(collections) {
 }
 
 export async function deleteCollections(ids) {
-  if (ids.length) await api.storage.local.remove(ids.map(collectionKey));
+  if (!ids.length) return;
+  await api.storage.local.remove(ids.map(collectionKey));
+  await pruneStoredFavicons();
 }
 
 // Read-modify-write of one collection, serialised under TREE_LOCK. `change` returns the new collection,
 // the same one for no change, or null to delete it. An emptied collection is deleted too. Resolves
 // to false when the collection no longer exists.
-export function updateCollection(id, change) {
-  return navigator.locks.request(TREE_LOCK, async () => {
+export async function updateCollection(id, change) {
+  let removedTabs = false;
+  const found = await navigator.locks.request(TREE_LOCK, async () => {
     const collection = await getCollection(id);
     if (!collection) return false;
     const after = change(collection);
     if (after === collection) return true;
-    if (after?.tabs.length) await putCollections([after]);
-    else await deleteCollections([id]);
+    if (after?.tabs.length) {
+      await putCollections([after]);
+      removedTabs = after.tabs.length < collection.tabs.length;
+    } else {
+      await api.storage.local.remove(collectionKey(id));
+      removedTabs = true;
+    }
     return true;
   });
+  if (removedTabs) await pruneStoredFavicons();
+  return found;
 }
 
 // Read-modify-write of everything in the tree, serialised under TREE_LOCK. `change` gets
 // { collections, folders } and returns the collections and folders to write and the ids to delete;
 // it can return the collections it changed only, as dedupeAll does.
-export function updateTree(change) {
-  return navigator.locks.request(TREE_LOCK, async () => {
+export async function updateTree(change) {
+  let mayHaveRemoved = false;
+  await navigator.locks.request(TREE_LOCK, async () => {
     const { collections, folders } = await getTree();
     const { changed = [], deleted = [], changedFolders = [], deletedFolders = [] } = change({ collections, folders });
     const writes = {
@@ -89,6 +103,40 @@ export function updateTree(change) {
     const removals = [...deleted.map(collectionKey), ...deletedFolders.map(folderKey)];
     if (Object.keys(writes).length) await api.storage.local.set(writes);
     if (removals.length) await api.storage.local.remove(removals);
+    mayHaveRemoved = deleted.length > 0 || changed.length > 0;
+  });
+  if (mayHaveRemoved) await pruneStoredFavicons();
+}
+
+// Local-only favicon cache (used on Firefox where Chromium's /_favicon/ endpoint does not exist).
+// Never synced: sync-plan.js only syncs "list:" keys.
+export async function getFavicons() {
+  const { [FAVICONS_KEY]: favicons } = await api.storage.local.get(FAVICONS_KEY);
+  return favicons ?? emptyFaviconCache();
+}
+
+export function cacheFavicons(tabs) {
+  if (!tabs?.length) return Promise.resolve();
+  return navigator.locks.request(FAVICONS_LOCK, async () => {
+    const { [FAVICONS_KEY]: current } = await api.storage.local.get(FAVICONS_KEY);
+    const next = mergeFavicons(current, tabs);
+    if (next !== (current ?? null) && Object.keys(next.byUrl).length) {
+      await api.storage.local.set({ [FAVICONS_KEY]: next });
+    }
+  });
+}
+
+// Drops cached favicons whose URLs are no longer in any saved collection. Fast no-op when empty.
+export function pruneStoredFavicons() {
+  return navigator.locks.request(FAVICONS_LOCK, async () => {
+    const { [FAVICONS_KEY]: current } = await api.storage.local.get(FAVICONS_KEY);
+    if (!current || !Object.keys(current.byUrl ?? {}).length) return;
+    const collections = await getCollections();
+    const keptUrls = new Set(collections.flatMap((c) => c.tabs.map((t) => t.url)));
+    const next = pruneFavicons(current, keptUrls);
+    if (next === current) return;
+    if (Object.keys(next.byUrl).length) await api.storage.local.set({ [FAVICONS_KEY]: next });
+    else await api.storage.local.remove(FAVICONS_KEY);
   });
 }
 
