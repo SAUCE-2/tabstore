@@ -19,3 +19,8 @@ test('manifest description fits the 132-character store summary', async () => {
   const { description } = await read('../src/manifest.json');
   assert.ok(description.length <= 132, `${description.length} characters`);
 });
+
+test('package.json description matches the manifest, so the two never drift', async () => {
+  const [pkg, manifest] = await Promise.all([read('../package.json'), read('../src/manifest.json')]);
+  assert.equal(pkg.description, manifest.description);
+});

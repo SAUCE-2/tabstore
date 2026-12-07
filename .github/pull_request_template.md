@@ -4,5 +4,5 @@
 
 ## How I checked it
 
-- [ ] `npm run lint && npm test` pass
+- [ ] `npm run check` passes (lint, unit and browser tests)
 - [ ] Loaded unpacked in Chromium and Firefox (if it touches the extension)
