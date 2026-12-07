@@ -99,7 +99,7 @@ test('"New folder" makes a folder ready to rename, inside the open folder, and s
   assert.equal(folders.find((f) => f.name === 'Reading').parentId, work.id);
 });
 
-test('"Move to" puts a collection in a folder, and the folder shows and opens what is in it', async (t) => {
+test('"Move to" puts a collection in a folder, and the folder shows its folders and the tabs of its collections', async (t) => {
   const { page } = await setup(t);
   await seed(page, 'https://a.test/ | A\n');
   await page.waitForSelector('.collection');
@@ -114,10 +114,12 @@ test('"Move to" puts a collection in a folder, and the folder shows and opens wh
   await clickItem(page, 'Work');
   assert.deepEqual(await page.$$eval('.folder .item .label', (els) => els.map((el) => el.textContent)), ['Inner']);
   assert.equal(await page.$eval('.folder .count', (el) => el.textContent), '1 item, 1 tab');
+  assert.equal(await page.$('.collection'), null, 'a folder shows only its own collections');
   await page.click('.folder .item');
-  assert.deepEqual(await page.$$eval('.folder .item .label', (els) => els.map((el) => el.textContent)), [name]);
-  await page.click('.folder .item');
-  await page.waitForSelector('.collection');
+  assert.equal((await page.$$('.folder .item')).length, 0, 'Inner has no folders to list');
+  assert.deepEqual(await page.$$eval('.collection .open', (els) => els.map((el) => el.textContent)), ['A'], 'its collection shows with its tabs');
+  await clickItem(page, name);
+  assert.equal(await page.$('.folder'), null);
   assert.deepEqual(await page.$$eval('.collection .open', (els) => els.map((el) => el.textContent)), ['A']);
 
   // And back out to the top level.

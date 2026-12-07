@@ -126,7 +126,7 @@
     </li>
   </template>
 
-  <!-- The main pane when a folder is open: its name and what is in it. -->
+  <!-- The main pane when a folder is open: its name and its folders. Its collections follow as .collection sections. -->
   <template id="folder-template">
     <section class="folder">
       <div class="collection-head">
@@ -140,7 +140,7 @@
   </template>
 
   <template id="content-template">
-    <li><button class="item" type="button"><svg class="icon" aria-hidden="true"><use href="#i-tabs"/></svg><span class="label"></span><span class="count"></span></button></li>
+    <li><button class="item" type="button"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span class="label"></span><span class="count"></span></button></li>
   </template>
 
   <dialog id="move-dialog" aria-labelledby="move-title">
