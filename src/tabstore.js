@@ -190,25 +190,24 @@ function collectionSection(collection, tabs) {
   return section;
 }
 
-// A folder in the main pane: its name, then its folders and collections, each one opening on click.
+// A folder in the main pane: its name and its folders, each one opening on click. Its collections
+// follow it as their own sections, with their tabs.
 function folderSection(node) {
   const section = folderTemplate.cloneNode(true).firstElementChild;
   section.dataset.id = node.folder.id;
   section.querySelector('.name').value = node.folder.name;
   const items = node.folders.length + node.collections.length;
   section.querySelector('.count').textContent = `${plural(items, 'item')}, ${plural(node.tabCount, 'tab')}`;
-  const content = (id, text, count, icon) => {
+  const content = (id, text, count) => {
     const li = contentTemplate.cloneNode(true).firstElementChild;
     const button = li.querySelector('.item');
     button.dataset.id = id;
-    button.querySelector('use').setAttribute('href', icon);
     button.querySelector('.label').textContent = text;
     button.querySelector('.count').textContent = plural(count, 'tab');
     return li;
   };
   section.querySelector('.contents').append(
-    ...node.folders.map((child) => content(child.folder.id, child.folder.name, child.tabCount, '#i-folder')),
-    ...node.collections.map((c) => content(c.id, label(c), c.tabs.length, '#i-tabs')),
+    ...node.folders.map((child) => content(child.folder.id, child.folder.name, child.tabCount)),
   );
   section.querySelector('.empty-folder').hidden = items > 0;
   return section;
@@ -294,10 +293,14 @@ function render() {
   if (!selected()) setSelected(collections[0]?.id ?? tree.folders[0]?.folder.id ?? '');
   const folderNode = isFolder(selectedId) && findNode(selectedId);
 
-  // While searching, every collection with a match is shown; otherwise only the selected one.
-  const shown = collections
-    .map((collection) => ({ collection, tabs: collection.tabs.filter((t) => matchesQuery(t, query)) }))
-    .filter(({ collection, tabs }) => (query ? tabs.length : collection.id === selectedId));
+  // While searching, every collection with a match is shown; otherwise the selected collection, or
+  // every collection in the selected folder.
+  const shown =
+    folderNode && !query
+      ? folderNode.collections.map((collection) => ({ collection, tabs: collection.tabs }))
+      : collections
+          .map((collection) => ({ collection, tabs: collection.tabs.filter((t) => matchesQuery(t, query)) }))
+          .filter(({ collection, tabs }) => (query ? tabs.length : collection.id === selectedId));
 
   $('#tree').replaceChildren(...treeItems(tree));
   // One item takes Tab focus: the last one focused if it is still visible, else the selected one.

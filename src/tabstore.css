@@ -212,6 +212,7 @@ body:is([data-dragging="tab"], [data-dragging="open-tab"]) .drop-hint { display:
 
 /* A folder's contents in the main pane. */
 .contents { list-style: none; margin: 0.5rem 0 0; padding: 0; }
+.contents:empty { display: none; }
 .item { display: flex; width: 100%; gap: 0.5rem; text-align: left; border-color: transparent; background: none; }
 .item:hover { background: var(--selected); }
 .item .icon { color: var(--muted); }
