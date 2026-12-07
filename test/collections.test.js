@@ -35,6 +35,7 @@ import {
   buildTree,
   flattenFolders,
   matchesQuery,
+  searchCollections,
   findTabs,
   findTabByUrl,
   omniboxDescription,
@@ -446,24 +447,83 @@ test('deleting a folder moves what was in it up to its parent', () => {
   assert.deepEqual([top.changed[0].folderId, top.changedFolders[0].parentId], [null, null]);
 });
 
-test('search matches when every word of the query is in the title or URL, ignoring case', () => {
+test('search matches when every word of the query is in the title, URL or optional context, ignoring case', () => {
   const saved = { url: 'https://docs.test/omnibox', title: 'Address Bar API' };
   assert.ok(matchesQuery(saved, ''), 'an empty query matches everything');
+  assert.ok(matchesQuery(saved, '   '), 'a whitespace query matches everything');
   assert.ok(matchesQuery(saved, '  bar  '));
   assert.ok(matchesQuery(saved, 'OMNIBOX address'), 'words can match in the URL and the title');
   assert.ok(!matchesQuery(saved, 'address tabs'), 'every word has to match');
   assert.ok(!matchesQuery(saved, 'bar api zzz'));
+  assert.ok(matchesQuery(saved, 'extensions omnibox', ['Browser', 'Extensions']));
+  assert.ok(matchesQuery(saved, 'browser bar', 'Browser'));
+  assert.ok(!matchesQuery(saved, 'browserextensions', ['Browser', 'Extensions']), 'words do not bridge across fields');
 });
 
-test('finding tabs searches the newest collection first, keeps one tab per URL and stops at the limit', () => {
-  const older = { ...newCollection([tab('https://a.test/1'), tab('https://a.test/2')], { now: 1, id: ids }) };
-  const newer = { ...newCollection([tab('https://a.test/2'), tab('https://b.test/')], { now: 2, id: ids }) };
+test('searchCollections matches collection names, ancestor folder names and combined words', () => {
+  const folders = [
+    folder('travel', null, 'Travel'),
+    folder('summer', 'travel', 'Summer Holiday'),
+    folder('work', null, 'Work'),
+    folder('loopA', 'loopB', 'LoopA'),
+    folder('loopB', 'loopA', 'LoopB'),
+  ];
+  const holiday = {
+    ...newCollection(
+      [
+        { url: 'https://air.test/', title: 'Cheap Flights' },
+        { url: 'https://stay.test/', title: 'Seaside Hotel' },
+      ],
+      { name: 'Lisbon', now: 3, id: ids },
+    ),
+    folderId: 'summer',
+  };
+  const invoices = {
+    ...newCollection([{ url: 'https://pay.test/', title: 'Q1 Invoices' }], { name: 'Finance', now: 2, id: ids }),
+    folderId: 'work',
+  };
+  const orphan = {
+    ...newCollection([{ url: 'https://orphan.test/', title: 'Loose Note' }], { name: '', now: 1, id: ids }),
+    folderId: 'missing-folder',
+  };
+  const looped = {
+    ...newCollection([{ url: 'https://loop.test/', title: 'Cycle' }], { name: '', now: 0, id: ids }),
+    folderId: 'loopA',
+  };
+  const all = [holiday, invoices, orphan, looped];
+  const found = (query) => searchCollections(all, folders, query).map(({ collection, tabs }) => [collection.id, tabs.map((t) => t.title)]);
+
+  assert.deepEqual(found(''), [
+    [holiday.id, ['Cheap Flights', 'Seaside Hotel']],
+    [invoices.id, ['Q1 Invoices']],
+    [orphan.id, ['Loose Note']],
+    [looped.id, ['Cycle']],
+  ]);
+  assert.deepEqual(found('lisbon'), [[holiday.id, ['Cheap Flights', 'Seaside Hotel']]], 'matching a collection name returns all its tabs');
+  assert.deepEqual(found('travel'), [[holiday.id, ['Cheap Flights', 'Seaside Hotel']]], 'matching a grandparent folder returns all tabs below it');
+  assert.deepEqual(found('travel holiday'), [[holiday.id, ['Cheap Flights', 'Seaside Hotel']]]);
+  assert.deepEqual(found('holiday flights'), [[holiday.id, ['Cheap Flights']]], 'words can span folder name and tab title');
+  assert.deepEqual(found('lisbon stay.test'), [[holiday.id, ['Seaside Hotel']]], 'words can span collection name and tab URL');
+  assert.deepEqual(found('travel lisbon flights'), [[holiday.id, ['Cheap Flights']]]);
+  assert.deepEqual(found('work finance'), [[invoices.id, ['Q1 Invoices']]]);
+  assert.deepEqual(found('missing-folder'), [], 'a deleted folder id contributes no name');
+  assert.deepEqual(found('loopA'), [[looped.id, ['Cycle']]], 'folders in a loop still match their own name safely');
+  assert.deepEqual(found('loopB'), [], 'a broken loop does not inherit the other folder name');
+});
+
+test('finding tabs searches the newest collection first, keeps one tab per URL, matches names and folders, and stops at the limit', () => {
+  const older = { ...newCollection([tab('https://a.test/1'), tab('https://a.test/2')], { name: 'Archive', now: 1, id: ids }) };
+  const newer = { ...newCollection([tab('https://a.test/2'), tab('https://b.test/')], { name: 'Reading', now: 2, id: ids }), folderId: 'f2' };
+  const folders = [folder('f1', null, 'Personal'), folder('f2', 'f1', 'Holiday')];
   const found = findTabs([older, newer], 'test');
   assert.deepEqual(found.map(({ tab }) => tab.url), ['https://a.test/2', 'https://b.test/', 'https://a.test/1']);
   assert.equal(found[0].collection, newer, 'a duplicate URL comes from the newest collection');
   assert.deepEqual(findTabs([older, newer], 'a.test').map(({ tab }) => tab.url), ['https://a.test/2', 'https://a.test/1']);
   assert.equal(findTabs([older, newer], 'test', 2).length, 2);
   assert.deepEqual(findTabs([older, newer], 'nothing'), []);
+  assert.deepEqual(findTabs([older, newer], 'archive').map(({ tab }) => tab.url), ['https://a.test/1', 'https://a.test/2']);
+  assert.deepEqual(findTabs([older, newer], 'personal b.test', Infinity, folders).map(({ tab }) => tab.url), ['https://b.test/']);
+  assert.deepEqual(findTabs([older, newer], 'holiday', 1, folders).map(({ tab }) => tab.url), ['https://a.test/2']);
 });
 
 test('finding a tab by URL takes exact matches only, from the newest collection', () => {

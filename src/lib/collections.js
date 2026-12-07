@@ -108,22 +108,62 @@ export function toolbarScope(action, tabs) {
   return 'window';
 }
 
+const queryWords = (query) => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+// For each folder id, its own name and its ancestors' names (top level first), matching the tree.
+function folderNamesById(folders) {
+  const parents = effectiveParents(folders);
+  const byId = new Map(folders.map((f) => [f.id, f.name]));
+  const names = new Map();
+  for (const { id } of folders) {
+    const path = [];
+    for (let at = id; at && byId.has(at); at = parents.get(at)) path.unshift(byId.get(at));
+    names.set(id, path);
+  }
+  return names;
+}
+
 // Search, shared by the TabStore page and the address bar: a tab matches when every word of the
-// query appears in its title or URL, ignoring case. An empty query matches every tab.
-export function matchesQuery(tab, query) {
-  const text = `${tab.title}\n${tab.url}`.toLowerCase();
-  return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
+// query appears in its title, URL or optional context (collection and ancestor folder names),
+// ignoring case. An empty query matches every tab.
+export function matchesQuery(tab, query, context = []) {
+  const words = queryWords(query);
+  if (!words.length) return true;
+  const extra = typeof context === 'string' ? [context] : context;
+  const text = [tab.title, tab.url, ...extra].filter(Boolean).join('\n').toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
+// Collections that match `query`, each pared down to its matching tabs. A tab matches when every
+// word appears in its title, URL, collection name or ancestor folder names.
+export function searchCollections(collections, folders, query) {
+  const words = queryWords(query);
+  if (!words.length) return collections.map((collection) => ({ collection, tabs: collection.tabs }));
+  const folderNames = folderNamesById(folders);
+  const results = [];
+  for (const collection of collections) {
+    const contextText = [...(folderNames.get(collection.folderId) ?? []), collection.name].filter(Boolean).join('\n').toLowerCase();
+    const remaining = words.filter((word) => !contextText.includes(word));
+    const tabs = remaining.length
+      ? collection.tabs.filter((tab) => {
+          const text = `${tab.title ?? ''}\n${tab.url ?? ''}`.toLowerCase();
+          return remaining.every((word) => text.includes(word));
+        })
+      : collection.tabs;
+    if (tabs.length) results.push({ collection, tabs });
+  }
+  return results;
 }
 
 const byNewest = (collections) => [...collections].sort((a, b) => b.createdAt - a.createdAt);
 
 // Saved tabs that match, as { collection, tab }, newest collection first, one per URL, at most `limit`.
-export function findTabs(collections, query, limit = Infinity) {
+export function findTabs(collections, query, limit = Infinity, folders = []) {
   const found = new Map();
-  for (const collection of byNewest(collections)) {
-    for (const tab of collection.tabs) {
+  for (const { collection, tabs } of searchCollections(byNewest(collections), folders, query)) {
+    for (const tab of tabs) {
       if (found.size >= limit) return [...found.values()];
-      if (!found.has(tab.url) && matchesQuery(tab, query)) found.set(tab.url, { collection, tab });
+      if (!found.has(tab.url)) found.set(tab.url, { collection, tab });
     }
   }
   return [...found.values()];

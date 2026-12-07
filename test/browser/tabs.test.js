@@ -1106,4 +1106,68 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
       'pinned web tab closed, TabStore tab stays pinned and active',
     );
   });
+
+  test('search matches collection names and combines them with tab text, on the page and in the address bar', async (t) => {
+    const { control, site } = await setup(t);
+    await inExtension(
+      control,
+      async ({ store }, { flights, hotel, invoices }) => {
+        const { newCollection } = await import('/lib/collections.js');
+        await store.putCollections([
+          newCollection(
+            [
+              { url: flights, title: 'Flights' },
+              { url: hotel, title: 'Hotel' },
+            ],
+            { name: 'Holiday', now: 2 },
+          ),
+          newCollection([{ url: invoices, title: 'Invoices' }], { name: 'Work', now: 1 }),
+        ]);
+      },
+      { flights: site.url('flights'), hotel: site.url('hotel'), invoices: site.url('invoices') },
+    );
+    await until(async () => (await tree(control)).length === 2);
+
+    await control.type('#search', 'holiday');
+    assert.deepEqual(await shown(control), [['Flights', 'Hotel']], 'matching a collection name shows all of its tabs');
+
+    await control.type('#search', ' flights');
+    assert.deepEqual(await shown(control), [['Flights']], 'words can combine collection name and tab title');
+
+    await control.$eval('#search', (el) => (el.value = ''));
+    await control.type('#search', 'work 127.0.0.1');
+    assert.deepEqual(await shown(control), [['Invoices']], 'words can combine collection name and tab URL');
+
+    assert.deepEqual(
+      (await omnibox(control, (o) => o.suggestions('holiday'))).map((s) => s.content),
+      [site.url('flights'), site.url('hotel')],
+    );
+    assert.deepEqual(
+      (await omnibox(control, (o) => o.suggestions('holiday hotel'))).map((s) => s.content),
+      [site.url('hotel')],
+    );
+  });
+
+  test('the sidebar shows the total saved tab count and updates live as tabs are added, deleted and restored', async (t) => {
+    const { control, site } = await setup(t);
+    const total = () => control.$eval('#total-tabs', (el) => el.textContent);
+    assert.equal(await total(), '0 tabs');
+
+    await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
+    await until(async () => (await total()) === '2 tabs');
+
+    await save(control, await newWindow(control, [site.url('c')]));
+    await until(async () => (await total()) === '3 tabs');
+
+    await focus(control);
+    await control.click('#tree > li:nth-child(2) > .node');
+    await control.click('.collection li:nth-child(1) .remove');
+    await until(async () => (await total()) === '2 tabs');
+
+    await control.click('#restore');
+    await until(async () => (await total()) === '1 tab');
+
+    await control.click('#restore');
+    await until(async () => (await total()) === '0 tabs');
+  });
 });

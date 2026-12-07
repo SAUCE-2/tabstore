@@ -23,7 +23,6 @@ import {
   formatUrl,
   limitSelection,
   LINK_DRAG_TYPES,
-  matchesQuery,
   moveCollection,
   moveFolder,
   moveTab,
@@ -35,6 +34,7 @@ import {
   renameCollection,
   renameFolder,
   reorderCollection,
+  searchCollections,
   setLocked,
   setStarred,
   singleTabDisposition,
@@ -345,13 +345,13 @@ function render() {
 
   // While searching, every collection with a match is shown; otherwise the selected collection, or
   // every collection in the selected folder.
-  const shown =
-    folderNode && !query
+  const shown = query
+    ? searchCollections(collections, folders, query)
+    : folderNode
       ? folderNode.collections.map((collection) => ({ collection, tabs: collection.tabs }))
-      : collections
-          .map((collection) => ({ collection, tabs: collection.tabs.filter((t) => matchesQuery(t, query)) }))
-          .filter(({ collection, tabs }) => (query ? tabs.length : collection.id === selectedId));
+      : collections.filter((c) => c.id === selectedId).map((collection) => ({ collection, tabs: collection.tabs }));
 
+  $('#total-tabs').textContent = plural(tree.tabCount, 'tab');
   $('#tree').replaceChildren(...treeItems(tree));
   // One item takes Tab focus: the last one focused if it is still visible, else the selected one.
   const tabStop = itemOf(focusedId) ?? itemOf(selectedId) ?? visibleItems()[0];

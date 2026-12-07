@@ -246,3 +246,60 @@ test('a collection whose folder is gone, as after a sync, shows at the top level
   await until(async () => (await outline(page)).length === 3);
   assert.deepEqual((await outline(page)).slice(0, 2), [' Alpha', ' Bravo'], 'folders in a loop show at the top level');
 });
+
+test('search matches folder and ancestor folder names, even when collapsed, and combines them with tab text', async (t) => {
+  const { page } = await setup(t);
+  await seedFolders(page, [
+    ['f1', 'Travel'],
+    ['f2', 'Summer', 'f1'],
+    ['f3', 'Work'],
+  ]);
+  await inExtension(page, async ({ store }) => {
+    const { newCollection } = await import('/lib/collections.js');
+    await store.putCollections([
+      {
+        ...newCollection(
+          [
+            { url: 'https://flights.test/', title: 'Flights' },
+            { url: 'https://hotel.test/', title: 'Hotel' },
+          ],
+          { name: 'Lisbon', now: 2 },
+        ),
+        folderId: 'f2',
+      },
+      {
+        ...newCollection([{ url: 'https://notes.test/', title: 'Notes' }], { name: 'Docs', now: 1 }),
+        folderId: 'f3',
+      },
+    ]);
+  });
+  await until(async () => (await page.$eval('#total-tabs', (el) => el.textContent)) === '3 tabs');
+  assert.deepEqual(
+    (await outline(page)).map((line) => line.replace(/ \*$/, '')),
+    ['+Travel', '+Work'],
+    'folders start collapsed',
+  );
+
+  const shown = () => page.$$eval('.collection', (els) => els.map((el) => [...el.querySelectorAll('.open')].map((a) => a.textContent)));
+
+  await page.type('#search', 'travel');
+  assert.deepEqual(await shown(), [['Flights', 'Hotel']], 'ancestor folder name matches all tabs below it');
+
+  await page.$eval('#search', (el) => (el.value = ''));
+  await page.type('#search', 'summer');
+  assert.deepEqual(await shown(), [['Flights', 'Hotel']]);
+
+  await page.$eval('#search', (el) => (el.value = ''));
+  await page.type('#search', 'travel hotel');
+  assert.deepEqual(await shown(), [['Hotel']], 'combines ancestor folder name and tab title');
+
+  await page.$eval('#search', (el) => (el.value = ''));
+  await page.type('#search', 'travel lisbon flights');
+  assert.deepEqual(await shown(), [['Flights']], 'combines ancestor folder, collection name and tab title');
+
+  const suggested = await page.evaluate(async () => {
+    const omnibox = await import('/lib/omnibox.js');
+    return (await omnibox.suggestions('travel flights')).map((s) => s.content);
+  });
+  assert.deepEqual(suggested, ['https://flights.test/']);
+});

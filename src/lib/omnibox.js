@@ -1,10 +1,10 @@
 // The address bar keyword (`omnibox.keyword` in the manifest): typing "ts" and a space, then some
-// words, suggests saved tabs whose title or URL has every word. Picking one opens it like the
+// words, suggests saved tabs whose title, URL, collection name or folder has every word. Picking one opens it like the
 // TabStore page does; pressing Enter on the typed text opens the TabStore page searching for it.
 // Firefox for Android has no address bar API, so the background script checks for it first.
 import { findTabByUrl, findTabs, omniboxDescription } from './collections.js';
 import { isFirefox, openPage, openTab } from './actions.js';
-import { api, getCollections } from './store.js';
+import { api, getCollections, getTree } from './store.js';
 
 // Firefox shows only the first six suggestions; Chromium shows fewer than that anyway.
 const LIMIT = 6;
@@ -21,7 +21,8 @@ export const defaultSuggestion = {
 // A suggestion's content is the saved tab's URL: the browser shows it in the address bar while the
 // suggestion is highlighted, and hands it back to onInputEntered when it is picked.
 export async function suggestions(text) {
-  return findTabs(await getCollections(), text.trim(), LIMIT).map(({ tab }) => ({
+  const { collections, folders } = await getTree();
+  return findTabs(collections, text.trim(), LIMIT, folders).map(({ tab }) => ({
     content: tab.url,
     description: omniboxDescription(tab, { markup }),
   }));
