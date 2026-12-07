@@ -332,6 +332,7 @@ body[data-url-display="none"] .tabs .open { margin-right: auto; }
 .conflict-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
 .conflict-side h4 { margin: 0 0 0.25rem; font-size: 0.9rem; color: var(--muted); }
 .conflict-meta { margin: 0 0 0.5rem; font-weight: 600; }
+.conflict-location { margin: -0.25rem 0 0.5rem; font-size: 0.85rem; color: var(--muted); }
 .conflict-tabs { list-style: none; margin: 0; padding: 0; max-height: 14rem; overflow-y: auto; font-size: 0.85rem; }
 .conflict-tabs li { display: flex; flex-direction: column; padding: 0.2rem 0; border-top: 1px solid var(--border); }
 .conflict-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

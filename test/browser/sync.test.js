@@ -122,11 +122,26 @@ const runSync = (page) =>
 
 const getCollections = (page) => inExtension(page, ({ store }) => store.getCollections());
 
+const getTree = (page) => inExtension(page, ({ store }) => store.getTree());
+
 const putCollection = (page, collection) =>
   inExtension(page, ({ store }, c) => store.putCollections([c]), collection);
 
 const deleteCollection = (page, id) =>
   inExtension(page, ({ store }, id) => store.deleteCollections([id]), id);
+
+const putFolders = (page, folders) =>
+  inExtension(page, ({ store }, list) => store.putFolders(list), folders);
+
+const deleteFolderInTree = (page, id) =>
+  inExtension(
+    page,
+    async ({ store }, folderId) => {
+      const { deleteFolder } = await import('/lib/collections.js');
+      await store.updateTree((all) => deleteFolder(all.folders, all.collections, folderId));
+    },
+    id,
+  );
 
 test('two browsers sync collections, edits and deletions through S3', async (t) => {
   const s3 = await startS3Mock();
@@ -466,4 +481,217 @@ test('the options page turns encryption on and unlocks it', async (t) => {
   await options.type('#encryption-passphrase', 'correct horse');
   await options.click('#encryption-submit');
   await until(async () => (await state()) === 'Encrypted', 'unlocked again');
+});
+
+test('two browsers sync nested folders, collections in folders, moves and deletions through S3', async (t) => {
+  const s3 = await startS3Mock();
+  const a = await launch();
+  const b = await launch();
+  t.after(async () => {
+    await a.browser.close();
+    await b.browser.close();
+    s3.close();
+  });
+
+  const pageA = await openTabStore(a.browser, a.pageUrl);
+  const pageB = await openTabStore(b.browser, b.pageUrl);
+  await configureSync(pageA, s3.config);
+  await configureSync(pageB, s3.config);
+
+  const outer = { id: 'f-outer', name: 'Work', parentId: null, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000 };
+  const inner = { id: 'f-inner', name: 'Projects', parentId: 'f-outer', createdAt: 1_700_000_000_100, updatedAt: 1_700_000_000_100 };
+  const col = {
+    id: 'col-in-folder',
+    name: 'Specs',
+    folderId: 'f-inner',
+    createdAt: 1_700_000_000_200,
+    updatedAt: 1_700_000_000_200,
+    tabs: [{ id: 't1', url: 'https://example.com/spec', title: 'Spec' }],
+  };
+
+  await putFolders(pageA, [outer, inner]);
+  await putCollection(pageA, col);
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal(s3.objects.has('tabstore/folders/f-outer.json'), true);
+  assert.equal(s3.objects.has('tabstore/folders/f-inner.json'), true);
+  assert.equal(s3.objects.has('tabstore/collections/col-in-folder.json'), true);
+
+  assert.equal((await runSync(pageB)).ok, true);
+  await until(async () => (await getTree(pageB)).folders.length === 2, 'folders synced to B');
+  const treeB = await getTree(pageB);
+  assert.deepEqual(
+    treeB.folders.map((f) => [f.id, f.name, f.parentId]).sort(),
+    [
+      ['f-inner', 'Projects', 'f-outer'],
+      ['f-outer', 'Work', null],
+    ],
+  );
+  assert.equal(treeB.collections[0].folderId, 'f-inner');
+
+  // Rename and re-parent on B, sync back to A.
+  await putFolders(pageB, [{ ...inner, name: 'Active projects', parentId: null, updatedAt: 1_700_000_001_000 }]);
+  assert.equal((await runSync(pageB)).ok, true);
+  assert.equal((await runSync(pageA)).ok, true);
+  const movedOnA = (await getTree(pageA)).folders.find((f) => f.id === 'f-inner');
+  assert.equal(movedOnA.name, 'Active projects');
+  assert.equal(movedOnA.parentId, null);
+
+  // Delete the inner folder on A (moves its collection to top level and writes a folder tombstone), sync to B.
+  await deleteFolderInTree(pageA, 'f-inner');
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal(JSON.parse(s3.objects.get('tabstore/folders/f-inner.json').body).deleted, true);
+  assert.equal((await runSync(pageB)).ok, true);
+  const afterDeleteB = await getTree(pageB);
+  assert.deepEqual(afterDeleteB.folders.map((f) => f.id), ['f-outer']);
+  assert.equal(afterDeleteB.collections[0].folderId, null);
+});
+
+test('conflicting folder edits show side-by-side in the dialogue and resolve cleanly', async (t) => {
+  const s3 = await startS3Mock();
+  const a = await launch();
+  const b = await launch();
+  t.after(async () => {
+    await a.browser.close();
+    await b.browser.close();
+    s3.close();
+  });
+
+  const pageA = await openTabStore(a.browser, a.pageUrl);
+  const pageB = await openTabStore(b.browser, b.pageUrl);
+  await configureSync(pageA, s3.config);
+  await configureSync(pageB, s3.config);
+
+  const parentA = { id: 'p-a', name: 'Work', parentId: null, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000 };
+  const parentB = { id: 'p-b', name: 'Personal', parentId: null, createdAt: 1_700_000_000_100, updatedAt: 1_700_000_000_100 };
+  const baseFolder = { id: 'f-conf', name: 'Notes', parentId: null, createdAt: 1_700_000_000_200, updatedAt: 1_700_000_000_200 };
+  const childCol = {
+    id: 'c-child',
+    name: 'Links',
+    folderId: 'f-conf',
+    createdAt: 1_700_000_000_300,
+    updatedAt: 1_700_000_000_300,
+    tabs: [{ id: 't1', url: 'https://example.com/1', title: 'One' }],
+  };
+
+  await putFolders(pageA, [parentA, parentB, baseFolder]);
+  await putCollection(pageA, childCol);
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await runSync(pageB)).ok, true);
+
+  // Both browsers rename and move the same folder differently.
+  await putFolders(pageA, [{ ...baseFolder, name: 'Notes from A', parentId: 'p-a', updatedAt: 1_700_000_001_000 }]);
+  await putFolders(pageB, [{ ...baseFolder, name: 'Notes from B', parentId: 'p-b', updatedAt: 1_700_000_002_000 }]);
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await runSync(pageB)).ok, true);
+
+  await pageB.waitForSelector('#sync-banner:not([hidden])');
+  const bannerText = await pageB.$eval('#sync-banner', (el) => el.textContent);
+  assert.match(bannerText, /1 folder paused with a sync conflict/);
+
+  await pageB.click('#open-conflicts');
+  await pageB.waitForSelector('#conflict-dialog[open]');
+  const dialogText = await pageB.$eval('#conflict-dialog', (el) => el.textContent);
+  assert.match(dialogText, /Notes from B · Folder/);
+  assert.match(dialogText, /Personal/);
+  assert.match(dialogText, /Notes from A · Folder/);
+  assert.match(dialogText, /Work/);
+  assert.doesNotMatch(dialogText, /\btabs?\b/);
+
+  // Resolve with "Keep both": keeps A's folder (with its child collection) and copies B's as a folder, not a collection.
+  await pageB.click('#conflict-dialog [data-choice="both"]');
+  await until(async () => pageB.$eval('#sync-banner', (el) => el.hidden), 'folder conflict banner hidden');
+
+  const treeB = await getTree(pageB);
+  assert.equal(treeB.collections.length, 1, 'no bogus collection created from the copied folder');
+  assert.equal(treeB.collections[0].folderId, 'f-conf', 'child collection stays in the original folder');
+  const originalB = treeB.folders.find((f) => f.id === 'f-conf');
+  const copyB = treeB.folders.find((f) => f.name === 'Notes from B (copy)');
+  assert.equal(originalB.name, 'Notes from A');
+  assert.equal(originalB.parentId, 'p-a');
+  assert.ok(copyB, 'copied folder created under folder:*');
+  assert.equal(copyB.parentId, 'p-b');
+
+  // Sync the copied folder to A.
+  assert.equal((await runSync(pageB)).ok, true);
+  assert.equal((await runSync(pageA)).ok, true);
+  const treeA = await getTree(pageA);
+  assert.equal(treeA.collections.length, 1);
+  assert.ok(treeA.folders.some((f) => f.id === copyB.id && f.name === 'Notes from B (copy)' && f.parentId === 'p-b'));
+
+  // Resolve a second folder conflict with "Keep this browser's" (local) alongside a collection conflict to check the combined banner.
+  await putFolders(pageA, [{ ...originalB, name: 'A again', updatedAt: 1_700_000_003_000 }]);
+  await putFolders(pageB, [{ ...originalB, name: 'B wins', updatedAt: 1_700_000_004_000 }]);
+  await putCollection(pageA, { ...childCol, name: 'Links A', updatedAt: 1_700_000_003_000 });
+  await putCollection(pageB, { ...childCol, name: 'Links B', updatedAt: 1_700_000_004_000 });
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await runSync(pageB)).ok, true);
+
+  await pageB.waitForSelector('#sync-banner:not([hidden])');
+  assert.match(await pageB.$eval('#sync-banner', (el) => el.textContent), /1 collection and 1 folder paused with a sync conflict/);
+
+  await pageB.click('#open-conflicts');
+  await pageB.waitForSelector('#conflict-dialog[open]');
+  await pageB.click('#conflict-dialog [data-key="folder:f-conf"] [data-choice="local"]');
+  await pageB.click('#conflict-dialog [data-key="list:c-child"] [data-choice="remote"]');
+  await until(async () => pageB.$eval('#sync-banner', (el) => el.hidden), 'both conflicts resolved');
+
+  assert.equal((await runSync(pageB)).ok, true);
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await getTree(pageA)).folders.find((f) => f.id === 'f-conf').name, 'B wins');
+  assert.equal((await getTree(pageB)).collections.find((c) => c.id === 'c-child').name, 'Links A');
+});
+
+test('encrypted sync seals folders and decrypts folder changes across browsers', async (t) => {
+  const s3 = await startS3Mock();
+  const a = await launch();
+  const b = await launch();
+  t.after(async () => {
+    await a.browser.close();
+    await b.browser.close();
+    s3.close();
+  });
+
+  const pageA = await openTabStore(a.browser, a.pageUrl);
+  const pageB = await openTabStore(b.browser, b.pageUrl);
+  await configureSync(pageA, s3.config);
+  await configureSync(pageB, s3.config);
+
+  const folder = { id: 'f-secret', name: 'Private Folder', parentId: null, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000 };
+  const nested = { id: 'f-nested', name: 'Sub Folder', parentId: 'f-secret', createdAt: 1_700_000_000_100, updatedAt: 1_700_000_000_100 };
+  await putFolders(pageA, [folder, nested]);
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.match(s3.objects.get('tabstore/folders/f-secret.json').body, /Private Folder/);
+
+  // Turn encryption on: existing folders are re-uploaded sealed and hide their names.
+  assert.deepEqual(await enterPassphrase(pageA, 'correct horse'), { created: true });
+  assert.equal((await runSync(pageA)).ok, true);
+  for (const [key, { body }] of s3.objects) {
+    if (key.startsWith('tabstore/folders/')) assert.equal(JSON.parse(body).v, 2, `${key} is sealed`);
+    assert.doesNotMatch(body, /Private Folder|Sub Folder/, `${key} hides folder names`);
+  }
+
+  // B cannot sync folders until unlocked with the passphrase.
+  assert.equal((await runSync(pageB)).ok, false);
+  assert.equal((await getTree(pageB)).folders.length, 0);
+
+  assert.deepEqual(await enterPassphrase(pageB, 'correct horse'), { created: false });
+  assert.equal((await runSync(pageB)).ok, true);
+  const treeB = await getTree(pageB);
+  assert.deepEqual(
+    treeB.folders.map((f) => [f.id, f.name, f.parentId]).sort(),
+    [
+      ['f-nested', 'Sub Folder', 'f-secret'],
+      ['f-secret', 'Private Folder', null],
+    ],
+  );
+
+  // An edit to a folder on B uploads sealed and decrypts on A.
+  await putFolders(pageB, [{ ...nested, name: 'Renamed Secret Sub', updatedAt: 1_700_000_001_000 }]);
+  assert.equal((await runSync(pageB)).ok, true);
+  const sealedBody = s3.objects.get('tabstore/folders/f-nested.json').body;
+  assert.equal(JSON.parse(sealedBody).v, 2);
+  assert.doesNotMatch(sealedBody, /Renamed Secret Sub/);
+
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await getTree(pageA)).folders.find((f) => f.id === 'f-nested').name, 'Renamed Secret Sub');
 });

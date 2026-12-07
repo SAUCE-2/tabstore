@@ -12,7 +12,7 @@ const PREFIX = 'list:';
 const FOLDER_PREFIX = 'folder:';
 export const FAVICONS_KEY = 'favicons';
 export const collectionKey = (id) => PREFIX + id;
-const folderKey = (id) => FOLDER_PREFIX + id;
+export const folderKey = (id) => FOLDER_PREFIX + id;
 // Every read-modify-write of collections or folders holds this lock, across the background script,
 // every open page and sync.
 export const TREE_LOCK = 'tabstore-tree';

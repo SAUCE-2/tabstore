@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import {
   DELETED,
   canonicalJson,
+  copyRecord,
   decodeRecord,
   encodeRecord,
   folderPrefix,
   isSynced,
   localKey,
   plan,
+  recordKind,
   remoteKey,
   resolve,
 } from '../src/lib/sync-plan.js';
@@ -28,18 +30,50 @@ test('folderPrefix normalises slashes and empty values', () => {
 
 test('remoteKey and localKey round-trip synced keys and ignore unrelated objects', () => {
   assert.equal(isSynced('list:abc'), true);
+  assert.equal(isSynced('folder:abc'), true);
   assert.equal(isSynced('settings'), false);
+
+  assert.equal(recordKind('list:abc'), 'collection');
+  assert.equal(recordKind('folder:abc'), 'folder');
+  assert.equal(recordKind('settings'), null);
 
   assert.equal(remoteKey('list:abc'), 'collections/abc.json');
   assert.equal(remoteKey('list:abc', 'tabstore'), 'tabstore/collections/abc.json');
   assert.equal(localKey('collections/abc.json'), 'list:abc');
   assert.equal(localKey('tabstore/collections/abc.json', '/tabstore/'), 'list:abc');
 
+  assert.equal(remoteKey('folder:abc'), 'folders/abc.json');
+  assert.equal(remoteKey('folder:abc', 'tabstore'), 'tabstore/folders/abc.json');
+  assert.equal(localKey('folders/abc.json'), 'folder:abc');
+  assert.equal(localKey('tabstore/folders/abc.json', '/tabstore/'), 'folder:abc');
+
   assert.equal(localKey('other/abc.json'), null);
   assert.equal(localKey('collections/sub/abc.json'), null);
   assert.equal(localKey('collections/abc.txt'), null);
   assert.equal(localKey('collections/.json'), null);
   assert.equal(localKey('collections/abc.json', 'tabstore'), null);
+  assert.equal(localKey('folders/sub/abc.json'), null);
+  assert.equal(localKey('folders/abc.txt'), null);
+  assert.equal(localKey('folders/.json'), null);
+  assert.equal(localKey('folders/abc.json', 'tabstore'), null);
+});
+
+test('copyRecord copies collections and folders under a new key of the same kind', () => {
+  const collection = { id: 'c1', name: 'Reading', folderId: 'f1', createdAt: 1, updatedAt: 2, tabs: [{ id: 't1', url: 'https://a.test/', title: 'A' }] };
+  assert.deepEqual(copyRecord('list:c1', collection, 'c2', 10), {
+    key: 'list:c2',
+    record: { ...collection, id: 'c2', name: 'Reading (copy)', updatedAt: 10 },
+  });
+  assert.equal(copyRecord('list:c1', { ...collection, name: '' }, 'c2', 10).record.name, 'Conflict copy');
+
+  const folder = { id: 'f1', name: 'Work', parentId: 'p1', createdAt: 1, updatedAt: 2 };
+  assert.deepEqual(copyRecord('folder:f1', folder, 'f2', 20), {
+    key: 'folder:f2',
+    record: { id: 'f2', name: 'Work (copy)', parentId: 'p1', createdAt: 1, updatedAt: 20 },
+  });
+  assert.equal(copyRecord('folder:f1', { ...folder, name: '' }, 'f2', 20).record.name, 'Conflict copy');
+
+  assert.throws(() => copyRecord('settings', {}, 'x'), /Unknown synced key/);
 });
 
 test('canonicalJson produces identical output regardless of key order', () => {
@@ -120,12 +154,47 @@ test('plan uploads every record again when the encryption key changes', () => {
     'list:a': { etag: 'e1', hash: 'h1' },
     'list:gone': { etag: 'e2', hash: DELETED },
     'list:done': { etag: 'e3', hash: 'h3', keyId: 'k1' },
+    'folder:f1': { etag: 'e4', hash: 'h4' },
+    'folder:fgone': { etag: 'e5', hash: DELETED },
   };
-  const local = new Map([['list:a', 'h1'], ['list:done', 'h3']]);
-  const remote = new Map([['list:a', 'e1'], ['list:gone', 'e2'], ['list:done', 'e3']]);
+  const local = new Map([['list:a', 'h1'], ['list:done', 'h3'], ['folder:f1', 'h4']]);
+  const remote = new Map([['list:a', 'e1'], ['list:gone', 'e2'], ['list:done', 'e3'], ['folder:f1', 'e4'], ['folder:fgone', 'e5']]);
   assert.deepEqual(plan({ local, remote, state }), [{ key: 'list:done', action: 'upload', etag: 'e3' }]);
   assert.deepEqual(plan({ local, remote, state, keyId: 'k1' }), [
     { key: 'list:a', action: 'upload', etag: 'e1' },
+    { key: 'folder:f1', action: 'upload', etag: 'e4' },
     { key: 'list:gone', action: 'delete', etag: 'e2' },
+    { key: 'folder:fgone', action: 'delete', etag: 'e5' },
   ]);
+});
+
+test('plan handles folders alongside collections for uploads, fetches, tombstones and pauses', () => {
+  const steps = plan({
+    local: new Map([
+      ['folder:new', 'fh1'],
+      ['folder:edited', 'fh2-new'],
+      ['folder:paused', 'fh3-local'],
+    ]),
+    remote: new Map([
+      ['folder:remote-new', 'fe-new'],
+      ['folder:edited', 'fe2'],
+      ['folder:deleted', 'fe4'],
+      ['folder:paused', 'fe3-new'],
+    ]),
+    state: {
+      'folder:edited': { etag: 'fe2', hash: 'fh2' },
+      'folder:deleted': { etag: 'fe4', hash: 'fh4' },
+      'folder:paused': { etag: 'fe3', hash: 'fh3' },
+      'folder:gone': { etag: 'fe5', hash: 'fh5' },
+    },
+    paused: new Set(['folder:paused']),
+  });
+
+  const byKey = Object.fromEntries(steps.map((s) => [s.key, s]));
+  assert.deepEqual(byKey['folder:new'], { key: 'folder:new', action: 'upload', etag: null });
+  assert.deepEqual(byKey['folder:remote-new'], { key: 'folder:remote-new', action: 'fetch', etag: 'fe-new' });
+  assert.deepEqual(byKey['folder:edited'], { key: 'folder:edited', action: 'upload', etag: 'fe2' });
+  assert.deepEqual(byKey['folder:deleted'], { key: 'folder:deleted', action: 'delete', etag: 'fe4' });
+  assert.deepEqual(byKey['folder:gone'], { key: 'folder:gone', action: 'forget' });
+  assert.equal(byKey['folder:paused'], undefined);
 });

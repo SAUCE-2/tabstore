@@ -1,7 +1,9 @@
 // Sync banner and side-by-side conflict resolution dialogue for the TabStore page.
 // Built dynamically so tabstore.html and tabstore.js stay minimal.
 
-import { api, onStorageChanged } from './store.js';
+import { folderPath } from './collections.js';
+import { api, getTree, onStorageChanged, touchesTree } from './store.js';
+import { recordKind } from './sync-plan.js';
 import {
   SYNC_CONFLICTS_KEY,
   SYNC_STATUS_KEY,
@@ -27,13 +29,48 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function renderSide(heading, collection) {
+function folderLocation(parentId, folders) {
+  if (!parentId) return 'Top level';
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const parent = byId.get(parentId);
+  if (!parent) return 'Top level';
+  return [...folderPath(folders, parent.id), parent.id]
+    .map((id) => byId.get(id)?.name)
+    .filter(Boolean)
+    .join(' / ');
+}
+
+function conflictBannerText(entries) {
+  let collections = 0;
+  let folders = 0;
+  for (const conflict of entries) {
+    if (recordKind(conflict.key) === 'folder') folders += 1;
+    else collections += 1;
+  }
+  const parts = [];
+  if (collections) parts.push(plural(collections, 'collection'));
+  if (folders) parts.push(plural(folders, 'folder'));
+  return `${parts.join(' and ')} paused with a sync conflict.`;
+}
+
+function renderFolderSide(heading, folder, folders) {
+  return el(
+    'div',
+    { className: 'conflict-side' },
+    el('h4', {}, heading),
+    el('p', { className: 'conflict-meta' }, `${folder?.name || 'Deleted'} · Folder`),
+    el('p', { className: 'conflict-location' }, folderLocation(folder?.parentId, folders)),
+  );
+}
+
+function renderCollectionSide(heading, collection, showLocation, folders) {
   const tabs = collection?.tabs ?? [];
   return el(
     'div',
     { className: 'conflict-side' },
     el('h4', {}, heading),
     el('p', { className: 'conflict-meta' }, `${label(collection)} · ${plural(tabs.length, 'tab')}`),
+    ...(showLocation ? [el('p', { className: 'conflict-location' }, folderLocation(collection?.folderId, folders))] : []),
     el(
       'ul',
       { className: 'conflict-tabs' },
@@ -46,6 +83,24 @@ function renderSide(heading, collection) {
         ),
       ),
     ),
+  );
+}
+
+function renderConflictColumns(conflict, folders) {
+  if (recordKind(conflict.key) === 'folder') {
+    return el(
+      'div',
+      { className: 'conflict-columns' },
+      renderFolderSide('This browser', conflict.local, folders),
+      renderFolderSide('Other browser', conflict.remote, folders),
+    );
+  }
+  const showLocation = (conflict.local?.folderId ?? null) !== (conflict.remote?.folderId ?? null);
+  return el(
+    'div',
+    { className: 'conflict-columns' },
+    renderCollectionSide('This browser', conflict.local, showLocation, folders),
+    renderCollectionSide('Other browser', conflict.remote, showLocation, folders),
   );
 }
 
@@ -69,6 +124,7 @@ export async function initSyncUi() {
 
   let conflicts = {};
   let status = {};
+  let folders = [];
 
   function renderDialog() {
     const entries = Object.values(conflicts);
@@ -84,12 +140,7 @@ export async function initSyncUi() {
         el(
           'section',
           { className: 'conflict-item', dataset: { key: conflict.key } },
-          el(
-            'div',
-            { className: 'conflict-columns' },
-            renderSide('This browser', conflict.local),
-            renderSide('Other browser', conflict.remote),
-          ),
+          renderConflictColumns(conflict, folders),
           el(
             'div',
             { className: 'row conflict-actions' },
@@ -103,12 +154,12 @@ export async function initSyncUi() {
   }
 
   function renderBanner() {
-    const count = Object.keys(conflicts).length;
-    if (count) {
+    const entries = Object.values(conflicts);
+    if (entries.length) {
       banner.hidden = false;
       banner.classList.toggle('is-error', false);
       banner.replaceChildren(
-        el('span', {}, `${plural(count, 'collection')} paused with a sync conflict.`),
+        el('span', {}, conflictBannerText(entries)),
         el('button', { id: 'open-conflicts', type: 'button', className: 'primary' }, 'Resolve conflicts'),
       );
     } else if (status.state === 'error' && status.error) {
@@ -126,7 +177,9 @@ export async function initSyncUi() {
   }
 
   async function refresh() {
-    [conflicts, status] = await Promise.all([getSyncConflicts(), getSyncStatus()]);
+    let tree;
+    [conflicts, status, tree] = await Promise.all([getSyncConflicts(), getSyncStatus(), getTree()]);
+    folders = tree.folders;
     renderBanner();
     renderDialog();
   }
@@ -159,7 +212,9 @@ export async function initSyncUi() {
   });
 
   onStorageChanged(async (changes) => {
-    if (changes[SYNC_CONFLICTS_KEY] || changes[SYNC_STATUS_KEY]) await refresh();
+    if (changes[SYNC_CONFLICTS_KEY] || changes[SYNC_STATUS_KEY] || (Object.keys(conflicts).length && touchesTree(changes))) {
+      await refresh();
+    }
   });
 
   await refresh();
