@@ -1,6 +1,8 @@
 // Pure logic for the onboarding flow: step order, S3-compatible provider presets and setup
 // summary. No browser APIs, so it is unit-tested in test/onboarding.test.js.
 
+import { endpointOrigin } from './s3.js';
+
 export const STEPS = ['preferences', 'sync', 'done'];
 
 export const S3_PROVIDERS = [
@@ -47,15 +49,29 @@ export function providerById(id) {
   return S3_PROVIDERS.find((p) => p.id === id) ?? S3_PROVIDERS[0];
 }
 
+const PROVIDER_DOMAINS = [
+  ['r2', 'r2.cloudflarestorage.com'],
+  ['aws', 'amazonaws.com'],
+  ['aws', 'amazonaws.com.cn'],
+  ['b2', 'backblazeb2.com'],
+];
+
 // Guesses which provider preset matches an existing endpoint URL, so reopening onboarding
-// highlights the right card.
+// highlights the right card. Matches on the hostname, so a domain in the path or query, or
+// as a prefix of another host, does not count.
 export function detectProvider(endpoint) {
-  const value = (endpoint ?? '').trim().toLowerCase();
+  const value = (endpoint ?? '').trim();
   if (!value) return 'r2';
-  if (value.includes('r2.cloudflarestorage.com')) return 'r2';
-  if (value.includes('amazonaws.com')) return 'aws';
-  if (value.includes('backblazeb2.com')) return 'b2';
-  return 'custom';
+  let hostname;
+  try {
+    hostname = new URL(endpointOrigin(value)).hostname;
+  } catch {
+    return 'custom';
+  }
+  const match = PROVIDER_DOMAINS.find(
+    ([, domain]) => hostname === domain || hostname.endsWith(`.${domain}`),
+  );
+  return match ? match[0] : 'custom';
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;

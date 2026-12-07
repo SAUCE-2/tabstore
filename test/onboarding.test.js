@@ -38,6 +38,15 @@ test('detectProvider recognises common S3 endpoints and defaults cleanly', () =>
   assert.equal(detectProvider('https://s3.eu-west-1.amazonaws.com'), 'aws');
   assert.equal(detectProvider('https://s3.us-west-004.backblazeb2.com'), 'b2');
   assert.equal(detectProvider('https://minio.local:9000'), 'custom');
+  assert.equal(detectProvider('S3.EU-WEST-1.AMAZONAWS.COM'), 'aws');
+  assert.equal(detectProvider('https://s3.cn-north-1.amazonaws.com.cn'), 'aws');
+});
+
+test('detectProvider matches on the hostname, not anywhere in the URL', () => {
+  assert.equal(detectProvider('https://evil.example/?r2.cloudflarestorage.com'), 'custom');
+  assert.equal(detectProvider('https://amazonaws.com.evil.example'), 'custom');
+  assert.equal(detectProvider('https://notbackblazeb2.com'), 'custom');
+  assert.equal(detectProvider('not a url'), 'custom');
 });
 
 test('summariseSetup reflects restore preference, imports and sync state', () => {
