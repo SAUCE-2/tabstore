@@ -27,8 +27,11 @@ export async function launch() {
   const origin = kind === 'firefox' ? `moz-extension://${FIREFOX_UUID}` : `chrome-extension://${id}`;
   const onboardingUrl = `${origin}/onboarding.html`;
   // Wait for onInstalled to open the onboarding tab so it cannot steal focus from a test tab later.
+  // Firefox reports tabs an extension opens as about:blank over WebDriver BiDi, so there it waits
+  // for the second tab instead of the URL.
   for (let i = 0; i < 100; i++) {
-    if ((await browser.pages()).some((p) => p.url() === onboardingUrl)) break;
+    const pages = await browser.pages();
+    if (pages.some((p) => p.url() === onboardingUrl) || (kind === 'firefox' && pages.length > 1)) break;
     await new Promise((r) => setTimeout(r, 50));
   }
   return {
@@ -69,6 +72,10 @@ export async function openTabStore(browser, pageUrl) {
     }
   }
 }
+
+// The open tabs as the extension sees them. Use it for tabs the extension opens itself: Firefox
+// reports those as about:blank to Puppeteer.
+export const tabsSeenByExtension = (page) => inExtension(page, ({ api }) => api.tabs.query({}));
 
 // Runs code with the extension API (as `api`) and the extension's own modules, from inside a
 // TabStore page. `fn` gets { api, actions, store } plus `arg`.

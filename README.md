@@ -2,7 +2,7 @@
 
 # TabStore
 
-A browser extension for Chromium and Firefox. Save your open tabs into collections, restore them later, and sync the collections between browsers through **your own** S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO). Collections are encrypted in the browser before upload, so the bucket provider sees only ciphertext.
+A browser extension for Chromium and Firefox. Save your open tabs into collections, restore them later, and sync the collections between browsers through **your own** S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2, MinIO). Sync is optional and off by default. Collections are uploaded as plain JSON, not encrypted, so keep the bucket private.
 
 > Early development. Nothing is published to the stores yet.
 
@@ -16,6 +16,7 @@ npm run start:firefox   # or start:chrome: launches a temporary profile with the
 npm run lint            # ESLint + web-ext lint
 npm test                # unit tests (node:test)
 npm run test:browser    # the real extension in a real browser, through Puppeteer
+npm run check           # all three above: run before you open a PR
 npm run build           # dist/tabstore-<version>.zip, the same zip for both stores
 npm run icons           # re-render the PNG icons after changing src/icons/icon.svg
 npm run store-images    # re-render the store screenshots and promo tiles in store/
@@ -38,8 +39,10 @@ To load it by hand, point "Load unpacked" (`chrome://extensions`) or "Load Tempo
 | `src/lib/collections.js` | The collection model: pure functions, no browser APIs. Collections were called lists in v0.1, so their storage keys still start `list:`. |
 | `src/lib/onboarding.js` | Pure onboarding helpers: step navigation, S3 provider presets and setup summary. |
 | `src/lib/store.js`, `actions.js`, `omnibox.js` | Storage (`storage.local`, one key per collection), tab actions and address bar search. |
+| `src/lib/sync-plan.js` | Pure sync logic: which records to upload, download or delete, and how conflicts resolve. |
+| `src/lib/sync.js`, `s3.js`, `sync-ui.js` | The sync engine (alarms, locks, conditional PUTs), a minimal SigV4 S3 client, and the sync banner and conflict dialog on the TabStore page. |
 | `test/*.test.js` | Unit tests. |
-| `test/browser/` | Browser tests: Puppeteer loads `src/` into Chromium or Firefox. |
+| `test/browser/` | Browser tests: Puppeteer loads `src/` into Chromium or Firefox. `sync.test.js` runs its own S3 mock, so no bucket is needed. |
 | `.github/workflows/` | CI on every PR, release-please and store publishing on `main`. |
 
 There is no build step on purpose. A per-browser build (like uBlock Origin's `platform/` folders or Dark Reader's `--firefox` flag) gets added only when the two browsers need different code.

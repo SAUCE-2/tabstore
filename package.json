@@ -2,7 +2,7 @@
   "name": "tabstore",
   "version": "0.1.1",
   "private": true,
-  "description": "Save your open tabs into collections with one click and restore them later. Your collections stay in your browser.",
+  "description": "Save your open tabs into collections with one click and restore them later. Optional sync through your own S3-compatible bucket.",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "engines": {
@@ -12,6 +12,7 @@
     "lint": "eslint . && web-ext lint --source-dir src",
     "test": "node --test test/*.test.js",
     "test:browser": "node --test test/browser/*.test.js",
+    "check": "npm run lint && npm test && npm run test:browser",
     "build": "web-ext build --source-dir src --artifacts-dir dist --overwrite-dest",
     "icons": "node scripts/icons.js",
     "start:firefox": "web-ext run --source-dir src --target firefox-desktop",

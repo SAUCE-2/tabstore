@@ -42,7 +42,7 @@ Chrome uploads use a Google Cloud service account through workload identity fede
 ## Before you open a PR
 
 ```sh
-npm run lint && npm test && npm run test:browser
+npm run check   # lint, unit tests and browser tests
 ```
 
 CI also runs the browser tests in Firefox. To try the extension by hand, `npm run start:chrome` or `npm run start:firefox`.

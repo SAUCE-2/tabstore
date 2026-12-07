@@ -81,7 +81,7 @@
 
       <div class="onb-group">
         <h3>Import existing tabs (optional)</h3>
-        <p class="hint">Moving from OneTab or another tab manager? Paste <code>url | title</code> lines with a blank line between collections, or choose a <code>.txt</code> file.</p>
+        <p class="hint">Moving from another tab manager? Paste <code>url | title</code> lines with a blank line between collections, or choose a <code>.txt</code> file.</p>
         <textarea id="onb-import-text" rows="5" aria-label="Text to import"></textarea>
         <div class="row">
           <button id="onb-import" type="button"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>Import</button>
@@ -98,7 +98,7 @@
 
     <section class="card onb-step" data-step="sync" hidden>
       <h2>Sync across browsers (optional)</h2>
-      <p class="hint">Connect your own S3-compatible bucket to keep collections in sync across devices. No CORS rules are needed; your browser will ask for permission to connect to the endpoint.</p>
+      <p class="hint">Connect your own S3-compatible bucket to keep collections in sync across devices. No CORS rules are needed; your browser will ask for permission to connect to the endpoint. Collections are uploaded unencrypted, so keep the bucket private.</p>
 
       <div id="onb-providers" class="onb-providers" role="group" aria-label="S3-compatible provider"></div>
       <p id="onb-provider-help" class="hint"></p>

@@ -1,7 +1,7 @@
 // First-install onboarding flow in a real browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, launch, openTabStore } from './harness.js';
+import { inExtension, launch, openTabStore, tabsSeenByExtension } from './harness.js';
 
 const until = async (check, what = check.toString()) => {
   for (let i = 0; i < 100; i++) {
@@ -12,18 +12,19 @@ const until = async (check, what = check.toString()) => {
 };
 
 test('fresh install opens the onboarding page automatically', async (t) => {
-  const { browser, onboardingUrl } = await launch();
+  const { browser, optionsUrl, onboardingUrl } = await launch();
   t.after(() => browser.close());
 
-  let page;
+  const options = await openTabStore(browser, optionsUrl);
+  let tab;
   await until(async () => {
-    const pages = await browser.pages();
-    page = pages.find((p) => p.url() === onboardingUrl);
-    return Boolean(page);
+    tab = (await tabsSeenByExtension(options)).find((t) => t.url === onboardingUrl && t.status === 'complete');
+    return Boolean(tab);
   }, 'onboarding tab to open on install');
+  assert.equal(tab.title, 'Welcome to TabStore');
 
-  await page.waitForSelector('html[data-ready]', { timeout: 10_000 });
-  assert.equal(await page.title(), 'Welcome to TabStore');
+  // The welcome step is the one showing.
+  const page = await openTabStore(browser, onboardingUrl);
   assert.equal(await page.$eval('[data-step="welcome"]', (el) => el.hidden), false);
 });
 
@@ -93,5 +94,5 @@ test('onboarding can be reopened from Options and from the empty TabStore page',
   // Options has a "Setup guide" button that opens onboarding.html in a new tab.
   const options = await openTabStore(browser, optionsUrl);
   await options.click('#open-onboarding');
-  await until(async () => (await browser.pages()).some((p) => p.url() === onboardingUrl), 'Options to open onboarding');
+  await until(async () => (await tabsSeenByExtension(options)).some((t) => t.url === onboardingUrl), 'Options to open onboarding');
 });

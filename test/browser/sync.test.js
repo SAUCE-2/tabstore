@@ -237,6 +237,9 @@ test('conflicting edits pause the collection and can be resolved side-by-side', 
   assert.equal(colsB.length, 2);
   assert.deepEqual(colsB.map((c) => c.name).sort(), ['Reading from A', 'Reading from B (copy)']);
 
+  // The banner hides before resolveConflict's own sync has uploaded the copy; syncs are serialised,
+  // so one more pass on B waits for that upload.
+  await runSync(pageB);
   await runSync(pageA);
   const colsA = await getCollections(pageA);
   assert.equal(colsA.length, 2);
