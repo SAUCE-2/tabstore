@@ -39,6 +39,7 @@ import {
   singleTabDisposition,
   starredFirst,
 } from './lib/collections.js';
+import { shouldFocusSearch } from './lib/shortcuts.js';
 import { api, getSettings, getTree, onStorageChanged, touchesTree, updateCollection, updateTree } from './lib/store.js';
 import { initSyncUi } from './lib/sync-ui.js';
 
@@ -656,7 +657,7 @@ $('#tree').addEventListener('keydown', (event) => {
   if (keys[event.key]) {
     event.preventDefault();
     keys[event.key]();
-  } else if (event.key.length === 1 && event.key.trim()) {
+  } else if (event.key.length === 1 && event.key.trim() && event.key !== '/') {
     clearTimeout(typeahead.timer);
     typeahead.text += event.key.toLowerCase();
     typeahead.timer = setTimeout(() => (typeahead.text = ''), 600);
@@ -716,8 +717,14 @@ $('#collections').addEventListener('mousedown', (event) => {
   if (event.shiftKey && event.target.closest('.tabs li')) event.preventDefault();
 });
 
-// Esc clears the picked tabs and Ctrl/Cmd+A picks every tab on screen, except while typing.
+// "/" focuses search, Esc clears the picked tabs and Ctrl/Cmd+A picks every tab on screen,
+// except while typing.
 addEventListener('keydown', (event) => {
+  if (shouldFocusSearch(event)) {
+    event.preventDefault();
+    $('#search').focus();
+    return;
+  }
   if (event.target.matches?.('input:not(.pick), textarea')) return;
   if (event.key === 'Escape' && picked.selected.size && !document.querySelector(':popover-open') && !moveDialog.open) {
     clearPicked();

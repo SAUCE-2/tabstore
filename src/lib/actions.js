@@ -11,6 +11,7 @@ import {
   tabsInScope,
   tabsToSave,
 } from './collections.js';
+import { resolveCommand } from './shortcuts.js';
 import { api, getCollection, getSettings, putCollections, updateCollection, updateSettings } from './store.js';
 
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
@@ -50,6 +51,20 @@ export async function saveAllWindows(windowId) {
 // Saves part of a window, relative to `tab`: see tabsInScope for the scopes.
 export async function saveTabs(scope, tab) {
   return saveAndClose(tab.windowId, tabsInScope(scope, await api.tabs.query({ windowId: tab.windowId }), tab));
+}
+
+// Dispatches a manifest keyboard command. `tab` comes from commands.onCommand; if omitted, falls
+// back to the active tab in the last-focused window.
+export async function runCommand(command, tab) {
+  const resolved = resolveCommand(command);
+  if (!resolved) return null;
+  const current = tab ?? (await api.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  if (!current) return null;
+  if (resolved.action === 'open') return openPage(current.windowId);
+  if (resolved.action === 'saveWindow') return saveWindow(current.windowId);
+  if (resolved.action === 'saveAllWindows') return saveAllWindows(current.windowId);
+  if (resolved.action === 'saveTabs') return saveTabs(resolved.scope, current);
+  return null;
 }
 
 // Saves the chosen open tabs in `windowId` into a new collection (optionally named) or appends
