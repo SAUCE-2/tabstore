@@ -23,7 +23,7 @@ It describes what the current release does, including optional sync. Keep it, th
 > • Rename, delete and copy collections, search saved tabs by title or URL, and remove duplicate tabs from one collection or from all of them.
 > • Type "ts" and a space in the address bar to search saved tabs from anywhere: pick a suggestion to open it, or press Enter to search in TabStore.
 > • Star the collections you use most to keep them at the top of the sidebar. Lock a collection to keep it as it is: restoring it keeps its tabs, and it can't be renamed, changed or deleted until you unlock it.
-> • Export your collections as text and import them again, one "url | title" per line.
+> • Back up and restore your collections and folders as JSON, or export and import them as plain text, one "url | title" per line.
 >
 > Optional sync between browsers goes through a bucket you own: Cloudflare R2, AWS S3, MinIO or other S3-compatible storage that supports conditional writes. It is off by default, and a setup guide walks you through it. Set a passphrase to encrypt your collections in the browser before they are uploaded.
 >

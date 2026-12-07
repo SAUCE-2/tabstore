@@ -35,7 +35,7 @@ Turning sync off stops all uploads and downloads. TabStore doesn't delete what i
 
 ## Removing your data
 
-Uninstalling TabStore deletes everything it stored in your browser. Anything you synced stays in your bucket until you delete it. Files you exported with "Export as text" are yours, and stay wherever you saved them.
+Uninstalling TabStore deletes everything it stored in your browser. Anything you synced stays in your bucket until you delete it. Files you exported (JSON or text) are yours, and stay wherever you saved them.
 
 ## Contact
 

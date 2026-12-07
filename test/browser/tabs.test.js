@@ -82,6 +82,9 @@ async function menu(page, action) {
 // Adds collections from import text straight to storage, for tests that only need them to exist.
 const seed = (page, text) =>
   inExtension(page, async ({ store }, text) => store.putCollections((await import('/lib/collections.js')).importText(text)), text);
+// Adds one collection directly from raw tab objects, for tests that need non-http(s) URLs.
+const seedTabs = (page, tabs) =>
+  inExtension(page, async ({ store }, tabs) => store.putCollections([(await import('/lib/collections.js')).newCollection(tabs)]), tabs);
 
 describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () => {
   test('saving a window stores its unpinned tabs in order, closes them and switches to a pinned TabStore tab', async (t) => {
@@ -146,7 +149,11 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
 
   test('a URL the browser refuses to open stays in the collection, and the rest still restore', async (t) => {
     const { control, site } = await setup(t);
-    await seed(control, `${site.url('a')} | a\njavascript:void(0) | Refused\n${site.url('b')} | b\n`);
+    await seedTabs(control, [
+      { url: site.url('a'), title: 'a' },
+      { url: 'javascript:void(0)', title: 'Refused' },
+      { url: site.url('b'), title: 'b' },
+    ]);
     await control.waitForSelector('.collection');
     await control.click('#restore');
     await until(async () => (await collectionsOf(control))[0]?.tabs.length === 1);
@@ -276,7 +283,11 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
 
   test('"Restore in a new incognito window" opens the web pages privately and keeps the collection (Chromium)', { skip: kind === 'firefox' }, async (t) => {
     const { browser, control, site } = await setup(t);
-    await seed(control, `${site.url('a')} | a\n${site.url('b')} | b\nfile:///etc/hosts | hosts\n`);
+    await seedTabs(control, [
+      { url: site.url('a'), title: 'a' },
+      { url: site.url('b'), title: 'b' },
+      { url: 'file:///etc/hosts', title: 'hosts' },
+    ]);
     await control.waitForSelector('.collection');
     assert.equal(await control.$eval('[data-action="restore-private-window"]', (el) => el.textContent), 'Restore in a new incognito window');
     await menu(control, 'restore-private-window');
@@ -300,7 +311,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
 
   test('"Restore in a new incognito window" says so when a collection has no web pages (Chromium)', { skip: kind === 'firefox' }, async (t) => {
     const { control } = await setup(t);
-    await seed(control, 'file:///etc/hosts | hosts\n');
+    await seedTabs(control, [{ url: 'file:///etc/hosts', title: 'hosts' }]);
     await control.waitForSelector('.collection');
     await menu(control, 'restore-private-window');
     await until(async () => (await control.$eval('#status', (el) => el.textContent)) === 'None of these tabs can open in an incognito window.');
@@ -349,10 +360,22 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await until(async () => (await tree(control)).length === 2);
   });
 
-  test('import from text adds collections, and export as text downloads the same format', async (t) => {
+  test('import from text skips invalid lines and unsafe URLs, and export as text downloads the same format', async (t) => {
     const { browser, optionsUrl } = await setup(t);
     const control = await openTabStore(browser, optionsUrl);
-    await control.type('#import-text', 'https://a.test/ | A\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n');
+
+    // Non-URLs and unsafe schemes alone produce an error and save nothing.
+    await control.$eval('#import-text', (el) => {
+      el.value = '# Notes\njavascript:alert(1) | XSS\ndata:text/html,hi\n';
+    });
+    await control.click('#import');
+    await until(async () => (await control.$eval('#import-result', (el) => el.textContent)) === 'No valid links found to import.');
+    assert.equal((await collectionsOf(control)).length, 0);
+
+    // Mixed text keeps only valid http(s) links.
+    await control.$eval('#import-text', (el) => {
+      el.value = 'Heading\nhttps://a.test/ | A\njavascript:void(0) | Bad\nhttps://b.test/ | B\n\nJust a note\n\nhttps://c.test/ | C\n';
+    });
     await control.click('#import');
     // Polled from here: waitForFunction uses Function(), which the extension's CSP blocks in Firefox.
     await until(async () => (await control.$eval('#import-result', (el) => el.textContent)) === 'Imported 3 tabs in 2 collections.');
@@ -370,6 +393,108 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     assert.equal(exported, 'https://a.test/ | A\nhttps://b.test/ | B\n\nhttps://c.test/ | C\n');
   });
 
+  test('JSON backup exports folders, metadata and order, and restores cleanly from file or text without overwriting', async (t) => {
+    const { browser, optionsUrl } = await setup(t);
+    const options = await openTabStore(browser, optionsUrl);
+
+    // Seed folders and collections with names, timestamps, manual positions, starred and locked flags.
+    await inExtension(options, async ({ store }) => {
+      const { newCollection, newFolder, setLocked, setStarred } = await import('/lib/collections.js');
+      const parent = newFolder('Work', null, { now: 100 });
+      const child = newFolder('Docs', parent.id, { now: 200 });
+      const inChild = {
+        ...setLocked(setStarred(newCollection([{ url: 'https://a.test/', title: 'Alpha' }, { url: 'https://b.test/', title: '' }], { name: 'Specs', now: 300 }), true, 310), true, 320),
+        folderId: child.id,
+        position: 2,
+      };
+      const atRoot = {
+        ...newCollection([{ url: 'https://c.test/', title: 'Gamma' }], { name: 'Loose', now: 400 }),
+        position: 1,
+      };
+      await store.updateTree(() => ({ changed: [inChild, atRoot], changedFolders: [parent, child] }));
+    });
+
+    const before = await inExtension(options, ({ store }) => store.getTree());
+
+    // Download JSON backup.
+    const { filename, text: backup } = await options.evaluate(
+      () =>
+        new Promise((resolve) => {
+          HTMLAnchorElement.prototype.click = function () {
+            const filename = this.download;
+            fetch(this.href)
+              .then((r) => r.text())
+              .then((text) => resolve({ filename, text }));
+          };
+          document.querySelector('#export-json').click();
+        }),
+    );
+    assert.match(filename, /^tabstore-\d{4}-\d{2}-\d{2}\.json$/);
+    const parsed = JSON.parse(backup);
+    assert.equal(parsed.v, 1);
+    assert.equal(parsed.folders.length, 2);
+    assert.equal(parsed.collections.length, 2);
+
+    // Invalid .json file reports an error and leaves storage untouched.
+    await options.evaluate(() => {
+      const input = document.querySelector('#import-file');
+      const dt = new DataTransfer();
+      dt.items.add(new File(['{"v": 99, "collections": []}'], 'future.json', { type: 'application/json' }));
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change'));
+    });
+    await until(async () => (await options.$eval('#import-result', (el) => el.textContent)).includes('newer version of TabStore'));
+
+    // Import the JSON backup file alongside existing data: IDs remap so nothing is overwritten.
+    await options.evaluate((content) => {
+      const input = document.querySelector('#import-file');
+      const dt = new DataTransfer();
+      dt.items.add(new File([content], 'backup.json', { type: 'application/json' }));
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change'));
+    }, backup);
+    await until(
+      async () => (await options.$eval('#import-result', (el) => el.textContent)) === 'Imported 3 tabs in 2 collections and 2 folders.',
+    );
+
+    const afterFile = await inExtension(options, ({ store }) => store.getTree());
+    assert.equal(afterFile.folders.length, 4);
+    assert.equal(afterFile.collections.length, 4);
+    // Original records are completely untouched.
+    const origIds = new Set([...before.folders.map((f) => f.id), ...before.collections.map((c) => c.id)]);
+    const importedFolders = afterFile.folders.filter((f) => !origIds.has(f.id));
+    const importedCollections = afterFile.collections.filter((c) => !origIds.has(c.id));
+    assert.equal(importedFolders.length, 2);
+    assert.equal(importedCollections.length, 2);
+
+    const newWork = importedFolders.find((f) => f.name === 'Work');
+    const newDocs = importedFolders.find((f) => f.name === 'Docs');
+    assert.equal(newWork.parentId, null);
+    assert.equal(newDocs.parentId, newWork.id);
+
+    const newSpecs = importedCollections.find((c) => c.name === 'Specs');
+    assert.equal(newSpecs.folderId, newDocs.id);
+    assert.equal(newSpecs.createdAt, 300);
+    assert.equal(newSpecs.position, 2);
+    assert.equal(newSpecs.starred, true);
+    assert.equal(newSpecs.locked, true);
+    assert.deepEqual(
+      newSpecs.tabs.map(({ url, title }) => [url, title]),
+      [
+        ['https://a.test/', 'Alpha'],
+        ['https://b.test/', ''],
+      ],
+    );
+
+    // Pasting JSON into the textarea also works seamlessly.
+    await options.$eval('#import-text', (el, content) => {
+      el.value = content;
+    }, backup);
+    await options.click('#import');
+    await until(async () => (await inExtension(options, ({ store }) => store.getTree())).collections.length === 6);
+    assert.equal(await options.$eval('#import-text', (el) => el.value), '');
+  });
+
   test('the options page turns "Keep collections after restoring" on and off', async (t) => {
     const { browser, optionsUrl } = await setup(t);
     const options = await openTabStore(browser, optionsUrl);
@@ -382,10 +507,11 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
 
   test('URL display density updates open TabStore pages live and keeps hrefs and URL search intact', async (t) => {
     const { browser, optionsUrl, control } = await setup(t);
-    await seed(
-      control,
-      'https://www.example.com/docs/intro | Intro\nhttps://sub.example.org/path?q=1 | Sub\nabout:blank | Blank\n',
-    );
+    await seedTabs(control, [
+      { url: 'https://www.example.com/docs/intro', title: 'Intro' },
+      { url: 'https://sub.example.org/path?q=1', title: 'Sub' },
+      { url: 'about:blank', title: 'Blank' },
+    ]);
     await control.waitForSelector('.collection .tabs li');
 
     const tabRows = () =>

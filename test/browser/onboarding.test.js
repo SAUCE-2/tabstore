@@ -82,3 +82,57 @@ test('onboarding can be reopened from Options and from the empty TabStore page',
   await options.click('#open-onboarding');
   await until(async () => (await tabsSeenByExtension(options)).some((t) => t.url === onboardingUrl), 'Options to open onboarding');
 });
+
+test('onboarding imports a JSON backup file with folders and metadata and summarises it', async (t) => {
+  const { browser, onboardingUrl } = await launch();
+  t.after(() => browser.close());
+
+  const page = await openTabStore(browser, onboardingUrl);
+  const backup = JSON.stringify({
+    v: 1,
+    folders: [{ id: 'f1', name: 'Work', parentId: null, createdAt: 10, updatedAt: 10 }],
+    collections: [
+      {
+        id: 'c1',
+        name: 'Reading',
+        folderId: 'f1',
+        createdAt: 20,
+        updatedAt: 20,
+        starred: true,
+        locked: true,
+        tabs: [
+          { id: 't1', url: 'https://example.com/a', title: 'Alpha' },
+          { id: 't2', url: 'javascript:alert(1)', title: 'Ignored' },
+        ],
+      },
+    ],
+  });
+
+  await page.evaluate((content) => {
+    const input = document.querySelector('#onb-import-file');
+    const dt = new DataTransfer();
+    dt.items.add(new File([content], 'backup.json', { type: 'application/json' }));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change'));
+  }, backup);
+
+  await until(
+    async () => (await page.$eval('#onb-import-result', (el) => el.textContent)) === 'Imported 1 tab in 1 collection and 1 folder.',
+  );
+
+  // Jump straight to Ready and verify summary.
+  await page.click('.onb-steps [data-go="done"]');
+  const summary = await page.$$eval('#onb-summary li', (els) => els.map((el) => el.textContent));
+  assert.equal(summary[1], 'Imported 1 tab in 1 collection and 1 folder.');
+
+  const tree = await inExtension(page, ({ store }) => store.getTree());
+  assert.equal(tree.folders.length, 1);
+  assert.equal(tree.folders[0].name, 'Work');
+  assert.notEqual(tree.folders[0].id, 'f1');
+  assert.equal(tree.collections.length, 1);
+  assert.equal(tree.collections[0].name, 'Reading');
+  assert.equal(tree.collections[0].folderId, tree.folders[0].id);
+  assert.equal(tree.collections[0].starred, true);
+  assert.equal(tree.collections[0].locked, true);
+  assert.deepEqual(tree.collections[0].tabs.map((x) => x.url), ['https://example.com/a']);
+});

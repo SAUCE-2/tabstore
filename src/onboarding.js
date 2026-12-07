@@ -1,4 +1,4 @@
-import { importText } from './lib/collections.js';
+import { formatImportSummary, parseImport } from './lib/collections.js';
 import {
   S3_PROVIDERS,
   STEPS,
@@ -9,7 +9,7 @@ import {
   stepIndex,
   summariseSetup,
 } from './lib/onboarding.js';
-import { api, getSettings, putCollections, updateSettings } from './lib/store.js';
+import { api, getSettings, updateSettings, updateTree } from './lib/store.js';
 import {
   getSyncConfig,
   isConfigured,
@@ -28,6 +28,7 @@ let currentStep = STEPS[0];
 let selectedProvider = 'r2';
 let importedTabs = 0;
 let importedCollections = 0;
+let importedFolders = 0;
 let syncState = { enabled: false, bucket: '', encrypted: false };
 
 function showStep(step) {
@@ -111,6 +112,7 @@ function renderSummary() {
     keepAfterRestore: $('#onb-keep-after-restore').checked,
     importedTabs,
     importedCollections,
+    importedFolders,
     syncEnabled: syncState.enabled,
     syncBucket: syncState.bucket,
     syncEncrypted: syncState.encrypted,
@@ -148,29 +150,42 @@ $('#onb-keep-after-restore').addEventListener('change', (event) => {
   updateSettings(() => ({ keepAfterRestore }));
 });
 
-async function importFrom(text) {
-  const imported = importText(text);
-  if (!imported.length) {
-    $('#onb-import-result').textContent = 'No valid links found to import.';
-    $('#onb-import-result').classList.add('error');
-    return;
+const isJsonFile = (file) => file.name.toLowerCase().endsWith('.json') || file.type === 'application/json';
+
+function setImportMessage(text, isError = false) {
+  const el = $('#onb-import-result');
+  el.textContent = text;
+  el.classList.toggle('error', isError);
+}
+
+async function importFrom(text, { format = 'auto' } = {}) {
+  let imported;
+  try {
+    imported = parseImport(text, { format });
+  } catch (error) {
+    setImportMessage(error.message, true);
+    return false;
   }
-  await putCollections(imported);
-  const tabs = imported.reduce((sum, c) => sum + c.tabs.length, 0);
+  if (!imported.collections.length && !imported.folders.length) {
+    setImportMessage('No valid links found to import.', true);
+    return false;
+  }
+  await updateTree(() => ({ changed: imported.collections, changedFolders: imported.folders }));
+  const tabs = imported.collections.reduce((sum, c) => sum + c.tabs.length, 0);
   importedTabs += tabs;
-  importedCollections += imported.length;
-  $('#onb-import-result').textContent = `Imported ${plural(tabs, 'tab')} in ${plural(imported.length, 'collection')}.`;
-  $('#onb-import-result').classList.remove('error');
+  importedCollections += imported.collections.length;
+  importedFolders += imported.folders.length;
+  setImportMessage(formatImportSummary({ tabs, collections: imported.collections.length, folders: imported.folders.length }));
+  return true;
 }
 
 $('#onb-import').addEventListener('click', async () => {
-  await importFrom($('#onb-import-text').value);
-  $('#onb-import-text').value = '';
+  if (await importFrom($('#onb-import-text').value)) $('#onb-import-text').value = '';
 });
 
 $('#onb-import-file').addEventListener('change', async (event) => {
   const [file] = event.target.files;
-  if (file) await importFrom(await file.text());
+  if (file) await importFrom(await file.text(), { format: isJsonFile(file) ? 'json' : 'auto' });
   event.target.value = '';
 });
 

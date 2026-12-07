@@ -175,8 +175,14 @@ describe('Favicons', { concurrency: Math.min(3, availableParallelism()) }, () =>
     await inExtension(
       control,
       async ({ store }) => {
-        const { importText } = await import('/lib/collections.js');
-        await store.putCollections(importText('about:blank | Blank\nfile:///etc/hosts | Hosts\nhttps://example.test/ | Example\n'));
+        const { newCollection } = await import('/lib/collections.js');
+        await store.putCollections([
+          newCollection([
+            { url: 'about:blank', title: 'Blank' },
+            { url: 'file:///etc/hosts', title: 'Hosts' },
+            { url: 'https://example.test/', title: 'Example' },
+          ]),
+        ]);
       },
     );
     await control.waitForSelector('.collection .tabs li');

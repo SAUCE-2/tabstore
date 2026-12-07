@@ -1,7 +1,7 @@
 import { isFirefox, privateWindowNeedsPermission } from './lib/actions.js';
-import { COPY_FORMATS, exportText, importText } from './lib/collections.js';
+import { COPY_FORMATS, exportJson, exportText, formatImportSummary, parseImport } from './lib/collections.js';
 import { shortcutSettingsHint } from './lib/shortcuts.js';
-import { api, getCollections, getSettings, onStorageChanged, putCollections, updateSettings } from './lib/store.js';
+import { api, getCollections, getSettings, getTree, onStorageChanged, updateSettings, updateTree } from './lib/store.js';
 import {
   SYNC_CONFIG_KEY,
   SYNC_CONFLICTS_KEY,
@@ -103,35 +103,57 @@ $('#copy-format').addEventListener('change', (event) => {
   updateSettings(() => ({ copyFormat }));
 });
 
-$('#export').addEventListener('click', async () => {
-  const url = URL.createObjectURL(new Blob([exportText(await getCollections())], { type: 'text/plain' }));
+function downloadFile(content, type, extension) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
   const link = Object.assign(document.createElement('a'), {
     href: url,
-    download: `tabstore-${new Date().toISOString().slice(0, 10)}.txt`,
+    download: `tabstore-${new Date().toISOString().slice(0, 10)}.${extension}`,
   });
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+$('#export-json').addEventListener('click', async () => {
+  downloadFile(exportJson(await getTree()), 'application/json', 'json');
 });
 
-async function importFrom(text) {
-  const imported = importText(text);
-  if (!imported.length) {
-    $('#import-result').textContent = 'No valid links found to import.';
-    return;
+$('#export').addEventListener('click', async () => {
+  downloadFile(exportText(await getCollections()), 'text/plain', 'txt');
+});
+
+function setImportMessage(text, isError = false) {
+  const el = $('#import-result');
+  el.textContent = text;
+  el.classList.toggle('error', isError);
+}
+
+const isJsonFile = (file) => file.name.toLowerCase().endsWith('.json') || file.type === 'application/json';
+
+async function importFrom(text, { format = 'auto' } = {}) {
+  let imported;
+  try {
+    imported = parseImport(text, { format });
+  } catch (error) {
+    setImportMessage(error.message, true);
+    return false;
   }
-  await putCollections(imported);
-  const tabs = imported.reduce((sum, c) => sum + c.tabs.length, 0);
-  $('#import-result').textContent = `Imported ${plural(tabs, 'tab')} in ${plural(imported.length, 'collection')}.`;
+  if (!imported.collections.length && !imported.folders.length) {
+    setImportMessage('No valid links found to import.', true);
+    return false;
+  }
+  await updateTree(() => ({ changed: imported.collections, changedFolders: imported.folders }));
+  const tabs = imported.collections.reduce((sum, c) => sum + c.tabs.length, 0);
+  setImportMessage(formatImportSummary({ tabs, collections: imported.collections.length, folders: imported.folders.length }));
+  return true;
 }
 
 $('#import').addEventListener('click', async () => {
-  await importFrom($('#import-text').value);
-  $('#import-text').value = '';
+  if (await importFrom($('#import-text').value)) $('#import-text').value = '';
 });
 
 $('#import-file').addEventListener('change', async (event) => {
   const [file] = event.target.files;
-  if (file) await importFrom(await file.text());
+  if (file) await importFrom(await file.text(), { format: isJsonFile(file) ? 'json' : 'auto' });
   event.target.value = '';
 });
 
