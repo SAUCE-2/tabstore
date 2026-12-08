@@ -24,27 +24,20 @@ import {
   restoreCollectionDefault,
   restoreCollectionInNewWindow,
   restoreCollectionInPrivateWindow,
-  saveInto,
 } from '../../lib/actions.js';
 import {
   buildTree,
   clickSelection,
   dedupeCollection,
   deleteTabs,
-  droppedLinks,
   formatCopy,
   limitSelection,
-  LINK_DRAG_TYPES,
   moveCollection,
-  moveFolder,
-  moveTab,
   moveTabs,
-  newCollection,
   newFolder,
   pickTabs,
   renameCollection,
   renameFolder,
-  reorderCollection,
   setLocked,
   setStarred,
   singleTabDisposition,
@@ -85,6 +78,8 @@ import { MoveDialog } from '../components/MoveDialog.jsx';
 import { SidebarTree } from '../components/SidebarTree.jsx';
 import { StatusToast } from '../components/StatusToast.jsx';
 import { SyncUi } from '../components/SyncUi.jsx';
+import { treeItemIn } from '../dom.js';
+import { moveFolderTo, moveTabTo, useDragAndDrop, useReorderKeys } from '../hooks/useMoves.js';
 import { useStatus } from '../hooks/useStatus.js';
 
 const extensionUrl = api.runtime.getURL('');
@@ -126,38 +121,6 @@ function placePopover(popover, button, { align = 'right' } = {}) {
 function hidePopoverSafe(el) {
   if (el?.matches?.(':popover-open')) el.hidePopover();
 }
-
-const sectionId = (el) => el.closest('section[data-id]').dataset.id;
-const idOf = (li) => li?.dataset.id ?? null;
-const nextId = (el) => idOf(el.closest('li').nextElementSibling);
-const treeItemId = (el) => el.closest('[role="treeitem"]').dataset.id;
-const treeItemIn = (tree, id) => (id ? tree?.querySelector(`[role="treeitem"][data-id="${CSS.escape(id)}"]`) : null);
-const halfOf = (el, event) => {
-  const { top, height } = el.getBoundingClientRect();
-  return event.clientY < top + height / 2 ? 'before' : 'after';
-};
-const isTabLike = (item) => item.kind === 'tab' || item.kind === 'outside';
-
-function dragItemOf(el) {
-  const source =
-    el.closest?.('[data-drag]') ??
-    (el.matches?.('[role="treeitem"]') ? el.querySelector(':scope > .node[data-drag]') : null);
-  if (!source) return null;
-  const { drag: kind } = source.dataset;
-  if (kind === 'tab') return { kind, tabId: source.dataset.id, collectionId: sectionId(source) };
-  return { kind, id: source.closest('[role="treeitem"]').dataset.id };
-}
-
-function outsideItem(event) {
-  const types = event.dataTransfer?.types ?? [];
-  return LINK_DRAG_TYPES.some((type) => types.includes(type)) ? { kind: 'outside' } : null;
-}
-
-const outsideEffect = (allowed) => (/copy|all|uninitialized/i.test(allowed) ? 'copy' : 'link');
-const readOutside = (item, dataTransfer) => ({
-  ...item,
-  links: droppedLinks((type) => dataTransfer.getData(type)),
-});
 
 export function TabStoreApp() {
   const [initialSearch] = useState(() => {
@@ -445,26 +408,10 @@ export function TabStoreApp() {
   // Restore focus after Alt+Up/Down reorder, and keep keyboard focus inside the sidebar tree if
   // the focused tree item disappears.
   useLayoutEffect(() => {
-    const pending = pendingFocusRef.current;
-    if (pending) {
-      pendingFocusRef.current = null;
-      if (pending.kind === 'tab') {
-        const link = document.querySelector(`.collection li[data-id="${CSS.escape(pending.id)}"] .open`);
-        if (link) {
-          link.focus();
-          return;
-        }
-      } else if (pending.kind === 'tree') {
-        const li = treeItemIn(treeRef.current, pending.id);
-        if (li) {
-          li.focus();
-          return;
-        }
-      }
-    }
-    if (treeFocusedRef.current && document.activeElement === document.body) {
-      treeItemIn(treeRef.current, tabStopId)?.focus();
-    }
+    const moved = pendingFocusRef.current?.();
+    pendingFocusRef.current = null;
+    const lost = treeFocusedRef.current && document.activeElement === document.body;
+    (moved ?? (lost ? treeItemIn(treeRef.current, tabStopId) : null))?.focus();
   }, [tree, effectiveSelectedId, expanded, trimmedQuery, tabStopId]);
 
   // Undo & destructive operations
@@ -557,218 +504,12 @@ export function TabStoreApp() {
     [showStatus],
   );
 
-  // Drag-and-drop & placement helpers
-  const saveDropped = useCallback(
-    async ({ links }, toId, beforeId) => {
-      const saved = links.length ? await saveInto(links, toId, beforeId) : [];
-      if (!saved.length) {
-        showStatus(
-          'Nothing saved: the drop had only TabStore pages, never-saved sites or pages the browser won’t reopen, or the collection is locked.',
-        );
-      }
-    },
-    [showStatus],
-  );
-
-  const placeTab = useCallback(
-    (item, toId, beforeId = null) => {
-      if (item.kind === 'outside') return saveDropped(item, toId, beforeId);
-      return updateTree(({ collections: cols }) => {
-        if (toId) return moveTab(cols, item.collectionId, item.tabId, toId, beforeId);
-        const fresh = newCollection([]);
-        return moveTab([...cols, fresh], item.collectionId, item.tabId, fresh.id);
-      });
-    },
-    [saveDropped],
-  );
-
-  const placeCollection = useCallback((id, beforeId, folderId) => {
-    return updateTree(({ collections: cols }) => {
-      const target = cols.find((c) => c.id === id);
-      if (!target) return {};
-      const nextFolder = folderId === undefined ? (target.folderId ?? null) : folderId || null;
-      const moved = moveCollection(target, nextFolder);
-      const siblings = cols.filter((c) => c.id !== id && (c.folderId ?? null) === nextFolder);
-      const { changed } = reorderCollection([...siblings, moved], id, beforeId);
-      if (changed.length) return { changed };
-      return moved !== target ? { changed: [moved] } : {};
-    });
-  }, []);
-
-  const placeFolder = useCallback((id, parentId) => {
-    return updateTree(({ folders: flds }) => {
-      const before = flds.find((f) => f.id === id);
-      const after = moveFolder(flds, id, parentId);
-      return { changedFolders: after && after !== before ? [after] : [] };
-    });
-  }, []);
-
-  // Native drag-and-drop document listeners
-  useEffect(() => {
-    let dragged = null;
-    let marked = null;
-
-    const isLocked = (id) => Boolean(stateRef.current.collections.find((c) => c.id === id)?.locked);
-    const isTopLevel = (item) => !treeItemIn(treeRef.current, item.id)?.parentElement.closest('[role="treeitem"]');
-
-    const dropTargets = {
-      tab: {
-        place: (item, el, event) => isTabLike(item) && !isLocked(sectionId(el)) && halfOf(el, event),
-        drop: (item, el, place) =>
-          placeTab(item, sectionId(el), place === 'before' ? el.dataset.id : nextId(el)),
-      },
-      tabs: {
-        place: (item, el) => isTabLike(item) && !isLocked(el.dataset.id) && 'into',
-        drop: (item, el) => placeTab(item, el.dataset.id),
-      },
-      collection: {
-        place: (item, el, event) =>
-          item.kind === 'collection'
-            ? halfOf(el, event)
-            : item.kind !== 'folder' && !isLocked(treeItemId(el)) && 'into',
-        drop: (item, el, place) => {
-          const targetId = treeItemId(el);
-          if (item.kind !== 'collection') return placeTab(item, targetId);
-          const targetFolder =
-            stateRef.current.collections.find((c) => c.id === targetId)?.folderId ?? null;
-          return placeCollection(item.id, place === 'before' ? targetId : nextId(el), targetFolder);
-        },
-      },
-      folder: {
-        place: (item, el) =>
-          (item.kind === 'collection' || (item.kind === 'folder' && item.id !== treeItemId(el))) &&
-          'into',
-        drop: (item, el) => {
-          const targetId = treeItemId(el);
-          if (item.kind === 'collection') {
-            return updateCollection(item.id, (c) => moveCollection(c, targetId));
-          }
-          return placeFolder(item.id, targetId);
-        },
-      },
-      new: {
-        place: (item) => isTabLike(item) && 'into',
-        drop: (item) => placeTab(item, null),
-      },
-      sidebar: {
-        place: (item) => (isTabLike(item) || !isTopLevel(item)) && 'into',
-        drop: (item) => {
-          if (isTabLike(item)) return placeTab(item, null);
-          if (item.kind === 'folder') return placeFolder(item.id, null);
-          return placeCollection(item.id, null, null);
-        },
-      },
-    };
-
-    const mark = (el, place) => {
-      if (marked && marked !== el) delete marked.dataset.dropPlace;
-      marked = el;
-      if (el) el.dataset.dropPlace = place;
-    };
-
-    const dropTarget = (event, item) => {
-      const el = item && event.target.closest?.('[data-drop]');
-      const place = el && dropTargets[el.dataset.drop].place(item, el, event);
-      return place ? { el, place } : null;
-    };
-
-    const endDrag = () => {
-      dragged = null;
-      mark(null);
-      delete document.body.dataset.dragging;
-    };
-
-    const onDragStart = (event) => {
-      dragged = event.target.closest && dragItemOf(event.target);
-      if (!dragged) return;
-      const source = event.target.closest('[data-drag]');
-      const url = source.querySelector('.open')?.href;
-      event.dataTransfer.setData('text/plain', url ?? source.textContent);
-      if (url) event.dataTransfer.setData('text/uri-list', url);
-      event.dataTransfer.effectAllowed = 'move';
-      document.body.dataset.dragging = dragged.kind;
-    };
-
-    const onDragOver = (event) => {
-      const item = dragged ?? outsideItem(event);
-      if (item?.kind === 'outside') document.body.dataset.dragging = 'outside';
-      const target = dropTarget(event, item);
-      mark(target?.el, target?.place);
-      if (!target) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect =
-        item.kind === 'outside' ? outsideEffect(event.dataTransfer.effectAllowed) : 'move';
-    };
-
-    const onDrop = (event) => {
-      let item = dragged ?? outsideItem(event);
-      if (!item) return;
-      const target = dropTarget(event, item);
-      event.preventDefault();
-      if (item.kind === 'outside') item = readOutside(item, event.dataTransfer);
-      if (target) dropTargets[target.el.dataset.drop].drop(item, target.el, target.place);
-      endDrag();
-    };
-
-    const onDragLeave = (event) => {
-      if (!dragged && !event.relatedTarget) endDrag();
-    };
-
-    document.addEventListener('dragstart', onDragStart);
-    document.addEventListener('dragover', onDragOver);
-    document.addEventListener('drop', onDrop);
-    document.addEventListener('dragleave', onDragLeave);
-    document.addEventListener('dragend', endDrag);
-
-    return () => {
-      document.removeEventListener('dragstart', onDragStart);
-      document.removeEventListener('dragover', onDragOver);
-      document.removeEventListener('drop', onDrop);
-      document.removeEventListener('dragleave', onDragLeave);
-      document.removeEventListener('dragend', endDrag);
-      endDrag();
-    };
-  }, [placeCollection, placeFolder, placeTab]);
+  useDragAndDrop(treeRef, stateRef, showStatus);
+  useReorderKeys(stateRef, pendingFocusRef);
 
   // Global keyboard shortcuts, hashchange, and resize
   useEffect(() => {
     const onKeyDown = (event) => {
-      // Alt+ArrowUp / Alt+ArrowDown reordering
-      if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-        const item = dragItemOf(event.target);
-        if (
-          !item ||
-          (item.kind !== 'tab' && item.kind !== 'collection') ||
-          !event.target.matches('.open, [role="treeitem"]')
-        ) {
-          return;
-        }
-        const isLockedTab =
-          item.kind === 'tab' &&
-          Boolean(stateRef.current.collections.find((c) => c.id === item.collectionId)?.locked);
-        if (isLockedTab) return;
-        event.preventDefault();
-        const li = event.target.closest('li');
-        const neighbour =
-          event.key === 'ArrowUp' ? li.previousElementSibling : li.nextElementSibling;
-        if (!neighbour || neighbour.classList.contains('is-folder')) return;
-        const beforeId = event.key === 'ArrowUp' ? idOf(neighbour) : nextId(neighbour);
-        const targetFocus =
-          item.kind === 'tab' ? { kind: 'tab', id: item.tabId } : { kind: 'tree', id: item.id };
-        pendingFocusRef.current = targetFocus;
-        const movePromise =
-          item.kind === 'tab'
-            ? placeTab(item, item.collectionId, beforeId)
-            : placeCollection(item.id, beforeId);
-        Promise.resolve(movePromise).finally(() => {
-          // Clear if the reorder turned out to be a no-op so focus isn't hijacked later.
-          setTimeout(() => {
-            if (pendingFocusRef.current === targetFocus) pendingFocusRef.current = null;
-          }, 0);
-        });
-        return;
-      }
-
       if (shouldFocusSearch(event)) {
         event.preventDefault();
         searchRef.current?.focus();
@@ -829,7 +570,7 @@ export function TabStoreApp() {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('hashchange', onHashChange);
     };
-  }, [clearPicked, loadTree, pick, placeCollection, placeTab, select]);
+  }, [clearPicked, loadTree, pick, select]);
 
   // Native popover beforetoggle / toggle listeners
   useEffect(() => {
@@ -933,7 +674,7 @@ export function TabStoreApp() {
     if (!dialog || dialog.returnValue !== 'move' || !id) return;
     const target = moveTargetRef.current?.value || null;
     if (stateRef.current.folders.some((f) => f.id === id)) {
-      await placeFolder(id, target);
+      await moveFolderTo(id, target);
     } else {
       await updateCollection(id, (c) => moveCollection(c, target));
     }
@@ -941,7 +682,7 @@ export function TabStoreApp() {
     if (stateRef.current.selectedId === id) {
       select(id, next.collections, next.folders);
     }
-  }, [loadTree, placeFolder, select]);
+  }, [loadTree, select]);
 
   const handleDedupeCollection = useCallback(
     (id) =>
@@ -1221,9 +962,9 @@ export function TabStoreApp() {
       const moving = movingRef.current;
       if (!moving) return;
       hidePopoverSafe(moveItemMenuRef.current);
-      placeTab(moving, targetId);
+      moveTabTo(moving, targetId);
     },
-    [placeTab],
+    [],
   );
 
   // Collection & selection bar actions
