@@ -31,6 +31,7 @@ test('endpoint origin and host permission pattern', () => {
 test('bare ETags', () => {
   assert.equal(bareEtag('"abc"'), 'abc');
   assert.equal(bareEtag('W/"abc"'), 'abc');
+  assert.equal(bareEtag('""'), '');
   assert.equal(bareEtag(null), null);
 });
 

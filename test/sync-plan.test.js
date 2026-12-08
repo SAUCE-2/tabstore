@@ -41,7 +41,7 @@ test('remoteKey and localKey round-trip synced keys and ignore unrelated objects
 
   assert.equal(recordKind('list:abc'), 'collection');
   assert.equal(recordKind('folder:abc'), 'folder');
-  assert.equal(recordKind('settings'), null);
+  assert.equal(recordKind('settings'), undefined);
 
   assert.equal(remoteKey('list:abc'), 'collections/abc.json');
   assert.equal(remoteKey('list:abc', 'tabstore'), 'tabstore/collections/abc.json');
@@ -93,6 +93,7 @@ test('encodeRecord and decodeRecord handle records, tombstones and newer version
   assert.deepEqual(decodeRecord(encodeRecord(record)), record);
   assert.equal(decodeRecord(encodeRecord(null)), null);
   assert.throws(() => decodeRecord(JSON.stringify({ v: 2, data: {} })), /newer version/);
+  assert.throws(() => decodeRecord('null'), /newer version/);
 });
 
 test('plan handles new, unchanged, changed, deleted, missing-remote and paused records', () => {

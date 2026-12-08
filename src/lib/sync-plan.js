@@ -22,7 +22,7 @@ export const DELETED = 'deleted';
 
 const kindOf = (key) => KINDS.find((k) => key.startsWith(k.prefix));
 
-export const recordKind = (key) => kindOf(key)?.kind ?? null;
+export const recordKind = (key) => kindOf(key)?.kind;
 
 export const isSynced = (key) => Boolean(kindOf(key));
 

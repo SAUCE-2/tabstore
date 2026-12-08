@@ -33,7 +33,12 @@ const session = storageArea();
 const alarms = new Map();
 const listeners = {};
 const listener = (name) => ({ addListener: (fn) => (listeners[name] = fn) });
-const permission = { granted: true };
+const permission = { granted: true, error: null, calls: [] };
+const ask = async (method, perms) => {
+  permission.calls.push([method, perms]);
+  if (permission.error) throw permission.error;
+  return permission.granted;
+};
 globalThis.browser = {
   storage: { local, session, onChanged: listener('changed') },
   alarms: {
@@ -43,8 +48,8 @@ globalThis.browser = {
     clear: async (name) => alarms.delete(name),
   },
   permissions: {
-    contains: async () => permission.granted,
-    request: async () => permission.granted,
+    contains: (perms) => ask('contains', perms),
+    request: (perms) => ask('request', perms),
     onRemoved: listener('removed'),
   },
   runtime: { onStartup: listener('startup') },
@@ -69,7 +74,7 @@ after(() => s3.close());
 
 beforeEach(async () => {
   Object.assign(cut, { at: 0, after: false });
-  permission.granted = true;
+  Object.assign(permission, { granted: true, error: null, calls: [] });
   beforeRequest = () => {};
   local.reset();
   session.reset();
@@ -358,7 +363,10 @@ test('entering the passphrase can turn sync on, but not for a folder the setting
   await assert.rejects(sync.enterPassphrase('correct horse', { enableSync: true, expected: { ...saved, folder: 'other/' } }), /The sync settings changed meanwhile/);
   assert.equal(s3.objects.has(MARKER), false);
 
-  assert.equal(await sync.enterPassphrase('correct horse', { enableSync: true, expected: saved }), true);
+  assert.equal(await sync.enterPassphrase('correct horse', { expected: saved }), true);
+  assert.equal((await sync.getSyncConfig()).enabled, false);
+  assert.equal(alarms.has('tabstore-sync-periodic'), false);
+  assert.equal(await sync.enterPassphrase('correct horse', { enableSync: true, expected: saved }), false);
   assert.equal((await sync.getSyncConfig()).enabled, true);
   assert.equal(alarms.get('tabstore-sync-periodic').periodInMinutes, 15);
 });
@@ -394,6 +402,7 @@ test('turning encryption on seals a paused conflict’s bucket copy without reso
 test('a pass is skipped while sync is off or not configured', async () => {
   await sync.saveSyncConfig({ enabled: false });
   assert.deepEqual(await sync.syncNow(), { skipped: true });
+  assert.deepEqual(await sync.resolveConflict('list:a', 'local'), { skipped: true });
   await sync.saveSyncConfig({ enabled: true, secretAccessKey: ' ' });
   assert.deepEqual(await sync.syncNow(), { skipped: true });
   assert.deepEqual(requests, []);
@@ -407,6 +416,7 @@ test('a failed pass reports what went wrong, and a missing endpoint permission s
   await sync.saveSyncConfig({ bucket: s3.config.bucket });
   const offline = () => Promise.reject(new TypeError('Failed to fetch'));
   assert.deepEqual(await sync.syncNow(offline), { ok: false, error: 'Failed to fetch' });
+  assert.deepEqual(await sync.syncNow(() => Promise.reject(new Error(''))), { ok: false, error: 'Error' });
   permission.granted = false;
   assert.equal(await sync.hasEndpointPermission(s3.config.endpoint), false);
   assert.deepEqual(await sync.syncNow(offline), {
@@ -416,12 +426,36 @@ test('a failed pass reports what went wrong, and a missing endpoint permission s
 });
 
 test('preparing the endpoint checks the settings and asks for permission', async () => {
-  assert.deepEqual(await sync.prepareSyncEndpoint({ ...s3.config, bucket: '' }), { ok: false, error: 'Enter an endpoint, bucket, access key ID and secret access key.' });
+  const unset = { ok: false, error: 'Enter an endpoint, bucket, access key ID and secret access key.' };
+  assert.deepEqual(await sync.prepareSyncEndpoint({ ...s3.config, bucket: '' }), unset);
+  assert.deepEqual(await sync.prepareSyncEndpoint({ enabled: true }), unset);
   assert.deepEqual(await sync.prepareSyncEndpoint({ ...s3.config, endpoint: 'ftp://example.com' }), { ok: false, error: 'The endpoint must start with https://' });
+  assert.deepEqual(permission.calls, []);
   assert.deepEqual(await sync.prepareSyncEndpoint(s3.config), { ok: true });
+  assert.deepEqual(permission.calls, [['request', { origins: ['http://127.0.0.1/*'] }]], 'Chromium is asked for the origin alone');
   permission.granted = false;
-  assert.deepEqual(await sync.prepareSyncEndpoint(s3.config), { ok: false, error: `Permission to sync with ${s3.config.endpoint} was not granted.` });
+  const refused = { ok: false, error: `Permission to sync with ${s3.config.endpoint} was not granted.` };
+  assert.deepEqual(await sync.prepareSyncEndpoint(s3.config), refused);
+  permission.error = new Error('The prompt was dismissed.');
+  assert.deepEqual(await sync.prepareSyncEndpoint(s3.config), { ok: false, error: 'The prompt was dismissed.' });
+  permission.error = new Error('');
+  assert.deepEqual(await sync.prepareSyncEndpoint(s3.config), refused);
+  permission.error = null;
   assert.equal(await sync.hasEndpointPermission('not a url'), false);
+
+  // Without a permissions API there is nothing to ask for.
+  const { permissions } = globalThis.browser;
+  try {
+    globalThis.browser.permissions = { contains: permissions.contains };
+    sync.initBackgroundSync();
+    delete globalThis.browser.permissions;
+    sync.initBackgroundSync();
+    await passesDone();
+    assert.deepEqual(await sync.prepareSyncEndpoint(s3.config), { ok: true });
+    assert.equal(await sync.hasEndpointPermission(s3.config.endpoint), true);
+  } finally {
+    globalThis.browser.permissions = permissions;
+  }
 
   await local.set({ 'list:a': collection('a') });
   assert.equal((await sync.syncNow()).ok, true);
@@ -431,6 +465,7 @@ test('preparing the endpoint checks the settings and asks for permission', async
 test('saving the settings keeps the interval sane, and a new bucket folder starts afresh', async () => {
   assert.equal((await sync.saveSyncConfig({ intervalMinutes: '2.6' })).intervalMinutes, 3);
   assert.equal(alarms.get('tabstore-sync-periodic').periodInMinutes, 3);
+  assert.equal((await sync.saveSyncConfig({ intervalMinutes: 1 })).intervalMinutes, 1);
   assert.equal((await sync.saveSyncConfig({ intervalMinutes: 0 })).intervalMinutes, 15);
   assert.equal((await sync.saveSyncConfig({ intervalMinutes: 'often' })).intervalMinutes, 15);
 
@@ -457,6 +492,8 @@ test('the background script syncs on startup, on its alarm, and soon after an ed
   await passesDone();
   assert.equal(lists(), 1);
   listeners.alarm({ name: 'something-else' });
+  await passesDone();
+  assert.equal(lists(), 1);
   listeners.alarm({ name: 'tabstore-sync-periodic' });
   await passesDone();
   assert.equal(lists(), 2);
@@ -500,4 +537,48 @@ test('revoking the data collection permission turns sync off', async () => {
   await listeners.removed({ data_collection: ['browsingActivity'] });
   assert.equal((await sync.getSyncConfig()).enabled, false);
   assert.equal(alarms.has('tabstore-sync-periodic'), false);
+});
+
+test('sealing a paused conflict’s bucket copy gives way to another browser writing it meanwhile', async () => {
+  for (const key of ['list:a', 'list:b', 'list:c']) await conflictOn(key);
+  // b and c's bucket copies change after this browser paused them.
+  putRemote('list:b', collection('b', 'There again'));
+  putRemote('list:c', collection('c', 'There again'));
+  const paused = structuredClone(conflicts());
+  assert.equal(await sync.enterPassphrase('correct horse'), true);
+  // The other browser rewrites a just before it is sealed, rewrites b between this browser's
+  // listing and its read, and empties c out of the folder.
+  beforeRequest = (method, name) => {
+    if (method === 'PUT' && name === objectName('list:a')) putRemote('list:a', collection('a', 'There, later'));
+    if (method === 'GET' && name === objectName('list:b')) putRemote('list:b', collection('b', 'There, later'));
+    if (method === 'GET' && name === objectName('list:c')) s3.objects.delete(name);
+  };
+  assert.equal((await sync.syncNow()).ok, true);
+  assert.deepEqual(conflicts(), paused);
+  assert.equal(remoteRecord('list:a').data.name, 'There, later');
+  assert.equal(remoteRecord('list:b').data.name, 'There, later');
+  assert.equal(remoteRecord('list:c'), undefined);
+
+  beforeRequest = () => {};
+  assert.equal((await sync.syncNow()).ok, true);
+  for (const key of ['list:a', 'list:b']) assert.equal(remoteRecord(key).v, 2, `${key} is sealed on the next pass`);
+  assert.deepEqual(conflicts(), paused);
+});
+
+test('cached favicons of tabs no longer saved are dropped once a pass or a resolution removes them', async () => {
+  const icon = 'data:image/png;base64,iVBORw0KGgo=';
+  const cache = (...ids) => ({ byUrl: Object.fromEntries(ids.map((id) => [`https://example.com/${id}`, 'i1'])), icons: { i1: icon } });
+  await local.set({ 'list:a': collection('a'), 'list:b': collection('b'), favicons: cache('a', 'b', 'unsaved') });
+  assert.equal((await sync.syncNow()).ok, true);
+  assert.deepEqual(local.items().favicons, cache('a', 'b', 'unsaved'), 'a pass that changes nothing here leaves the cache');
+
+  putRemote('list:a', null);
+  assert.equal((await sync.syncNow()).ok, true);
+  assert.deepEqual(local.items().favicons, cache('b'));
+
+  await conflictOn('list:b');
+  const here = collection('b', 'Here');
+  await local.set({ 'list:b': { ...here, tabs: [{ ...here.tabs[0], url: 'https://example.com/b-here' }] }, favicons: cache('b-here') });
+  assert.equal((await sync.resolveConflict('list:b', 'remote')).ok, true);
+  assert.equal(local.items().favicons, undefined, 'the other browser’s copy has another tab');
 });

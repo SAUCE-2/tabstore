@@ -103,7 +103,7 @@ function parseMarker(body) {
 export const markerKeyId = async (body) => keyIdFor(parseMarker(body).salt);
 
 // The key to seal records with, or null when the folder isn't encrypted, from this browser's key
-// (null without one), the folder's marker body (none when it has no marker) and whether this
+// (none without one), the folder's marker body (none when it has no marker) and whether this
 // browser has encrypted or unlocked the folder before. It never falls back to uploading
 // unencrypted: a folder whose marker vanished while this browser holds a key stops syncing, as
 // does an encrypted folder this browser has no key for.

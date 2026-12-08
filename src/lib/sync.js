@@ -85,8 +85,8 @@ function targetId({ endpoint, bucket, folder }) {
 }
 
 async function encryptedTargets() {
-  const { [ENCRYPTED_TARGETS_ITEM]: targets } = await api.storage.local.get(ENCRYPTED_TARGETS_ITEM);
-  return targets ?? [];
+  const { [ENCRYPTED_TARGETS_ITEM]: targets = [] } = await api.storage.local.get(ENCRYPTED_TARGETS_ITEM);
+  return targets;
 }
 
 const isEncryptedTarget = async (config) => (await encryptedTargets()).includes(targetId(config));
@@ -128,7 +128,7 @@ function schedulePeriodicSync() {
   });
 }
 
-const isUnsupportedDataCollectionError = (error) => /data_collection/i.test(error?.message ?? '');
+const isUnsupportedDataCollectionError = (error) => /data_collection/i.test(error.message);
 
 // Firefox 140+ (Android 142+) tracks optional data collection through permissions.request/contains;
 // Chromium rejects unknown properties like data_collection, so only include it on Firefox and fall
@@ -146,7 +146,6 @@ async function queryEndpointPermissions(method, pattern) {
 }
 
 export async function hasEndpointPermission(endpoint) {
-  if (!api.permissions) return true;
   try {
     return await queryEndpointPermissions('contains', originPattern(endpoint));
   } catch {
@@ -173,7 +172,7 @@ export async function prepareSyncEndpoint(config) {
       return { ok: false, error: `Permission to sync with ${origin} was not granted.` };
     }
   } catch (error) {
-    return { ok: false, error: error?.message || `Permission to sync with ${origin} was not granted.` };
+    return { ok: false, error: error.message || `Permission to sync with ${origin} was not granted.` };
   }
   return { ok: true };
 }
@@ -197,7 +196,7 @@ async function getKey() {
   const { [ENCRYPTION_KEY_ITEM]: session } = await api.storage.session.get(ENCRYPTION_KEY_ITEM);
   if (session) return { ...session, untilBrowserCloses: true };
   const { [ENCRYPTION_KEY_ITEM]: local } = await api.storage.local.get(ENCRYPTION_KEY_ITEM);
-  return local ?? null;
+  return local;
 }
 
 async function forgetKey() {
@@ -295,22 +294,18 @@ const saveState = (pass, writes) => api.storage.local.set({ ...writes, [SYNC_STA
 // The bucket body for a record (null or undefined: a tombstone), sealed when the folder is encrypted.
 const recordBody = async (key, name, record) => (key ? sealRecord(key, name, encodeRecord(record)) : encodeRecord(record));
 
-// A conditional PUT of this browser's copy of a record, remembered as synced. False when another
+// A conditional PUT of this browser's copy of a record, remembered as synced unless another
 // browser wrote first.
 async function upload(pass, key, record, etag) {
   const put = await pass.client.put(remoteKey(key, pass.folder), await recordBody(pass.key, key, record), etag);
-  if (!put) {
-    pass.raced = true;
-    return false;
-  }
-  pass.state[key] = { etag: put.etag, hash: await recordHash(record), keyId: pass.keyId };
-  return true;
+  if (put) pass.state[key] = { etag: put.etag, hash: await recordHash(record), keyId: pass.keyId };
+  else pass.raced = true;
 }
 
 // upload, delete or forget: this browser's copy (undefined once deleted here) replaces the bucket's.
 async function writeStep(pass, { key, action, etag }, record) {
   if (action === 'forget') delete pass.state[key];
-  else if (!(await upload(pass, key, record, etag))) return;
+  else await upload(pass, key, record, etag);
   await saveState(pass);
 }
 
@@ -331,7 +326,7 @@ async function applyRemote(pass, key, record) {
 // holds, so an edit made while the request was in flight is never overwritten. Resolves to this
 // browser's copy ({ record }) when it should replace the bucket's, or null.
 async function settle(pass, key, remote) {
-  const record = (await api.storage.local.get(key))[key] ?? null;
+  const { [key]: record } = await api.storage.local.get(key);
   const outcome = resolve({ localHash: await recordHash(record), remoteHash: remote.hash, syncedHash: pass.state[key]?.hash });
   if (outcome === 'local') return { record };
   if (outcome === 'conflict') {
@@ -356,7 +351,9 @@ async function fetchStep(pass, { key }) {
   if (keyId !== pass.keyId) pass.raced = true;
   const remote = { record, keyId, etag: fetched.etag, hash: await recordHash(record) };
   const local = await navigator.locks.request(TREE_LOCK, () => settle(pass, key, remote));
-  if (local && (await upload(pass, key, local.record, fetched.etag))) await saveState(pass);
+  if (!local) return;
+  await upload(pass, key, local.record, fetched.etag);
+  await saveState(pass);
 }
 
 // The bucket's copy of a paused record when it still has this ETag, opened.
@@ -431,13 +428,13 @@ export function syncNow(fetchFn) {
 // as last synced, so the next pass uploads this browser's copy conditionally on conflict.remoteEtag,
 // and a bucket copy rewritten with the same contents meanwhile (re-encrypted) still counts as unchanged.
 async function applyResolution(key, choice) {
-  const stored = await api.storage.local.get([SYNC_STATE_KEY, SYNC_CONFLICTS_KEY, key]);
-  const { [key]: conflict, ...conflicts } = stored[SYNC_CONFLICTS_KEY] ?? {};
+  const { [SYNC_STATE_KEY]: state, [SYNC_CONFLICTS_KEY]: paused = {}, [key]: local } = await api.storage.local.get([SYNC_STATE_KEY, SYNC_CONFLICTS_KEY, key]);
+  const { [key]: conflict, ...conflicts } = paused;
   if (!conflict) return;
-  const synced = { etag: conflict.remoteEtag, hash: await recordHash(conflict.remote), keyId: conflict.remoteKeyId ?? null };
+  const synced = { etag: conflict.remoteEtag, hash: await recordHash(conflict.remote), keyId: conflict.remoteKeyId };
   await api.storage.local.set({
-    ...resolution(key, choice, conflict, stored[key], crypto.randomUUID()),
-    [SYNC_STATE_KEY]: { ...stored[SYNC_STATE_KEY], [key]: synced },
+    ...resolution(key, choice, conflict, local, crypto.randomUUID()),
+    [SYNC_STATE_KEY]: { ...state, [key]: synced },
     [SYNC_CONFLICTS_KEY]: conflicts,
   });
 }
