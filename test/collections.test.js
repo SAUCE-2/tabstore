@@ -82,6 +82,15 @@ test('saving skips pinned tabs and TabStore\'s own pages', () => {
   assert.deepEqual(tabsToSave(tabs, EXTENSION).map((t) => t.url), ['https://b.test/']);
 });
 
+test('saving skips pages the browser won\'t let TabStore reopen: privileged and local pages in Firefox, javascript: everywhere', () => {
+  const tabs = ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'about:blank', 'about:BLANK#x', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'JavaScript:void(0)'].map((url) => tab(url));
+  assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { isFirefox: true }).map((t) => t.url), ['https://a.test/', 'about:blank', 'about:BLANK#x']);
+  assert.deepEqual(
+    tabsToSave(tabs, EXTENSION).map((t) => t.url),
+    ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'about:blank', 'about:BLANK#x', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi'],
+  );
+});
+
 test('saving skips tabs from excluded sites, matched by exact host name', () => {
   const tabs = [tab('https://a.test/x'), tab('http://a.test:8080/'), tab('https://sub.a.test/'), tab('https://b.test/')];
   assert.deepEqual(tabsToSave(tabs, EXTENSION, ['a.test']).map((t) => t.url), ['https://sub.a.test/', 'https://b.test/']);

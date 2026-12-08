@@ -24,6 +24,7 @@ const [windowTabs, settings, collections] = await Promise.all([
 
 const saveable = tabsToSave(tabsInScope('window', windowTabs), api.runtime.getURL(''), settings.excludedSites, {
   savePinnedTabs: settings.savePinnedTabs,
+  isFirefox,
 });
 let selected = defaultPopupSelection(saveable);
 const targets = unlockedCollections(collections);

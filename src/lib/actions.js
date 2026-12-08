@@ -60,11 +60,13 @@ export async function openPage(windowId, search) {
 // The page opens first, so the window still has a tab once the saved ones close.
 // When `skipDuplicates` is on, tabs whose URL is already saved (or repeated in this batch) are
 // not added to the new collection, but those browser tabs still close because their URLs are
-// already stored. Excluded sites and unsaveable pinned tabs stay open.
+// already stored. Excluded sites, unsaveable pinned tabs and pages TabStore couldn't reopen
+// (canReopen) stay open.
 async function saveAndClose(windowId, tabs) {
   const settings = await getSettings();
   const eligible = tabsToSave(tabs, api.runtime.getURL(''), settings.excludedSites, {
     savePinnedTabs: settings.savePinnedTabs,
+    isFirefox,
   });
   await openPage(windowId);
   if (!eligible.length) return null;
@@ -107,6 +109,7 @@ export async function saveAllWindows(windowId) {
     {
       excludedSites: settings.excludedSites,
       savePinnedTabs: settings.savePinnedTabs,
+      isFirefox,
       skipDuplicates: settings.skipDuplicates,
       existing,
     },
@@ -150,7 +153,7 @@ export async function saveChosenTabs(windowId, tabIds, { collectionId = null, na
     tabsInScope('window', await api.tabs.query(windowQuery(windowId))),
     api.runtime.getURL(''),
     settings.excludedSites,
-    { savePinnedTabs: settings.savePinnedTabs },
+    { savePinnedTabs: settings.savePinnedTabs, isFirefox },
   ).filter((t) => picked.has(t.id));
   if (!eligible.length) return { ok: false, collection: null };
 
@@ -183,12 +186,14 @@ export async function saveChosenTabs(windowId, tabIds, { collectionId = null, na
 
 // Saves tabs, or links ({ url, title }), into a collection just before the saved tab `beforeId`
 // (null for the end), or into a new collection when `collectionId` is null. TabStore's own pages,
-// never-saved sites and (unless savePinnedTabs is on) pinned tabs are left out, like a save.
+// never-saved sites, pages TabStore couldn't reopen and (unless savePinnedTabs is on) pinned tabs
+// are left out, like a save.
 // Returns what was saved.
 export async function saveInto(tabs, collectionId, beforeId = null) {
   const settings = await getSettings();
   const eligible = tabsToSave(tabs, api.runtime.getURL(''), settings.excludedSites, {
     savePinnedTabs: settings.savePinnedTabs,
+    isFirefox,
   });
   const toSave = settings.skipDuplicates ? skipSavedDuplicates(eligible, await getCollections()) : eligible;
   if (!toSave.length) return [];
