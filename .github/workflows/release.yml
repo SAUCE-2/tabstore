@@ -90,11 +90,18 @@ jobs:
           service_account: ${{ vars.CWS_SERVICE_ACCOUNT }}
           token_format: access_token
           access_token_scopes: https://www.googleapis.com/auth/chromewebstore
-      # Chrome Web Store API v2: upload, wait for processing, submit for review.
-      - run: |
+      # Chrome Web Store API v2: withdraw an older version still in review (the store refuses
+      # uploads while one is), upload, wait for processing, submit for review.
+      - shell: bash # adds pipefail, so a failed API call can't be read as an empty state
+        run: |
           api=https://chromewebstore.googleapis.com
           item="publishers/$PUBLISHER_ID/items/$EXTENSION_ID"
           call() { curl --fail-with-body -sS -H "Authorization: Bearer $TOKEN" "$@"; }
+          review=$(call "$api/v2/$item:fetchStatus" | jq -r '.submittedItemRevisionStatus.state // empty')
+          if [ "$review" = PENDING_REVIEW ]; then
+            echo "Withdrawing the older version still in review" >&2
+            call -X POST "$api/v2/$item:cancelSubmission"
+          fi
           state=$(call -X POST -H 'X-Goog-Upload-Protocol: raw' -H 'X-Goog-Upload-File-Name: extension.zip' \
             --data-binary @"$(ls tabstore-*.zip)" "$api/upload/v2/$item:upload" | tee /dev/stderr | jq -r .uploadState)
           for _ in $(seq 60); do
