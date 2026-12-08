@@ -13,7 +13,7 @@ import { getSettings, updateCollection } from '../../lib/store.js';
 import { removedTabCount } from '../../lib/undo.js';
 import { editName } from '../dom.js';
 
-export const aPrivateWindow = isFirefox ? 'a private window' : 'an incognito window';
+const aPrivateWindow = isFirefox ? 'a private window' : 'an incognito window';
 
 const PRIVATE_WINDOW_PERMISSION =
   'To restore in a private window, allow TabStore to run in private windows: open Add-ons and themes, choose TabStore and set “Run in Private Windows” to Allow.';

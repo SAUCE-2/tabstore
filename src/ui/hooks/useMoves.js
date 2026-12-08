@@ -6,7 +6,7 @@ import { updateCollection, updateTree } from '../../lib/store.js';
 import { treeItemIn } from '../dom.js';
 
 export const moveTabTo = (item, toId, beforeId) => updateTree(({ collections }) => placeTab(collections, item, toId, beforeId));
-export const moveCollectionTo = (id, beforeId, folderId) =>
+const moveCollectionTo = (id, beforeId, folderId) =>
   updateTree(({ collections }) => placeCollection(collections, id, beforeId, folderId));
 export const moveFolderTo = (id, parentId) => updateTree(({ folders }) => placeFolder(folders, id, parentId));
 

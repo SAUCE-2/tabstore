@@ -37,7 +37,7 @@ const whole = (collection) => ({ collection, tabs: collection.tabs });
 function shownCollections(collections, folders, tree, id, query, folderNode) {
   if (query) return searchCollections(collections, folders, query);
   if (id === ALL) return treeCollections(tree).map(whole);
-  return (folderNode?.collections ?? collections.filter((c) => c.id === id)).map(whole);
+  return (folderNode ? folderNode.collections : collections.filter((c) => c.id === id)).map(whole);
 }
 
 // The page for item `id` and the search text. `folderNode` is the open folder's tree node, shown
@@ -50,7 +50,7 @@ export function pageView(collections, folders, tree, id, query) {
   return {
     query,
     folderNode,
-    selectedItem: folderNode?.folder ?? collections.find((c) => c.id === id),
+    selectedItem: folderNode ? folderNode.folder : collections.find((c) => c.id === id),
     shown,
     actionable: id !== ALL && (folderNode ? !query : shown.some(({ collection }) => collection.id === id)),
   };
@@ -135,7 +135,7 @@ export function moveChoices(id, collections, folders, tree) {
     .map(({ folder, depth }) => ({ value: folder.id, text: `${'\u00a0\u00a0\u00a0'.repeat(depth + 1)}${folder.name}` }));
   return {
     title: folder ? folder.name : formatLabel(collections.find((c) => c.id === id)),
-    current: parentFolderId(id, collections, folders) ?? '',
+    current: parentFolderId(id, collections, folders) || '',
     options: [{ value: '', text: 'Top level' }, ...options],
   };
 }

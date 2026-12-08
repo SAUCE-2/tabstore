@@ -36,7 +36,7 @@ export function placeCollection(collections, id, beforeId, folderId) {
   const target = collections.find((c) => c.id === id);
   if (!target) return {};
   const moved = moveCollection(target, folderId === undefined ? target.folderId : folderId);
-  const siblings = collections.filter((c) => c.id !== id && (c.folderId ?? null) === (moved.folderId ?? null));
+  const siblings = collections.filter((c) => c.id !== id && (c.folderId || null) === (moved.folderId || null));
   const { changed } = reorderCollection([...siblings, moved], id, beforeId);
   if (changed.length) return { changed };
   return moved === target ? {} : { changed: [moved] };
@@ -55,5 +55,5 @@ export function placeFolder(folders, id, parentId) {
 export function reorderBefore(siblings, id, up) {
   const index = siblings.indexOf(id);
   if (up) return siblings[index - 1];
-  return index < siblings.length - 1 ? (siblings[index + 2] ?? null) : undefined;
+  return index < siblings.length - 1 ? (siblings[index + 2] || null) : undefined;
 }
