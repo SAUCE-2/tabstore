@@ -20,12 +20,13 @@ npm test                # unit tests (node:test)
 npm run coverage        # unit tests with Node's coverage, written to coverage/lcov.info
 npm run test:browser    # builds and runs the real extension in a real browser, through Puppeteer
 npm run check           # all three above: run before you open a PR
+npm run check:ci        # what CI runs: also zizmor, the zip build and the browser tests in both Firefox builds
 npm run build           # dist/tabstore-<version>.zip, the same zip for both stores
 npm run icons           # re-render the PNG icons after changing src/icons/icon.svg
 npm run store-images    # re-render the store screenshots and promo tiles in store/
 ```
 
-`npm run test:browser` uses Chromium by default. Install it once with `npx puppeteer browsers install chrome`. For Firefox, install a build (`npx puppeteer browsers install firefox@stable`) and run with `TABSTORE_BROWSER=firefox FIREFOX_PATH=<path it printed>`. CI runs Chromium, Firefox 140 (the minimum the manifest allows) and Firefox stable.
+`npm run test:browser` uses Chromium by default. Install it once with `npx puppeteer browsers install chrome`. For Firefox, install a build (`npx puppeteer browsers install firefox@stable`) and run with `TABSTORE_BROWSER=firefox FIREFOX_PATH=<path it printed>`. CI runs Chromium, Firefox 140 (the minimum the manifest allows) and Firefox stable; `npm run check:ci` runs each one that `npx puppeteer browsers list` shows (`firefox@esr_140.0esr` for Firefox 140).
 
 To load it by hand, run `npm run build:ext` and point "Load unpacked" (`chrome://extensions`) or "Load Temporary Add-on" (`about:debugging`) at `dist/extension/`.
 
