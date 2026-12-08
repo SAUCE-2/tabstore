@@ -615,3 +615,59 @@ test('missing endpoint permission is detected and reported cleanly in Chromium a
   assert.equal(result.ok, false);
   assert.match(result.error, /Permission to sync with https:\/\/ungranted\.example\.com is missing/);
 });
+
+test('the banner offers Retry after a failed sync, and a conflict being resolved disables its choices', async (t) => {
+  const s3 = await startS3Mock();
+  const a = await launch();
+  const b = await launch();
+  t.after(async () => {
+    await a.browser.close();
+    await b.browser.close();
+    s3.close();
+  });
+
+  const pageA = await openTabStore(a.browser, a.pageUrl);
+  const pageB = await openTabStore(b.browser, b.pageUrl);
+  const banner = () => pageA.$eval('#sync-banner', (el) => ({ hidden: el.hidden, error: el.classList.contains('is-error'), text: el.textContent }));
+
+  await configureSync(pageA, { ...s3.config, bucket: 'missing-bucket' });
+  assert.equal((await runSync(pageA)).ok, false);
+  await until(async () => (await banner()).error && !(await banner()).hidden, 'error banner');
+  assert.match((await banner()).text, /Sync error: The bucket doesn’t exist/);
+  assert.ok(await pageA.$('#sync-options'));
+  await configureSync(pageA, s3.config);
+  await pageA.click('#retry-sync');
+  await until(async () => (await banner()).hidden, 'banner hidden once Retry succeeds');
+
+  await configureSync(pageB, s3.config);
+  const base = { id: 'col-held', name: 'Base', createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, tabs: [{ id: 't1', url: 'https://example.com/1', title: 'One' }] };
+  await putCollection(pageA, base);
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await runSync(pageB)).ok, true);
+  await putCollection(pageA, { ...base, name: 'From A' });
+  await putCollection(pageB, { ...base, name: 'From B' });
+  assert.equal((await runSync(pageB)).ok, true);
+  assert.equal((await runSync(pageA)).ok, true);
+  await until(async () => /1 collection paused/.test((await banner()).text), 'conflict banner');
+  assert.equal((await banner()).error, false);
+
+  await pageA.click('#open-conflicts');
+  await pageA.waitForSelector('#conflict-dialog[open]');
+  // A pass in progress holds the sync lock, so the resolution waits behind it.
+  await inExtension(pageA, () => new Promise((granted) => navigator.locks.request('tabstore-sync', () => {
+    granted();
+    return new Promise((release) => (globalThis.releaseSync = release));
+  })));
+  await pageA.click('#conflict-dialog [data-choice="local"]');
+  const choices = () => pageA.$$eval('#conflict-dialog [data-choice]', (els) => els.map((el) => el.disabled));
+  await until(async () => (await choices()).every(Boolean), 'choices disabled while resolving');
+  assert.equal((await choices()).length, 3);
+  await inExtension(pageA, () => globalThis.releaseSync());
+  await until(async () => (await banner()).hidden, 'conflict resolved');
+  assert.equal(await pageA.$eval('#conflict-dialog', (el) => el.open), false);
+  // The banner hides once the conflict clears from storage, before resolveConflict's own upload
+  // finishes; wait for its sync lock to release so the bucket holds A's copy.
+  await inExtension(pageA, () => navigator.locks.request('tabstore-sync', () => {}));
+  assert.equal((await runSync(pageB)).ok, true);
+  assert.equal((await getCollections(pageB))[0].name, 'From A');
+});

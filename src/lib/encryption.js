@@ -42,6 +42,14 @@ export class WrongPassphraseError extends Error {
   }
 }
 
+// The folder's marker is gone, but this browser holds its key, has encrypted or unlocked the folder
+// before, or finds records sealed under it.
+export class MissingMarkerError extends Error {
+  constructor() {
+    super(`The bucket folder’s encryption settings (${MARKER_NAME}) are missing. Restore them, or choose another folder.`);
+  }
+}
+
 // The marker's key id: the start of its salt's hash. Sealed records carry it, so a record sealed
 // with another key is reported as such rather than as damaged.
 const keyIdFor = async (salt) => hex(await crypto.subtle.digest('SHA-256', salt)).slice(0, 16);
@@ -81,18 +89,33 @@ export async function createMarker(passphrase) {
   return { body: JSON.stringify(marker), key: storedKey(id, raw) };
 }
 
+const soundKdf = (kdf) =>
+  kdf?.name === 'PBKDF2' && kdf.hash === 'SHA-256' && kdf.iterations >= MIN_ITERATIONS && kdf.iterations <= MAX_ITERATIONS && Boolean(kdf.salt);
+
 function parseMarker(body) {
   const marker = JSON.parse(body);
   if (marker?.v !== 1) throw new Error('A newer version of TabStore encrypted this folder. Update TabStore to keep syncing.');
-  const { iterations, salt } = marker.kdf ?? {};
-  if (marker.kdf.name !== 'PBKDF2' || marker.kdf.hash !== 'SHA-256' || !(iterations >= MIN_ITERATIONS && iterations <= MAX_ITERATIONS) || !salt || !marker.check) {
-    throw new Error('The encryption settings in the bucket are damaged.');
-  }
-  return { ...marker, salt: fromBase64(salt) };
+  if (!soundKdf(marker.kdf) || !marker.check) throw new Error('The encryption settings in the bucket are damaged.');
+  return { ...marker, salt: fromBase64(marker.kdf.salt) };
 }
 
 // The id of the key a marker expects, without the passphrase.
 export const markerKeyId = async (body) => keyIdFor(parseMarker(body).salt);
+
+// The key to seal records with, or null when the folder isn't encrypted, from this browser's key
+// (none without one), the folder's marker body (none when it has no marker) and whether this
+// browser has encrypted or unlocked the folder before. It never falls back to uploading
+// unencrypted: a folder whose marker vanished while this browser holds a key stops syncing, as
+// does an encrypted folder this browser has no key for.
+export async function sealingKey(key, marker, known) {
+  if (!marker) {
+    if (key || known) throw new MissingMarkerError();
+    return null;
+  }
+  if (!key) throw new Error('The bucket folder is encrypted. Enter the passphrase in Options.');
+  if ((await markerKeyId(marker)) !== key.id) throw new Error('The passphrase was changed in another browser. Enter it again in Options.');
+  return key;
+}
 
 // The key for a marker, or WrongPassphraseError.
 export async function unlockMarker(body, passphrase) {

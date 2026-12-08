@@ -9,6 +9,8 @@
 // removed. A separate ".deleted" marker would take two writes that can't be made conditional
 // together; a tombstone in the same object is one conditional write. Tombstones are never pruned.
 
+import { sha256 } from './s3.js';
+
 // Which storage.local keys are synced, and where in the bucket (under the chosen folder).
 const KINDS = [
   { kind: 'collection', prefix: 'list:', remote: 'collections/' },
@@ -18,14 +20,16 @@ const KINDS = [
 // The hash stored for a record that is deleted, here or in the bucket.
 export const DELETED = 'deleted';
 
-export const recordKind = (key) => KINDS.find((k) => key.startsWith(k.prefix))?.kind ?? null;
+const kindOf = (key) => KINDS.find((k) => key.startsWith(k.prefix));
 
-export const isSynced = (key) => Boolean(recordKind(key));
+export const recordKind = (key) => kindOf(key)?.kind;
+
+export const isSynced = (key) => Boolean(kindOf(key));
 
 // Copies a conflicting local record under a new storage key of the same kind so "Keep both" can
 // keep it beside the bucket's copy.
 export function copyRecord(key, record, copyId, now = Date.now()) {
-  const kind = KINDS.find((k) => key.startsWith(k.prefix));
+  const kind = kindOf(key);
   if (!kind) throw new Error(`Unknown synced key: ${key}`);
   return {
     key: kind.prefix + copyId,
@@ -39,7 +43,7 @@ export function copyRecord(key, record, copyId, now = Date.now()) {
 }
 
 export function remoteKey(key, folder = '') {
-  const kind = KINDS.find((k) => key.startsWith(k.prefix));
+  const kind = kindOf(key);
   return `${folderPrefix(folder)}${kind.remote}${key.slice(kind.prefix.length)}.json`;
 }
 
@@ -52,6 +56,9 @@ export function localKey(name, folder = '') {
   const id = kind && rest.slice(kind.remote.length);
   return id && !id.includes('/') ? kind.prefix + id : null;
 }
+
+// Map of storage key -> ETag, for each record in a bucket listing ([{ key, etag }]).
+export const remoteEtags = (objects, folder) => new Map(objects.map((o) => [localKey(o.key, folder), o.etag]).filter(([key]) => key));
 
 // "tabstore", "/tabstore/" and "tabstore/" all mean the folder tabstore/; empty means the root.
 // "." and ".." segments resolve as they do in the object URLs (which keep empty segments, so
@@ -74,6 +81,15 @@ export function canonicalJson(value) {
     return `{${Object.keys(value).sort().filter((k) => value[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
   }
   return JSON.stringify(value);
+}
+
+// The content hash of a record, or DELETED for none.
+export const recordHash = async (record) => (record ? sha256(canonicalJson(record)) : DELETED);
+
+// Map of storage key -> content hash, for each synced record in `items` (all of storage.local).
+export async function localHashes(items) {
+  const records = Object.entries(items).filter(([key]) => isSynced(key));
+  return new Map(await Promise.all(records.map(async ([key, record]) => [key, await recordHash(record)])));
 }
 
 export const encodeRecord = (value) => JSON.stringify(value ? { v: 1, data: value } : { v: 1, deleted: true });
@@ -105,31 +121,59 @@ export function plan({ local, remote, state, paused = new Set(), keyId = null })
   for (const key of keys) {
     if (paused.has(key)) continue;
     const synced = state[key];
-    const hash = local.get(key) ?? DELETED;
-    const etag = remote.get(key) ?? null;
-    const localChanged = synced ? hash !== synced.hash || (synced.keyId ?? null) !== keyId : hash !== DELETED;
-    const remoteChanged = synced ? etag !== synced.etag : etag !== null;
-    if (!localChanged && !remoteChanged) continue;
-    if (remoteChanged && etag) steps.push({ key, action: 'fetch', etag });
-    else if (hash === DELETED) steps.push(etag ? { key, action: 'delete', etag } : { key, action: 'forget' });
-    // Here the bucket is unchanged, or its object vanished (someone emptied the folder): upload.
-    else steps.push({ key, action: 'upload', etag });
+    // A record never synced counts as synced deleted, under the key in use now.
+    const last = synced ? { ...synced, keyId: synced.keyId ?? null } : { hash: DELETED, etag: null, keyId };
+    const next = step(key, local.get(key) ?? DELETED, remote.get(key) ?? null, last, keyId);
+    if (next) steps.push(next);
   }
   return steps;
 }
 
-// What to do with a fetched record, from the content hashes on both sides:
+// One record's step, from its hash here and ETag in the bucket (null: none) against those last
+// synced, or null when neither side changed it.
+function step(key, hash, etag, last, keyId) {
+  const remoteChanged = etag !== last.etag;
+  if (remoteChanged && etag) return { key, action: 'fetch', etag };
+  if (!remoteChanged && hash === last.hash && last.keyId === keyId) return null;
+  // Here the bucket is unchanged, or its object vanished (someone emptied the folder).
+  if (hash !== DELETED) return { key, action: 'upload', etag };
+  return etag ? { key, action: 'delete', etag } : { key, action: 'forget' };
+}
+
+// What to do with a fetched record, from the content hashes of this browser's copy, the bucket's
+// and the one last synced (DELETED when it never was):
 //   same:   nothing to change, only remember the ETag
 //   remote: the bucket's copy replaces this browser's (including deleting it here)
 //   local:  this browser's copy replaces the bucket's
 //   conflict: both changed differently; the record pauses until the user picks
 // An edit always beats a deletion, so a record is never lost to a race. A bucket copy rewritten
 // with the same contents (as when another browser turns encryption on) isn't a change.
-export function resolve({ localChanged, localHash, remoteHash, syncedHash }) {
+export function resolve({ localHash, remoteHash, syncedHash = DELETED }) {
   if (localHash === remoteHash) return 'same';
-  if (!localChanged) return 'remote';
-  if (remoteHash === syncedHash) return 'local';
-  if (remoteHash === DELETED) return 'local';
+  if (localHash === syncedHash) return 'remote';
+  if (remoteHash === syncedHash || remoteHash === DELETED) return 'local';
   if (localHash === DELETED) return 'remote';
   return 'conflict';
+}
+
+// The records to write to resolve the paused conflict on `key`, given this browser's copy now
+// (undefined once deleted here, when the conflict's copy of it is kept instead):
+//   'local'  — keep this browser's copy, for the next pass to upload over the bucket's copy
+//   'remote' — replace this browser's copy with the bucket's copy
+//   'both'   — accept the bucket's copy and save this browser's copy as a new collection or folder
+export function resolution(key, choice, conflict, local, copyId, now) {
+  if (choice === 'local') return {};
+  if (choice === 'remote') return { [key]: conflict.remote };
+  if (choice !== 'both') throw new Error(`Unknown conflict resolution choice: ${choice}`);
+  const copy = copyRecord(key, local ?? conflict.local, copyId, now);
+  return { [key]: conflict.remote, [copy.key]: copy.record };
+}
+
+// Whether a storage change (storage.onChanged's `changes`) leaves a synced record other than as
+// last synced (`state`), so the writes a sync pass applies itself don't start another.
+export async function hasUnsyncedChange(changes, state = {}) {
+  for (const [key, { newValue }] of Object.entries(changes)) {
+    if (isSynced(key) && state[key]?.hash !== (await recordHash(newValue))) return true;
+  }
+  return false;
 }
