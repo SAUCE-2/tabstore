@@ -556,20 +556,13 @@ export function TabStoreApp() {
     hidePopoverSafe(moveItemMenuRef.current);
   }, [collections, folders, effectiveSelectedId, trimmedQuery]);
 
-  // Restore focus after Alt+Up/Down reorder or New folder creation, and keep keyboard focus
-  // inside the sidebar tree if the focused tree item disappears.
+  // Restore focus after Alt+Up/Down reorder, and keep keyboard focus inside the sidebar tree if
+  // the focused tree item disappears.
   useLayoutEffect(() => {
     const pending = pendingFocusRef.current;
     if (pending) {
       pendingFocusRef.current = null;
-      if (pending.kind === 'folder-name') {
-        const input = document.querySelector(`#collections .folder[data-id="${CSS.escape(pending.id)}"] .name`);
-        if (input) {
-          input.focus();
-          input.select();
-          return;
-        }
-      } else if (pending.kind === 'tab') {
+      if (pending.kind === 'tab') {
         const link = document.querySelector(`.collection li[data-id="${CSS.escape(pending.id)}"] .open`);
         if (link) {
           link.focus();
@@ -1252,10 +1245,17 @@ export function TabStoreApp() {
     const folder = newFolder('New folder', parentId);
     await updateTree(() => ({ changedFolders: [folder] }));
     const next = await loadTree();
+    if (!mountedRef.current) return;
     if (searchRef.current) searchRef.current.value = '';
-    setQuery('');
-    pendingFocusRef.current = { kind: 'folder-name', id: folder.id };
-    select(folder.id, next.collections, next.folders);
+    flushSync(() => {
+      setCollections(next.collections);
+      setFolders(next.folders);
+      setQuery('');
+      select(folder.id, next.collections, next.folders);
+    });
+    const input = document.querySelector(`#collections .folder[data-id="${CSS.escape(folder.id)}"] .name`);
+    input?.focus();
+    input?.select();
   }, [loadTree, select]);
 
   const handleTreePointerDown = useCallback((event) => {
