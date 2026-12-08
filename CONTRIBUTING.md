@@ -42,9 +42,10 @@ Chrome uploads use a Google Cloud service account through workload identity fede
 ## Before you open a PR
 
 ```sh
-npm run check   # lint, unit tests and browser tests
+npm run check      # lint, unit tests and browser tests in Chromium
+npm run check:ci   # before you push: what CI runs, adding zizmor, the zip build and Firefox 140 and stable
 ```
 
-CI also runs the browser tests in Firefox. To try the extension by hand, `npm run start:chrome` or `npm run start:firefox`.
+`check:ci` stops at the first leg that fails and names it. It skips a browser that isn't installed, and zizmor without [uv](https://docs.astral.sh/uv/) or pipx, and says how to install them. The PR title is only checked in CI. To run `check:ci` on every push, `git config core.hooksPath .githooks`. To try the extension by hand, `npm run start:chrome` or `npm run start:firefox`.
 
 Write in British English: code, UI text, comments and docs (`colour`, `normalise`).
