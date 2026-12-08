@@ -144,9 +144,9 @@ describe('Keyboard shortcuts', { concurrency: Math.min(4, availableParallelism()
     assert.deepEqual(fromInput, { isName: true, value: '/', searchValue: '' });
 
     // Inside a <select>, "/" does not steal focus to #search.
-    await control.click('#more');
-    await control.waitForSelector('#more-menu:popover-open');
-    await control.click('#more-menu [data-action="move"]');
+    await control.click('#tree [aria-selected="true"] > .node .node-menu');
+    await control.waitForSelector('#item-menu:popover-open');
+    await control.click('#item-menu [data-action="move"]');
     await control.waitForSelector('#move-dialog[open]');
     await control.focus('#move-target');
     await control.keyboard.press('/');

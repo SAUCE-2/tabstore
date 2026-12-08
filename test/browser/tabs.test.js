@@ -73,11 +73,11 @@ const shown = (page) => page.$$eval('.collection', (els) => els.map((el) => [...
 const tree = (page) =>
   page.$$eval('#tree [role="treeitem"] > .node', (els) => els.map((el) => [el.querySelector('.label').textContent, Number(el.querySelector('.count').textContent)]));
 const titles = (collections) => collections.map((c) => c.tabs.map((x) => x.title));
-// Picks an item from the More menu.
+// Picks an action from the selected sidebar item’s menu.
 async function menu(page, action) {
-  await page.click('#more');
-  await page.waitForSelector('#more-menu:popover-open');
-  await page.click(`#more-menu [data-action="${action}"]`);
+  await page.click('#tree [aria-selected="true"] > .node .node-menu');
+  await page.waitForSelector('#item-menu:popover-open');
+  await page.click(`#item-menu [data-action="${action}"]`);
 }
 // Adds collections from import text straight to storage, for tests that only need them to exist.
 const seed = (page, text) =>
@@ -235,9 +235,9 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await until(async () => (await other.$eval('.collection .name', (el) => el.value)) === 'Reading', 'the other tab to show the new name');
 
     await menu(control, 'delete');
-    assert.equal(await control.$eval('#more-menu [data-action="delete"]', (el) => el.textContent), 'Confirm delete');
+    assert.equal(await control.$eval('#item-menu [data-action="delete"]', (el) => el.textContent), 'Confirm delete');
     assert.equal((await collectionsOf(control)).length, 1, 'the first click only asks for confirmation');
-    await control.click('#more-menu [data-action="delete"]');
+    await control.click('#item-menu [data-action="delete"]');
     await until(async () => (await collectionsOf(control)).length === 0);
     await until(() => other.$eval('#empty', (el) => !el.hidden));
   });
@@ -291,9 +291,9 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     const [newest] = await collectionsOf(control);
     await inExtension(control, ({ store }, id) => store.deleteCollections([id]), newest.id);
     await until(async () => (await tree(control)).length === 1);
-    assert.equal(await control.$eval('#more-menu', (el) => el.matches(':popover-open')), false, 'the menu closes when its collection goes');
+    assert.equal(await control.$eval('#item-menu', (el) => el.matches(':popover-open')), false, 'the menu closes when its collection goes');
     await menu(control, 'delete');
-    assert.equal(await control.$eval('#more-menu [data-action="delete"]', (el) => el.textContent), 'Confirm delete');
+    assert.equal(await control.$eval('#item-menu [data-action="delete"]', (el) => el.textContent), 'Confirm delete');
     assert.equal((await collectionsOf(control)).length, 1);
   });
 
@@ -741,7 +741,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     if (key) await page.keyboard.up(key);
   }
 
-  test('tabs are picked by click, Ctrl/Cmd+click, Shift+click and checkbox, and the selection bar replaces Restore and More', async (t) => {
+  test('tabs are picked by click, Ctrl/Cmd+click, Shift+click and checkbox, and the selection bar replaces Restore', async (t) => {
     const { control } = await setup(t);
     await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\nhttps://c.test/ | C\nhttps://d.test/ | D\n');
     await control.waitForSelector('.collection');
@@ -750,7 +750,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await clickRow(control, 'B');
     assert.deepEqual(await pickedTitles(control), ['B']);
     assert.equal(await control.$eval('#selection-count', (el) => el.textContent), '1 selected');
-    assert.deepEqual(await control.$$eval('#restore, #more', (els) => els.map((el) => el.checkVisibility())), [false, false]);
+    assert.deepEqual(await control.$$eval('#restore', (els) => els.map((el) => el.checkVisibility())), [false]);
 
     await clickRow(control, 'D', 'Shift');
     assert.deepEqual(await pickedTitles(control), ['B', 'C', 'D']);
@@ -899,7 +899,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
   });
 
   const menuItem = (page, action) =>
-    page.$eval(`#more-menu [data-action="${action}"]`, (el) => ({ text: el.textContent, disabled: el.disabled }));
+    page.$eval(`#item-menu [data-action="${action}"]`, (el) => ({ text: el.textContent, disabled: el.disabled }));
 
   test('a locked collection keeps its tabs when restored, and can\'t be renamed, changed or deleted until unlocked', async (t) => {
     const { control, site } = await setup(t);
@@ -918,11 +918,11 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     assert.equal(await control.$$eval('.collection .tabs li[draggable="true"]', (els) => els.length), 0, 'locked tabs are not draggable');
     assert.equal(await control.$eval('#tree .node .lock', (el) => el.hasAttribute('hidden')), false, 'the sidebar shows the lock');
 
-    await control.click('#more');
-    await control.waitForSelector('#more-menu:popover-open');
+    await control.click('#tree [aria-selected="true"] > .node .node-menu');
+    await control.waitForSelector('#item-menu:popover-open');
     assert.deepEqual(await menuItem(control, 'lock'), { text: 'Unlock', disabled: false });
     for (const action of ['rename', 'dedupe', 'delete']) assert.equal((await menuItem(control, action)).disabled, true, action);
-    await control.click('#more-menu [data-action="delete"]');
+    await control.click('#item-menu [data-action="delete"]');
     assert.equal((await menuItem(control, 'delete')).text, 'Delete', 'a disabled delete never arms');
     await control.keyboard.press('Escape');
 
@@ -937,7 +937,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await until(async () => (await collectionsOf(control))[0].locked === false);
     await control.waitForSelector('.collection .remove');
     await menu(control, 'delete');
-    await control.click('#more-menu [data-action="delete"]');
+    await control.click('#item-menu [data-action="delete"]');
     await until(async () => (await collectionsOf(control)).length === 0);
   });
 
@@ -954,10 +954,10 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     assert.equal((await tree(control)).length, 3);
     assert.equal(await control.$eval('#tree li:first-child', (el) => el.getAttribute('aria-selected')), 'true', 'it stays selected');
     assert.equal((await collectionsOf(control)).find((c) => c.tabs[0].title === 'A').starred, true);
-    await control.click('#more');
-    await control.waitForSelector('#more-menu:popover-open');
+    await control.click('#tree [aria-selected="true"] > .node .node-menu');
+    await control.waitForSelector('#item-menu:popover-open');
     assert.equal((await menuItem(control, 'star')).text, 'Unstar');
-    await control.click('#more-menu [data-action="star"]');
+    await control.click('#item-menu [data-action="star"]');
     await until(async () => !(await counts()).some(([, starred]) => starred));
     assert.equal(await control.$eval('#tree li:nth-child(3)', (el) => el.getAttribute('aria-selected')), 'true', 'back in date order');
   });
@@ -968,10 +968,10 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await focus(control);
     await control.waitForSelector('.collection');
 
-    await control.click('#more');
-    await control.waitForSelector('#more-menu:popover-open');
+    await control.click('#tree [aria-selected="true"] > .node .node-menu');
+    await control.waitForSelector('#item-menu:popover-open');
     await control.evaluate(() => {
-      const item = document.querySelector('#more-menu [data-action="lock"]');
+      const item = document.querySelector('#item-menu [data-action="lock"]');
       item.click();
       item.click();
     });

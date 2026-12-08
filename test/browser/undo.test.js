@@ -46,9 +46,9 @@ const hasUndo = (page) => page.$eval('#status .status-undo', (el) => el.textCont
 const statusEmpty = (page) => page.$eval('#status', (el) => el.childNodes.length === 0);
 
 async function menu(page, action) {
-  await page.click('#more');
-  await page.waitForSelector('#more-menu:popover-open');
-  await page.click(`#more-menu [data-action="${action}"]`);
+  await page.click('#tree [aria-selected="true"] > .node .node-menu');
+  await page.waitForSelector('#item-menu:popover-open');
+  await page.click(`#item-menu [data-action="${action}"]`);
 }
 
 async function clickTreeItem(page, name) {
@@ -129,7 +129,7 @@ test('undo restores a deleted collection and updates every open TabStore tab', a
   await until(async () => (await shown(page)).flat().length === 2);
 
   await menu(page, 'delete');
-  await page.click('#more-menu [data-action="delete"]');
+  await page.click('#item-menu [data-action="delete"]');
   await until(async () => (await stored(page)).collections.length === 0);
   await waitForStatus(page, 'Deleted “Projects”.');
   assert.equal(await hasUndo(page), true);
@@ -160,7 +160,7 @@ test('undo restores a deleted folder and puts its moved subfolders and collectio
   await clickTreeItem(page, 'Outer');
   await clickTreeItem(page, 'Middle');
   await menu(page, 'delete');
-  await page.click('#more-menu [data-action="delete"]');
+  await page.click('#item-menu [data-action="delete"]');
   await until(async () => (await stored(page)).folders.length === 3);
   await waitForStatus(page, 'Deleted “Middle”. What was in it moved to “Outer”.');
   assert.equal(await hasUndo(page), true);
@@ -181,7 +181,7 @@ test('undo restores a deleted folder and puts its moved subfolders and collectio
   // An empty folder can be undone too.
   await clickTreeItem(page, 'Empty');
   await menu(page, 'delete');
-  await page.click('#more-menu [data-action="delete"]');
+  await page.click('#item-menu [data-action="delete"]');
   await until(async () => (await stored(page)).folders.length === 3);
   await waitForStatus(page, 'Deleted “Empty”.');
   await page.click('#status .status-undo');
@@ -253,7 +253,7 @@ test('the undo toast stays within a narrow viewport without overflowing', async 
   await clickTreeItem(page, 'Very Long Parent Folder Name');
   await clickTreeItem(page, 'Very Long Deleted Folder Name');
   await menu(page, 'delete');
-  await page.click('#more-menu [data-action="delete"]');
+  await page.click('#item-menu [data-action="delete"]');
   await until(() => hasUndo(page));
 
   const bounds = await page.evaluate(() => {
