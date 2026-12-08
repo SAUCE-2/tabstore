@@ -26,9 +26,33 @@ export function defaultPopupSelection(tabs) {
 }
 
 // TabStore's own pages (anything under `extensionUrl`) are never saved, and neither are tabs
-// from excluded sites. Pinned tabs stay open unless `savePinnedTabs` is on.
-export function tabsToSave(tabs, extensionUrl, excludedSites = [], { savePinnedTabs = false } = {}) {
-  return tabs.filter((t) => (savePinnedTabs || !t.pinned) && !t.url.startsWith(extensionUrl) && !excludedSites.includes(siteOf(t.url)));
+// from excluded sites or pages TabStore couldn't reopen. Pinned tabs stay open unless
+// `savePinnedTabs` is on.
+export function tabsToSave(tabs, extensionUrl, excludedSites = [], { savePinnedTabs = false, isFirefox = false } = {}) {
+  return tabs.filter(
+    (t) =>
+      (savePinnedTabs || !t.pinned) &&
+      !t.url.startsWith(extensionUrl) &&
+      !excludedSites.includes(siteOf(t.url)) &&
+      canReopen(t.url, { isFirefox }),
+  );
+}
+
+// Firefox won't let an extension open privileged pages (every about: page but about:blank,
+// chrome:, resource:) or file:, data: and blob: URLs. No browser opens javascript: URLs.
+const REFUSED = new Set(['javascript:']);
+const FIREFOX_REFUSED = new Set([...REFUSED, 'about:', 'chrome:', 'resource:', 'file:', 'data:', 'blob:']);
+
+// Whether the browser lets TabStore open `url`, so a saved tab could be restored.
+export function canReopen(url, { isFirefox = false } = {}) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return true;
+  }
+  if (isFirefox && parsed.protocol === 'about:' && parsed.pathname.toLowerCase() === 'blank') return true;
+  return !(isFirefox ? FIREFOX_REFUSED : REFUSED).has(parsed.protocol);
 }
 
 // Returns the tabs whose URLs are not already in `collections` or earlier in `tabs`.
@@ -125,14 +149,14 @@ export function toolbarScope(action, tabs) {
 export function planWindowCollections(
   windowTabLists,
   extensionUrl,
-  { excludedSites = [], savePinnedTabs = false, skipDuplicates = false, existing = [], now = Date.now(), id = randomId } = {},
+  { excludedSites = [], savePinnedTabs = false, isFirefox = false, skipDuplicates = false, existing = [], now = Date.now(), id = randomId } = {},
 ) {
   const seen = skipDuplicates ? new Set(existing.flatMap((c) => c.tabs.map((t) => t.url))) : null;
   const collections = [];
   const savedTabs = [];
   const tabIds = [];
   for (const windowTabs of windowTabLists) {
-    const eligible = tabsToSave(tabsInScope('window', windowTabs), extensionUrl, excludedSites, { savePinnedTabs });
+    const eligible = tabsToSave(tabsInScope('window', windowTabs), extensionUrl, excludedSites, { savePinnedTabs, isFirefox });
     if (!eligible.length) continue;
     for (const tab of eligible) tabIds.push(tab.id);
     const toSave = seen ? eligible.filter((t) => !seen.has(t.url) && seen.add(t.url)) : eligible;

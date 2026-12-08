@@ -142,6 +142,21 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     );
   });
 
+  test('saving leaves a privileged page such as about:robots open and out of the collection (Firefox)', { skip: kind !== 'firefox' }, async (t) => {
+    const { browser, control, site } = await setup(t);
+    const win = await newWindow(control, [site.url('a')]);
+    // Extensions can't open about: pages in Firefox, so the test browser opens it.
+    const privileged = await browser.newPage();
+    const openUrls = () => inExtension(control, async ({ api }) => (await api.tabs.query({})).map((x) => x.url));
+    // Firefox never reports this navigation as finished to Puppeteer, so wait for the tab's URL instead.
+    privileged.goto('about:robots').catch(() => {});
+    await until(async () => (await openUrls()).includes('about:robots'), 'about:robots to open');
+    await inExtension(control, ({ actions }, id) => actions.saveAllWindows(id), win);
+    const urls = (await collectionsOf(control)).flatMap((c) => c.tabs.map((x) => x.url));
+    assert.deepEqual(urls, [site.url('a')]);
+    assert.ok((await openUrls()).includes('about:robots'), 'the about:robots tab stays open');
+  });
+
   test('"Save tabs from all windows" respects skipDuplicates across existing collections and windows', async (t) => {
     const { control, site } = await setup(t);
     await save(control, await newWindow(control, [site.url('a')]));

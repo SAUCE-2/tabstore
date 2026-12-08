@@ -662,7 +662,7 @@ const readOutside = (item, dataTransfer) => ({ ...item, links: droppedLinks((typ
 // Dropped links are saved; nothing closes, since a link needn't be an open tab.
 async function saveDropped({ links }, toId, beforeId) {
   const saved = links.length ? await saveInto(links, toId, beforeId) : [];
-  if (!saved.length) showStatus('Nothing saved: the drop had only TabStore pages or never-saved sites, or the collection is locked.');
+  if (!saved.length) showStatus('Nothing saved: the drop had only TabStore pages, never-saved sites or pages the browser won’t reopen, or the collection is locked.');
 }
 
 function mark(el, place) {
