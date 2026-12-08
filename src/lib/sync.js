@@ -418,8 +418,10 @@ async function runSyncPass(fetchFn) {
               if (remoteRecord) {
                 await api.storage.local.set({ [step.key]: remoteRecord, [SYNC_STATE_KEY]: state });
               } else {
-                await api.storage.local.set({ [SYNC_STATE_KEY]: state });
+                // Removed first: a pass cut off in between then finds it deleted on both sides,
+                // where the other order would upload it again over the bucket's tombstone.
                 await api.storage.local.remove(step.key);
+                await api.storage.local.set({ [SYNC_STATE_KEY]: state });
               }
               remoteApplied = true;
               statePersisted = true;
