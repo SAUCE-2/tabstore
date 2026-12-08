@@ -162,7 +162,8 @@ test('a folder moves into another folder but never into itself or a folder insid
 
   await moveTo(page, 'C');
   await until(async () => (await stored(page)).folders.find((f) => f.id === 'a').parentId === 'c');
-  assert.deepEqual(await outline(page), ['-C', '  -A *', '     B']);
+  // Storage changes before the sidebar re-renders.
+  await until(async () => (await outline(page)).join('|') === ['-C', '  -A *', '     B'].join('|'), 'A shown inside C');
 });
 
 test('renaming a folder in the main pane renames it in every open TabStore tab', async (t) => {
