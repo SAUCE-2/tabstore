@@ -72,7 +72,7 @@ test('"New folder" makes a folder ready to rename, inside the open folder, and s
   // The sidebar redraws on the storage change, a moment after the write.
   await until(async () => (await outline(page)).join('|') === ' Work *', 'the sidebar to show the renamed folder');
   assert.equal(await page.$eval('#empty', (el) => el.hidden), true, 'a folder is something to show');
-  assert.equal(await page.$eval('#restore', (el) => el.disabled), true, 'a folder has no tabs of its own to restore');
+  assert.equal(await page.$('.collection .collection-restore'), null, 'a folder has no tabs of its own to restore');
 
   // With Work open, the next folder goes inside it.
   await page.click('#new-folder');
@@ -135,7 +135,7 @@ test('the Collections heading shows every collection, in folders too, and stays 
   assert.deepEqual(await shownTabs(page), ['Inner tab', 'Work tab', 'Top'], 'in sidebar order');
   assert.equal(await page.$eval('#show-all', (el) => el.getAttribute('aria-current')), 'true');
   assert.equal(await page.$('#tree [aria-selected="true"]'), null, 'no tree item is selected');
-  assert.equal(await page.$eval('#restore', (el) => el.disabled), true, 'Restore acts on one item, so has nothing to act on');
+  assert.equal((await page.$$('.collection .collection-restore')).length, 3, 'every shown collection has its own Restore button');
   const hash = await page.evaluate(() => location.hash);
   assert.equal(hash, '#all');
 

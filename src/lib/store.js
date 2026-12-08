@@ -164,7 +164,9 @@ export function updateSettings(change) {
 }
 
 export function onStorageChanged(callback) {
-  api.storage.onChanged.addListener((changes, area) => {
+  const listener = (changes, area) => {
     if (area === 'local') callback(changes);
-  });
+  };
+  api.storage.onChanged.addListener(listener);
+  return () => api.storage.onChanged.removeListener(listener);
 }

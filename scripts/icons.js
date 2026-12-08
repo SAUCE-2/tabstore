@@ -1,6 +1,6 @@
 // Renders src/icons/icon.svg to the PNG sizes the stores need. Run after changing the SVG:
 //   npm run icons
-// The PNGs are committed, so the extension still loads from src/ with no build step.
+// The PNGs are committed so Vite copies them directly into dist/extension/icons/.
 import { readFile, writeFile } from 'node:fs/promises';
 import puppeteer from 'puppeteer';
 

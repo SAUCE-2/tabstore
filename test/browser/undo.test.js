@@ -188,7 +188,7 @@ test('undo restores a deleted folder and puts its moved subfolders and collectio
   await until(async () => (await stored(page)).folders.some((f) => f.id === 'empty'));
 });
 
-test('undo restores duplicates removed by single-collection dedupe and dedupe-all', async (t) => {
+test('undo restores duplicates removed from a collection', async (t) => {
   const { page } = await setup(t);
   await seed(page, 'https://a.test/ | A1\nhttps://b.test/ | B\nhttps://a.test/ | A2\n\nhttps://b.test/ | B2\n', {
     name: ['Older', 'Newer'],
@@ -196,10 +196,10 @@ test('undo restores duplicates removed by single-collection dedupe and dedupe-al
   });
   await until(async () => (await stored(page)).collections.length === 2);
 
-  // Single-collection dedupe on Older.
+  // Dedupe via the collection title bar button on Older.
   await clickTreeItem(page, 'Older');
   await until(async () => (await shown(page)).flat().join() === 'A1,B,A2');
-  await menu(page, 'dedupe');
+  await page.click('.collection .collection-dedupe');
   await until(async () => (await shown(page)).flat().join() === 'A1,B');
   await waitForStatus(page, 'Removed 1 duplicate.');
   assert.equal(await hasUndo(page), true);
@@ -207,30 +207,12 @@ test('undo restores duplicates removed by single-collection dedupe and dedupe-al
   await page.click('#status .status-undo');
   await until(async () => (await shown(page)).flat().join() === 'A1,B,A2');
   assert.equal(await statusEmpty(page), true);
-
-  // Dedupe-all removes A2 from Older and empties Newer completely.
-  await page.click('#dedupe-all');
-  await until(async () => (await stored(page)).collections.length === 1);
-  await waitForStatus(page, 'Removed 2 duplicates.');
-  assert.equal(await hasUndo(page), true);
-
-  await page.click('#status .status-undo');
-  await until(async () => (await stored(page)).collections.length === 2);
-  const byName = Object.fromEntries((await stored(page)).collections.map((c) => [c.name, c]));
-  assert.deepEqual(
-    byName.Older.tabs.map((tab) => tab.title),
-    ['A1', 'B', 'A2'],
-  );
-  assert.deepEqual(
-    byName.Newer.tabs.map((tab) => tab.title),
-    ['B2'],
-  );
-  assert.ok(byName.Older.updatedAt > 100);
-  assert.ok(byName.Newer.updatedAt > 100);
+  const restored = (await stored(page)).collections.find((c) => c.name === 'Older');
+  assert.ok(restored.updatedAt > 100);
 
   // Running dedupe when there are no duplicates shows status without an Undo button.
   await clickTreeItem(page, 'Newer');
-  await menu(page, 'dedupe');
+  await page.click('.collection .collection-dedupe');
   await waitForStatus(page, 'No duplicates found.');
   assert.equal(await hasUndo(page), false);
 });

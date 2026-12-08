@@ -9,21 +9,34 @@
     "node": ">=24"
   },
   "scripts": {
-    "lint": "eslint . && web-ext lint --source-dir src",
+    "dev": "vite build --watch",
+    "build:ext": "vite build",
+    "lint": "eslint . && npm run build:ext && web-ext lint --source-dir dist/extension",
     "test": "node --test test/*.test.js",
-    "test:browser": "node --test test/browser/*.test.js",
+    "test:browser": "npm run build:ext && node --test test/browser/*.test.js",
     "check": "npm run lint && npm test && npm run test:browser",
-    "build": "web-ext build --source-dir src --artifacts-dir dist --overwrite-dest",
+    "build": "npm run build:ext && web-ext build --source-dir dist/extension --artifacts-dir dist --overwrite-dest",
     "icons": "node scripts/icons.js",
-    "start:firefox": "web-ext run --source-dir src --target firefox-desktop",
-    "start:chrome": "web-ext run --source-dir src --target chromium",
-    "store-images": "node scripts/store-images.js"
+    "start:firefox": "npm run build:ext && web-ext run --source-dir dist/extension --target firefox-desktop",
+    "start:chrome": "npm run build:ext && web-ext run --source-dir dist/extension --target chromium",
+    "store-images": "npm run build:ext && node scripts/store-images.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.1",
     "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
     "puppeteer": "^25.19.0",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.1",
     "web-ext": "^10.8.0"
+  },
+  "dependencies": {
+    "@cloudflare/kumo": "^2.20.0",
+    "@phosphor-icons/react": "^2.1.10",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }
