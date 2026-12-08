@@ -19,20 +19,11 @@ export function resolveCommand(command) {
 
 const EDITABLE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 
-export function isEditableTarget(target) {
-  if (!target) return false;
-  if (typeof target.tagName === 'string' && EDITABLE_TAGS.has(target.tagName.toUpperCase())) return true;
-  if (target.isContentEditable) return true;
-  const attr = typeof target.getAttribute === 'function' ? target.getAttribute('contenteditable') : null;
-  return attr === '' || attr?.toLowerCase() === 'true' || attr?.toLowerCase() === 'plaintext-only';
-}
-
 // Pressing "/" outside an editable control focuses the search box. Shift is allowed because
 // some keyboard layouts produce "/" with Shift (for example Shift+7).
-export function shouldFocusSearch(event) {
-  if (!event || event.key !== '/') return false;
-  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.defaultPrevented) return false;
-  return !isEditableTarget(event.target);
+export function shouldFocusSearch({ key, ctrlKey, metaKey, altKey, isComposing, defaultPrevented, target }) {
+  if (key !== '/' || ctrlKey || metaKey || altKey || isComposing || defaultPrevented) return false;
+  return !EDITABLE_TAGS.has(target.tagName) && !target.isContentEditable;
 }
 
 export function shortcutSettingsHint(firefox) {
