@@ -43,7 +43,6 @@ import {
   buildTree,
   flattenFolders,
   treeCollections,
-  matchesQuery,
   searchCollections,
   findTabs,
   findTabByUrl,
@@ -870,17 +869,19 @@ test('deleting a folder moves what was in it up to its parent', () => {
   assert.deepEqual([top.changed[0].folderId, top.changedFolders[0].parentId], [null, null]);
 });
 
-test('search matches when every word of the query is in the title, URL or optional context, ignoring case', () => {
-  const saved = { url: 'https://docs.test/omnibox', title: 'Address Bar API' };
-  assert.ok(matchesQuery(saved, ''), 'an empty query matches everything');
-  assert.ok(matchesQuery(saved, '   '), 'a whitespace query matches everything');
-  assert.ok(matchesQuery(saved, '  bar  '));
-  assert.ok(matchesQuery(saved, 'OMNIBOX address'), 'words can match in the URL and the title');
-  assert.ok(!matchesQuery(saved, 'address tabs'), 'every word has to match');
-  assert.ok(!matchesQuery(saved, 'bar api zzz'));
-  assert.ok(matchesQuery(saved, 'extensions omnibox', ['Browser', 'Extensions']));
-  assert.ok(matchesQuery(saved, 'browser bar', 'Browser'));
-  assert.ok(!matchesQuery(saved, 'browserextensions', ['Browser', 'Extensions']), 'words do not bridge across fields');
+test('search matches when every word of the query is in the title, URL, collection or folder name, ignoring case', () => {
+  const extensions = { ...newCollection([{ url: 'https://docs.test/omnibox', title: 'Address Bar API' }], { name: 'Extensions', id: ids }), folderId: 'b' };
+  const matches = (query) => searchCollections([extensions], [folder('b', null, 'Browser')], query).length === 1;
+  assert.ok(matches(''), 'an empty query matches everything');
+  assert.ok(matches('   '), 'a whitespace query matches everything');
+  assert.ok(matches('  bar  '));
+  assert.ok(matches('OMNIBOX address'), 'words can match in the URL and the title');
+  assert.ok(!matches('address tabs'), 'every word has to match');
+  assert.ok(!matches('bar api zzz'));
+  assert.ok(matches('extensions omnibox'));
+  assert.ok(matches('browser bar'));
+  assert.ok(!matches('browserextensions'), 'words do not bridge across fields');
+  assert.ok(!matches('apihttps'), 'nor across the title and the URL');
 });
 
 test('searchCollections matches collection names, ancestor folder names and combined words', () => {
