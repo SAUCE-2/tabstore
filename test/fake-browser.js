@@ -203,7 +203,13 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
       },
       focusedId: () => focused?.id,
     };
-    browser.contextMenus = { ContextType: { TAB: 'tab' }, onClicked: event(), create: () => {}, removeAll: async () => {} };
+    browser.contextMenus = {
+      ContextType: { TAB: 'tab' },
+      onClicked: event(),
+      items: [],
+      create: (item) => void browser.contextMenus.items.push(item),
+      removeAll: async () => void (browser.contextMenus.items = []),
+    };
     browser.omnibox = { setDefaultSuggestion: () => {}, onInputChanged: event(), onInputEntered: event() };
     browser.commands = { onCommand: event() };
   }
