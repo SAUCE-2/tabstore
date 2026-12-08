@@ -86,19 +86,23 @@ export async function openTabStore(browser, pageUrl) {
 // A new tab can report about:blank as "complete" before it starts loading, so this waits for each
 // tab to reach its own URL. Under load, Firefox sometimes never loads a background tab of a new
 // window and leaves it on about:blank, so a tab still blank every 5 seconds is sent to its page again.
+// The timing uses the clock, not a poll count: Firefox slows timers to 1 s in a background tab.
 export function newWindow(page, urls, pinned = []) {
   return inExtension(
     page,
     async ({ api }, { urls, pinned }) => {
       const { id } = await api.windows.create({ url: urls });
+      const start = performance.now();
+      let retryAt = start + 5000;
       let tabs;
-      for (let i = 1; i <= 600; i++) {
+      while (performance.now() < start + 30_000) {
         tabs = await api.tabs.query({ windowId: id });
         if (tabs.length === urls.length && tabs.every((t, i) => t.url === urls[i] && t.status === 'complete' && t.title && !t.title.startsWith('http'))) {
           for (const i of pinned) await api.tabs.update(tabs[i].id, { pinned: true });
           return id;
         }
-        if (i % 100 === 0 && tabs.length === urls.length) {
+        if (performance.now() >= retryAt && tabs.length === urls.length) {
+          retryAt += 5000;
           for (const [j, t] of tabs.entries()) if (t.url === 'about:blank') await api.tabs.update(t.id, { url: urls[j] });
         }
         await new Promise((r) => setTimeout(r, 50));
