@@ -5,6 +5,7 @@ import { after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { md5, startS3Mock } from './s3-mock.js';
 import { createMarker, sealRecord, unlockMarker } from '../src/lib/encryption.js';
+import { lookupFavicon } from '../src/lib/favicons.js';
 import { encodeRecord } from '../src/lib/sync-plan.js';
 
 // Every storage write and request goes through io(), which can cut the run off at the nth one,
@@ -608,7 +609,10 @@ test('cached favicons of tabs no longer saved are dropped once a pass or a resol
 
   putRemote('list:a', null);
   assert.equal((await sync.syncNow()).ok, true);
-  assert.deepEqual(local.items().favicons, cache('b'));
+  const pruned = local.items().favicons;
+  assert.deepEqual(Object.keys(pruned.byUrl), ['https://example.com/b']);
+  assert.equal(lookupFavicon(pruned, 'https://example.com/b'), icon);
+  assert.equal(Object.keys(pruned.icons).length, 1);
 
   await conflictOn('list:b');
   const here = collection('b', 'Here');
