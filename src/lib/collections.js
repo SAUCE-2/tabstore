@@ -1,7 +1,7 @@
 // The collection model. Pure functions only: no browser APIs, so node:test covers all of it.
 // A collection is { id, name, createdAt, updatedAt, folderId?, position?, locked?, starred?,
 // tabs: [{ id, url, title }] }. An empty name means "show the date and time". A folder is
-// { id, name, parentId, createdAt, updatedAt }. A missing folderId or parentId, or a null one,
+// { id, name, parentId, createdAt, updatedAt }. A missing folderId, or a null folderId or parentId,
 // means the top level. Functions never mutate; they return new objects, or the same one when
 // nothing changes.
 //
@@ -11,7 +11,7 @@
 
 const randomId = () => crypto.randomUUID();
 
-const toTab = ({ url, title }, id) => ({ id: id(), url, title: title ?? '' });
+const toTab = ({ url, title }, id) => ({ id: id(), url, title: title || '' });
 
 export function newCollection(tabs, { name = '', now = Date.now(), id = randomId } = {}) {
   return { id: id(), name: name.trim(), createdAt: now, updatedAt: now, tabs: tabs.map((t) => toTab(t, id)) };
@@ -44,7 +44,7 @@ const REFUSED = new Set(['javascript:']);
 const FIREFOX_REFUSED = new Set([...REFUSED, 'about:', 'chrome:', 'resource:', 'file:', 'data:', 'blob:']);
 
 // Whether the browser lets TabStore open `url`, so a saved tab could be restored.
-export function canReopen(url, { isFirefox = false } = {}) {
+export function canReopen(url, { isFirefox } = {}) {
   let parsed;
   try {
     parsed = new URL(url);
@@ -65,21 +65,19 @@ export function skipSavedDuplicates(tabs, collections) {
 // text/x-moz-url (URL and title on alternate lines) or text/uri-list.
 export const LINK_DRAG_TYPES = ['text/x-moz-url', 'text/uri-list'];
 
-const isUrl = (text) => URL.canParse(text);
-
 // The links in a drop, as [{ url, title }]. `getData` is the drop's dataTransfer.getData.
 export function droppedLinks(getData) {
   const mozUrl = getData('text/x-moz-url').split(/\r?\n/);
   const links = [];
   for (let i = 0; i < mozUrl.length; i += 2) {
     const url = mozUrl[i].trim();
-    if (isUrl(url)) links.push({ url, title: mozUrl[i + 1]?.trim() || url });
+    if (URL.canParse(url)) links.push({ url, title: mozUrl[i + 1]?.trim() || url });
   }
   if (links.length) return links;
   return getData('text/uri-list')
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith('#') && isUrl(line))
+    .filter((line) => !line.startsWith('#') && URL.canParse(line))
     .map((url) => ({ url, title: url }));
 }
 
@@ -130,9 +128,9 @@ export const TOOLBAR_ACTIONS = ['window', 'smart', 'current', 'popup'];
 
 // Resolves the toolbar button action from stored settings, mapping the legacy `useActionPopup`
 // flag (which previously took precedence over `toolbarAction`) to 'popup'.
-export function resolveToolbarAction(settings = {}) {
-  if (settings?.toolbarAction === 'popup' || settings?.useActionPopup) return 'popup';
-  return TOOLBAR_ACTIONS.includes(settings?.toolbarAction) ? settings.toolbarAction : 'window';
+export function resolveToolbarAction({ toolbarAction, useActionPopup } = {}) {
+  if (useActionPopup) return 'popup';
+  return TOOLBAR_ACTIONS.includes(toolbarAction) ? toolbarAction : 'window';
 }
 
 export function toolbarScope(action, tabs) {
@@ -149,17 +147,15 @@ export function toolbarScope(action, tabs) {
 export function planWindowCollections(
   windowTabLists,
   extensionUrl,
-  { excludedSites = [], savePinnedTabs = false, isFirefox = false, skipDuplicates = false, existing = [], now = Date.now(), id = randomId } = {},
+  { excludedSites, savePinnedTabs, isFirefox, skipDuplicates, existing = [], now = Date.now(), id = randomId } = {},
 ) {
-  const seen = skipDuplicates ? new Set(existing.flatMap((c) => c.tabs.map((t) => t.url))) : null;
   const collections = [];
   const savedTabs = [];
   const tabIds = [];
   for (const windowTabs of windowTabLists) {
     const eligible = tabsToSave(tabsInScope('window', windowTabs), extensionUrl, excludedSites, { savePinnedTabs, isFirefox });
-    if (!eligible.length) continue;
-    for (const tab of eligible) tabIds.push(tab.id);
-    const toSave = seen ? eligible.filter((t) => !seen.has(t.url) && seen.add(t.url)) : eligible;
+    tabIds.push(...eligible.map((t) => t.id));
+    const toSave = skipDuplicates ? skipSavedDuplicates(eligible, [...existing, ...collections]) : eligible;
     if (toSave.length) {
       collections.push(newCollection(toSave, { now: now + collections.length, id }));
       savedTabs.push(...toSave);
@@ -168,51 +164,26 @@ export function planWindowCollections(
   return { collections, savedTabs, tabIds };
 }
 
-const queryWords = (query) => query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-
-// For each folder id, its own name and its ancestors' names (top level first), matching the tree.
+// For each folder id, its ancestors' names and its own (top level first, a line each), as the tree
+// shows them.
 function folderNamesById(folders) {
   const parents = effectiveParents(folders);
-  const byId = new Map(folders.map((f) => [f.id, f.name]));
-  const names = new Map();
-  for (const { id } of folders) {
-    const path = [];
-    for (let at = id; at && byId.has(at); at = parents.get(at)) path.unshift(byId.get(at));
-    names.set(id, path);
-  }
-  return names;
+  const names = new Map(folders.map((f) => [f.id, f.name]));
+  return new Map(folders.map(({ id }) => [id, [...ancestors(parents, id), id].map((at) => names.get(at)).join('\n')]));
 }
 
-// Search, shared by the TabStore page and the address bar: a tab matches when every word of the
-// query appears in its title, URL or optional context (collection and ancestor folder names),
-// ignoring case. An empty query matches every tab.
-export function matchesQuery(tab, query, context = []) {
-  const words = queryWords(query);
-  if (!words.length) return true;
-  const extra = typeof context === 'string' ? [context] : context;
-  const text = [tab.title, tab.url, ...extra].filter(Boolean).join('\n').toLowerCase();
-  return words.every((word) => text.includes(word));
-}
-
-// Collections that match `query`, each pared down to its matching tabs. A tab matches when every
-// word appears in its title, URL, collection name or ancestor folder names.
+// Search, shared by the TabStore page and the address bar. Collections that match `query`, each
+// pared down to its matching tabs: a tab matches when every word of the query appears in its
+// title, URL, collection name or ancestor folder names, ignoring case. Words don't span fields.
 export function searchCollections(collections, folders, query) {
-  const words = queryWords(query);
-  if (!words.length) return collections.map((collection) => ({ collection, tabs: collection.tabs }));
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const folderNames = folderNamesById(folders);
-  const results = [];
-  for (const collection of collections) {
-    const contextText = [...(folderNames.get(collection.folderId) ?? []), collection.name].filter(Boolean).join('\n').toLowerCase();
-    const remaining = words.filter((word) => !contextText.includes(word));
-    const tabs = remaining.length
-      ? collection.tabs.filter((tab) => {
-          const text = `${tab.title ?? ''}\n${tab.url ?? ''}`.toLowerCase();
-          return remaining.every((word) => text.includes(word));
-        })
-      : collection.tabs;
-    if (tabs.length) results.push({ collection, tabs });
-  }
-  return results;
+  return collections.flatMap((collection) => {
+    const context = [folderNames.get(collection.folderId), collection.name].join('\n').toLowerCase();
+    const remaining = words.filter((word) => !context.includes(word));
+    const tabs = collection.tabs.filter((tab) => remaining.every((word) => `${tab.title}\n${tab.url}`.toLowerCase().includes(word)));
+    return tabs.length ? [{ collection, tabs }] : [];
+  });
 }
 
 const byNewest = (collections) => [...collections].sort((a, b) => b.createdAt - a.createdAt);
@@ -221,12 +192,9 @@ const byNewest = (collections) => [...collections].sort((a, b) => b.createdAt - 
 export function findTabs(collections, query, limit = Infinity, folders = []) {
   const found = new Map();
   for (const { collection, tabs } of searchCollections(byNewest(collections), folders, query)) {
-    for (const tab of tabs) {
-      if (found.size >= limit) return [...found.values()];
-      if (!found.has(tab.url)) found.set(tab.url, { collection, tab });
-    }
+    for (const tab of tabs) if (!found.has(tab.url)) found.set(tab.url, { collection, tab });
   }
-  return [...found.values()];
+  return [...found.values()].slice(0, limit);
 }
 
 // The saved tab with exactly this URL, as { collection, tab }, from the newest collection that has one.
@@ -251,7 +219,9 @@ const escapeXml = (text) => text.replace(/[&<>"']/g, (c) => XML_ENTITIES[c]);
 // and sits at -createdAt, so new collections come first. Each collection keeps its own position,
 // rather than one shared list of ids, so a move changes only the collection moved.
 const positionOf = (c) => c.position ?? -c.createdAt;
-const byPosition = (a, b) => positionOf(a) - positionOf(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+// Ids compare by code unit, not by locale, so every device breaks a tie the same way.
+const compareIds = (a, b) => (a > b) - (a < b);
+const byPosition = (a, b) => positionOf(a) - positionOf(b) || compareIds(a.id, b.id);
 
 export function sortCollections(collections) {
   return [...collections].sort(byPosition);
@@ -264,11 +234,12 @@ export function reorderCollection(collections, id, beforeId, now = Date.now()) {
   const rest = sorted.filter((c) => c.id !== id);
   const at = beforeId == null ? rest.length : rest.findIndex((c) => c.id === beforeId);
   if (from === -1 || at === -1 || at === from) return { changed: [] };
+  // Halfway between the new neighbours, or one past the only neighbour at either end.
   const [before, after] = [rest[at - 1], rest[at]];
-  const position = !before ? positionOf(after) - 1 : !after ? positionOf(before) + 1 : (positionOf(before) + positionOf(after)) / 2;
-  if (!before || !after || (position > positionOf(before) && position < positionOf(after))) {
-    return { changed: [{ ...sorted[from], position, updatedAt: now }] };
-  }
+  const low = before ? positionOf(before) : positionOf(after) - 2;
+  const high = after ? positionOf(after) : positionOf(before) + 2;
+  const position = (low + high) / 2;
+  if (low < position && position < high) return { changed: [{ ...sorted[from], position, updatedAt: now }] };
   // No number left between the two neighbours: number every collection again.
   rest.splice(at, 0, sorted[from]);
   return { changed: rest.map((c, i) => ({ ...c, position: i, updatedAt: now })) };
@@ -282,22 +253,21 @@ function insertTabs(collection, tabs, beforeId, now) {
   return { ...collection, tabs: rest, updatedAt: now };
 }
 
+// The changed collections in the { changed, deleted } shape store.updateTree takes: a collection
+// left empty is deleted.
+const toUpdate = (changed) => ({ changed: changed.filter((c) => c.tabs.length), deleted: changed.filter((c) => !c.tabs.length).map((c) => c.id) });
+
 // Moves a saved tab to just before `beforeId` in collection `toId`, which may be the one it is
-// in. Returns { changed, deleted }: a collection the move empties is deleted.
+// in. A collection the move empties is deleted.
 export function moveTab(collections, fromId, tabId, toId, beforeId = null, now = Date.now()) {
-  const from = collections.find((c) => c.id === fromId);
-  const to = collections.find((c) => c.id === toId);
+  const [from, to] = [fromId, toId].map((id) => collections.find((c) => c.id === id && !c.locked));
   const tab = from?.tabs.find((t) => t.id === tabId);
-  if (!tab || !to || from.locked || to.locked || tabId === beforeId) return { changed: [], deleted: [] };
+  if (!tab || !to || tabId === beforeId) return toUpdate([]);
   if (from === to) {
     const after = insertTabs(from, [tab], beforeId, now);
-    const same = after.tabs.every((t, i) => t === from.tabs[i]);
-    return { changed: same ? [] : [after], deleted: [] };
+    return toUpdate(after.tabs.every((t, i) => t === from.tabs[i]) ? [] : [after]);
   }
-  const left = removeTab(from, tabId, now);
-  const changed = [insertTabs(to, [tab], beforeId, now)];
-  if (left.tabs.length) changed.push(left);
-  return { changed, deleted: left.tabs.length ? [] : [fromId] };
+  return toUpdate([insertTabs(to, [tab], beforeId, now), removeTab(from, tabId, now)]);
 }
 
 // Adds tabs that are open in the browser, as new saved tabs, just before `beforeId`.
@@ -317,8 +287,11 @@ export function setStarred(collection, starred, now = Date.now()) {
 // Starred collections first; otherwise the order is kept (sort() is stable).
 export const starredFirst = (collections) => [...collections].sort((a, b) => Boolean(b.starred) - Boolean(a.starred));
 
-// Unlocked collections in sidebar order (starred first, then by position), for append targets.
-export const unlockedCollections = (collections) => starredFirst(sortCollections(collections.filter((c) => !c.locked)));
+// The sidebar lists starred collections first, then by position.
+const sidebarOrder = (collections) => starredFirst(sortCollections(collections));
+
+// Unlocked collections in sidebar order, for append targets.
+export const unlockedCollections = (collections) => sidebarOrder(collections.filter((c) => !c.locked));
 
 // What store.updateCollection takes as "delete it": null, unless the collection is locked.
 export const deleteCollection = (collection) => (collection.locked ? collection : null);
@@ -338,11 +311,7 @@ export function renameCollection(collection, name, now = Date.now()) {
 // Duplicates are exact URL matches; the first copy wins.
 // A locked collection keeps its duplicates but still marks its URLs as seen.
 function keepFirst(collection, seen, now) {
-  if (collection.locked) {
-    for (const t of collection.tabs) seen.add(t.url);
-    return collection;
-  }
-  const tabs = collection.tabs.filter((t) => !seen.has(t.url) && seen.add(t.url));
+  const tabs = collection.tabs.filter((t) => (collection.locked || !seen.has(t.url)) && seen.add(t.url));
   return tabs.length === collection.tabs.length ? collection : { ...collection, tabs, updatedAt: now };
 }
 
@@ -354,16 +323,8 @@ export function dedupeCollection(collection, now = Date.now()) {
 // Collections left empty are deleted.
 export function dedupeAll(collections, now = Date.now()) {
   const seen = new Set();
-  const changed = [];
-  const deleted = [];
   const lockedFirst = byAge(collections).sort((a, b) => Boolean(b.locked) - Boolean(a.locked));
-  for (const collection of lockedFirst) {
-    const after = keepFirst(collection, seen, now);
-    if (after === collection) continue;
-    if (after.tabs.length) changed.push(after);
-    else deleted.push(collection.id);
-  }
-  return { changed, deleted };
+  return toUpdate(lockedFirst.map((c) => keepFirst(c, seen, now)).filter((after, i) => after !== lockedFirst[i]));
 }
 
 const byAge = (collections) => [...collections].sort((a, b) => a.createdAt - b.createdAt);
@@ -380,24 +341,19 @@ const LINE_FORMATS = {
   markdown: (t) => `[${escapeMarkdownText(t.title || t.url)}](${escapeMarkdownUrl(t.url)})`,
 };
 
+// Each collection that has tabs, oldest first, as its tabs formatted by `line`.
+const linesByCollection = (collections, line) => byAge(collections).filter((c) => c.tabs.length).map((c) => c.tabs.map(line));
+
 // Plain-text formatting for copying or exporting, oldest collection first, a blank line between
 // collections. Unknown formats fall back to "url | title".
 export function formatText(collections, format = 'url-title') {
-  const line = LINE_FORMATS[format] ?? LINE_FORMATS['url-title'];
-  return byAge(collections)
-    .filter((collection) => collection.tabs.length)
-    .map((collection) => collection.tabs.map(line).join('\n') + '\n')
-    .join('\n');
+  const line = LINE_FORMATS[format] || LINE_FORMATS['url-title'];
+  return linesByCollection(collections, line).map((lines) => `${lines.join('\n')}\n`).join('\n');
 }
 
 export function formatHtml(collections) {
-  return byAge(collections)
-    .filter((collection) => collection.tabs.length)
-    .map(
-      (collection) =>
-        `<ul>${collection.tabs.map((t) => `<li><a href="${escapeXml(t.url)}">${escapeXml(t.title || t.url)}</a></li>`).join('')}</ul>`,
-    )
-    .join('\n');
+  const item = (t) => `<li><a href="${escapeXml(t.url)}">${escapeXml(t.title || t.url)}</a></li>`;
+  return linesByCollection(collections, item).map((items) => `<ul>${items.join('')}</ul>`).join('\n');
 }
 
 // Clipboard payload for the chosen format: plain text always, plus HTML for rich links.
@@ -413,192 +369,153 @@ export function exportText(collections) {
   return formatText(collections, 'url-title');
 }
 
-const hasControlChar = (text) => {
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-};
+// Imports are where outside text enters the model, so this is the one place it is checked. Only
+// http(s) URLs with no whitespace or control characters, that the browser can parse, come in.
+const isImportableUrl = (url) => /^https?:\/\/\S*$/i.test(url) && ![...url].some((c) => c < ' ' || c === '\x7f') && URL.canParse(url);
 
-// Only http(s) URLs with a host and no whitespace or control characters are imported.
-function isImportableUrl(text) {
-  if (typeof text !== 'string' || /\s/.test(text) || hasControlChar(text) || !/^https?:\/\//i.test(text)) {
-    return false;
-  }
-  try {
-    const { protocol, hostname } = new URL(text);
-    return (protocol === 'http:' || protocol === 'https:') && Boolean(hostname);
-  } catch {
-    return false;
-  }
+// A "url | title" line; with no title, the URL is the title.
+function readLine(line) {
+  const bar = line.search(/\s\|/);
+  const url = bar === -1 ? line : line.slice(0, bar).trim();
+  const title = bar === -1 ? '' : line.slice(bar + 2).trim();
+  return { url, title: title || url };
 }
 
+// Plain text: a "url | title" line per tab, a blank line between collections. Lines without an
+// importable URL, such as headings and notes, are left out.
 export function importText(text, { now = Date.now(), id = randomId } = {}) {
-  if (typeof text !== 'string') return [];
-  const blocks = text.split(/\r?\n\s*\r?\n/).map((block) =>
-    block
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const bar = line.search(/\s\|/);
-        const url = bar === -1 ? line : line.slice(0, bar).trim();
-        const title = bar === -1 ? '' : line.slice(bar + 2).trim();
-        return { url, title: title || url };
-      })
-      .filter((tab) => isImportableUrl(tab.url)),
-  );
-  return blocks.filter((tabs) => tabs.length).map((tabs, i) => newCollection(tabs, { now: now + i, id }));
+  return text
+    .split(/\r?\n\s*\r?\n/)
+    .map((block) => block.split(/\r?\n/).map((line) => readLine(line.trim())).filter((tab) => isImportableUrl(tab.url)))
+    .filter((tabs) => tabs.length)
+    .map((tabs, i) => newCollection(tabs, { now: now + i, id }));
 }
 
 export const BACKUP_VERSION = 1;
 
-const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-const finiteNumber = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
-
-// Lossless JSON backup of folders and collections, preserving names, hierarchy, timestamps,
-// manual order, and starred/locked flags.
-export function exportJson({ collections = [], folders = [] } = {}) {
-  const orderedFolders = [...folders]
-    .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .map((f) => ({
-      id: f.id,
-      name: f.name,
-      parentId: f.parentId ?? null,
-      createdAt: f.createdAt,
-      updatedAt: f.updatedAt ?? f.createdAt,
-    }));
-  const orderedCollections = sortCollections(collections)
-    .filter((c) => c.tabs?.length)
-    .map((c) => {
-      const record = {
-        id: c.id,
-        name: c.name ?? '',
-        createdAt: c.createdAt,
-        updatedAt: c.updatedAt ?? c.createdAt,
-      };
-      if (c.folderId != null) record.folderId = c.folderId;
-      if (Number.isFinite(c.position)) record.position = c.position;
-      if (c.starred) record.starred = true;
-      if (c.locked) record.locked = true;
-      record.tabs = c.tabs.map((t) => ({ id: t.id, url: t.url, title: t.title ?? '' }));
-      return record;
-    });
-  return `${JSON.stringify({ v: BACKUP_VERSION, folders: orderedFolders, collections: orderedCollections }, null, 2)}\n`;
+// Lossless JSON backup: folders oldest first, then collections in sidebar order (leaving out empty
+// ones), with names, hierarchy, timestamps, manual order and starred and locked flags.
+export function exportJson({ collections, folders }) {
+  const backup = {
+    v: BACKUP_VERSION,
+    folders: [...folders].sort((a, b) => a.createdAt - b.createdAt || compareIds(a.id, b.id)).map(backupFolder),
+    collections: sortCollections(collections).filter((c) => c.tabs.length).map(backupCollection),
+  };
+  return `${JSON.stringify(backup, null, 2)}\n`;
 }
 
-// Parses a JSON backup, validating every record and URL and remapping all IDs so importing never
-// overwrites existing records or creates duplicate IDs.
-export function importJson(text, { now = Date.now(), id = randomId } = {}) {
-  if (typeof text !== 'string') throw new Error('Invalid JSON backup.');
-  let parsed;
+const backupFolder = ({ id, name, parentId, createdAt, updatedAt }) => ({ id, name, parentId, createdAt, updatedAt });
+
+// Optional fields that aren't set stay undefined, which JSON leaves out.
+const backupCollection = (c) => ({
+  id: c.id,
+  name: c.name,
+  createdAt: c.createdAt,
+  updatedAt: c.updatedAt,
+  folderId: c.folderId || undefined,
+  position: c.position,
+  starred: c.starred || undefined,
+  locked: c.locked || undefined,
+  tabs: c.tabs.map(({ id, url, title }) => ({ id, url, title })),
+});
+
+const finiteOr = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+const textOf = (value) => (typeof value === 'string' ? value : '');
+
+// The parsed JSON, or undefined when the text isn't JSON.
+function parseJson(text) {
   try {
-    parsed = JSON.parse(text.trim());
+    return JSON.parse(text.trim());
   } catch {
-    throw new Error('Invalid JSON backup.');
+    return undefined;
   }
-  if (!isPlainObject(parsed)) throw new Error('Unsupported backup format.');
-  if (typeof parsed.v === 'number' && parsed.v > BACKUP_VERSION) {
+}
+
+// Parses a JSON backup. Records missing what they need and URLs TabStore wouldn't import are left
+// out, and every record gets a new id, so importing never overwrites what is saved.
+export function importJson(text, { now = Date.now(), id = randomId } = {}) {
+  const backup = parseJson(text);
+  if (backup === undefined) throw new Error('Invalid JSON backup.');
+  return readBackup(backup, { now, id });
+}
+
+function readBackup(backup, { now, id }) {
+  if (typeof backup?.v === 'number' && backup.v > BACKUP_VERSION) {
     throw new Error('This backup was created by a newer version of TabStore.');
   }
-  if (parsed.v !== BACKUP_VERSION) throw new Error('Unsupported backup format.');
-  if (!Array.isArray(parsed.collections)) throw new Error('Invalid backup format.');
-  if (parsed.folders !== undefined && !Array.isArray(parsed.folders)) throw new Error('Invalid backup format.');
-
-  const validFolders = [];
-  const seenFolderIds = new Set();
-  for (const raw of parsed.folders ?? []) {
-    if (!isPlainObject(raw)) continue;
-    if (typeof raw.id !== 'string' || !raw.id.trim() || seenFolderIds.has(raw.id)) continue;
-    const name = typeof raw.name === 'string' ? raw.name.trim() : '';
-    if (!name) continue;
-    seenFolderIds.add(raw.id);
-    const createdAt = finiteNumber(raw.createdAt) ?? now;
-    const updatedAt = finiteNumber(raw.updatedAt) ?? createdAt;
-    const parentId = typeof raw.parentId === 'string' && raw.parentId ? raw.parentId : null;
-    validFolders.push({ id: raw.id, name, parentId, createdAt, updatedAt });
-  }
-
-  // Resolve missing parents and break cycles before remapping IDs.
-  const parents = effectiveParents(validFolders);
-  const folderIds = new Map(validFolders.map((f) => [f.id, id()]));
-  const folders = validFolders.map((f) => {
-    const parent = parents.get(f.id);
-    return {
-      id: folderIds.get(f.id),
-      name: f.name,
-      parentId: parent ? folderIds.get(parent) : null,
-      createdAt: f.createdAt,
-      updatedAt: f.updatedAt,
-    };
-  });
-
-  const collections = [];
-  for (const raw of parsed.collections) {
-    if (!isPlainObject(raw) || !Array.isArray(raw.tabs)) continue;
-    const validTabs = [];
-    for (const tab of raw.tabs) {
-      if (!isPlainObject(tab) || typeof tab.url !== 'string') continue;
-      const url = tab.url.trim();
-      if (!isImportableUrl(url)) continue;
-      validTabs.push({ url, title: typeof tab.title === 'string' ? tab.title : '' });
-    }
-    if (!validTabs.length) continue;
-    const createdAt = finiteNumber(raw.createdAt) ?? now + collections.length;
-    const updatedAt = finiteNumber(raw.updatedAt) ?? createdAt;
-    const collection = {
-      id: id(),
-      name: typeof raw.name === 'string' ? raw.name.trim() : '',
-      createdAt,
-      updatedAt,
-      tabs: validTabs.map((t) => ({ id: id(), url: t.url, title: t.title })),
-    };
-    if (typeof raw.folderId === 'string' && folderIds.has(raw.folderId)) {
-      collection.folderId = folderIds.get(raw.folderId);
-    }
-    const position = finiteNumber(raw.position);
-    if (position !== null) collection.position = position;
-    if (raw.starred === true) collection.starred = true;
-    if (raw.locked === true) collection.locked = true;
-    collections.push(collection);
-  }
-
-  return { folders, collections };
+  if (backup?.v !== BACKUP_VERSION) throw new Error('Unsupported backup format.');
+  const { folders = [], collections } = backup;
+  if (!Array.isArray(folders) || !Array.isArray(collections)) throw new Error('Invalid backup format.');
+  const valid = readFolders(folders, now);
+  // A parent that is missing or part of a loop becomes the top level before ids change.
+  const parents = effectiveParents(valid);
+  const newIds = new Map(valid.map((f) => [f.id, id()]));
+  return {
+    folders: valid.map((f) => ({ ...f, id: newIds.get(f.id), parentId: parents.get(f.id) && newIds.get(parents.get(f.id)) })),
+    collections: readCollections(collections, newIds, { now, id }),
+  };
 }
 
-// Parses either a JSON backup or plain-text links. When format is 'auto', JSON objects are parsed
-// as backups (falling back to plain text only if JSON parsing fails and valid links are present).
-export function parseImport(text, { format = 'auto', now = Date.now(), id = randomId } = {}) {
-  if (format === 'json') return importJson(text, { now, id });
-  if (format === 'text') return { folders: [], collections: importText(text, { now, id }) };
-  if (typeof text !== 'string') return { folders: [], collections: [] };
-  const trimmed = text.trim();
-  if (trimmed.startsWith('{')) {
-    let isJson = false;
-    try {
-      JSON.parse(trimmed);
-      isJson = true;
-    } catch {
-      // Malformed JSON, or plain text whose first line starts with "{".
-    }
-    if (isJson) return importJson(trimmed, { now, id });
-    const collections = importText(text, { now, id });
-    if (collections.length) return { folders: [], collections };
-    throw new Error('Invalid JSON backup.');
+// The folders that have an id and a name, the first of each id.
+function readFolders(raw, now) {
+  const folders = new Map();
+  for (const folder of raw) {
+    const name = textOf(folder?.name).trim();
+    if (!textOf(folder?.id).trim() || !name || folders.has(folder.id)) continue;
+    const createdAt = finiteOr(folder.createdAt, now);
+    folders.set(folder.id, { id: folder.id, name, parentId: folder.parentId, createdAt, updatedAt: finiteOr(folder.updatedAt, createdAt) });
   }
-  return { folders: [], collections: importText(text, { now, id }) };
+  return [...folders.values()];
+}
+
+// The collections that have an importable tab. One with no creation time sorts as imported now,
+// in the order of the backup.
+function readCollections(raw, newIds, { now, id }) {
+  const collections = [];
+  for (const collection of raw) {
+    const tabs = Array.isArray(collection?.tabs) ? collection.tabs.flatMap(readTab) : [];
+    if (tabs.length) collections.push(readCollection(collection, tabs, { now: now + collections.length, newIds, id }));
+  }
+  return collections;
+}
+
+function readCollection(raw, tabs, { now, newIds, id }) {
+  const createdAt = finiteOr(raw.createdAt, now);
+  return {
+    ...newCollection(tabs, { name: textOf(raw.name), now: createdAt, id }),
+    updatedAt: finiteOr(raw.updatedAt, createdAt),
+    ...(newIds.has(raw.folderId) && { folderId: newIds.get(raw.folderId) }),
+    ...(Number.isFinite(raw.position) && { position: raw.position }),
+    ...(raw.starred === true && { starred: true }),
+    ...(raw.locked === true && { locked: true }),
+  };
+}
+
+// A backup tab with an importable URL, as [{ url, title }], or [] without one.
+function readTab(tab) {
+  const url = textOf(tab?.url).trim();
+  return isImportableUrl(url) ? [{ url, title: textOf(tab.title) }] : [];
+}
+
+// Parses either a JSON backup or plain-text links. In 'auto', text that starts "{" is a backup,
+// unless it isn't JSON and has links in it.
+export function parseImport(text, { format = 'auto', now = Date.now(), id = randomId } = {}) {
+  const options = { now, id };
+  if (format === 'json') return importJson(text, options);
+  const braced = format === 'auto' && text.trim().startsWith('{');
+  const backup = braced ? parseJson(text) : undefined;
+  if (backup !== undefined) return readBackup(backup, options);
+  const collections = importText(text, options);
+  if (braced && !collections.length) throw new Error('Invalid JSON backup.');
+  return { folders: [], collections };
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export function formatImportSummary({ tabs = 0, collections = 0, folders = 0 } = {}) {
-  if (collections > 0 && folders > 0) {
-    return `Imported ${plural(tabs, 'tab')} in ${plural(collections, 'collection')} and ${plural(folders, 'folder')}.`;
-  }
-  if (collections > 0) return `Imported ${plural(tabs, 'tab')} in ${plural(collections, 'collection')}.`;
-  if (folders > 0) return `Imported ${plural(folders, 'folder')}.`;
-  return '';
+export function formatImportSummary({ tabs, collections, folders }) {
+  const parts = [collections && `${plural(tabs, 'tab')} in ${plural(collections, 'collection')}`, folders && plural(folders, 'folder')];
+  const imported = parts.filter(Boolean).join(' and ');
+  return imported ? `Imported ${imported}.` : '';
 }
 
 // Selecting saved tabs on the TabStore page. A selection is { selected: Set of tab ids, anchor },
@@ -629,32 +546,23 @@ export function pickTabs(collections, tabIds) {
   return collections.map((c) => ({ ...c, tabs: c.tabs.filter((t) => tabIds.has(t.id)) })).filter((c) => c.tabs.length);
 }
 
-// Removes the tabs from every unlocked collection, in the { changed, deleted } shape updateTree
-// takes. Collections left empty are deleted.
+// Removes the tabs from every unlocked collection. Collections left empty are deleted.
 export function deleteTabs(collections, tabIds, now = Date.now()) {
-  const changed = [];
-  const deleted = [];
-  for (const collection of collections) {
-    if (collection.locked || !collection.tabs.some((t) => tabIds.has(t.id))) continue;
-    const after = removeTabs(collection, tabIds, now);
-    if (after.tabs.length) changed.push(after);
-    else deleted.push(collection.id);
-  }
-  return { changed, deleted };
+  const holding = collections.filter((c) => !c.locked && c.tabs.some((t) => tabIds.has(t.id)));
+  return toUpdate(holding.map((c) => removeTabs(c, tabIds, now)));
 }
 
 // Moves the tabs from unlocked collections to the end of unlocked collection `targetId`, in the
 // order of `collections`, or into a new collection when `targetId` is null. Tabs already in the
 // target stay where they are. Collections left empty are deleted.
 export function moveTabs(collections, tabIds, targetId, { now = Date.now(), id = randomId } = {}) {
-  const target = collections.find((c) => c.id === targetId);
-  if (targetId !== null && (!target || target.locked)) return { changed: [], deleted: [] };
+  const target = collections.find((c) => c.id === targetId && !c.locked);
+  if (targetId !== null && !target) return toUpdate([]);
   const sources = collections.filter((c) => c.id !== targetId && !c.locked);
   const moving = pickTabs(sources, tabIds).flatMap((c) => c.tabs);
-  if (!moving.length) return { changed: [], deleted: [] };
+  if (!moving.length) return toUpdate([]);
   const { changed, deleted } = deleteTabs(sources, tabIds, now);
-  const into = target ? { ...target, tabs: [...target.tabs, ...moving], updatedAt: now } : { ...newCollection([], { now, id }), tabs: moving };
-  return { changed: [...changed, into], deleted };
+  return { changed: [...changed, insertTabs(target || newCollection([], { now, id }), moving, null, now)], deleted };
 }
 
 // Folders. Each folder and each collection only records its own parent, so moving something
@@ -674,29 +582,33 @@ export function renameFolder(folder, name, now = Date.now()) {
 
 export function moveCollection(collection, folderId, now = Date.now()) {
   folderId ||= null;
-  return folderId === (collection.folderId ?? null) ? collection : { ...collection, folderId, updatedAt: now };
+  return folderId === (collection.folderId || null) ? collection : { ...collection, folderId, updatedAt: now };
+}
+
+// The ids of the folders above `id`, top level first, given each folder's effective parent.
+function ancestors(parents, id) {
+  const path = [];
+  for (let at = parents.get(id); at; at = parents.get(at)) path.unshift(at);
+  return path;
 }
 
 // The folder's ancestors, top level first, as the tree shows them.
 export function folderPath(folders, id) {
-  const parents = effectiveParents(folders);
-  const path = [];
-  for (let at = parents.get(id); at; at = parents.get(at)) path.unshift(at);
-  return path;
+  return ancestors(effectiveParents(folders), id);
 }
 
 // A folder can't move into itself or into a folder inside it.
 export function moveFolder(folders, id, parentId, now = Date.now()) {
   parentId ||= null;
   const folder = folders.find((f) => f.id === id);
-  if (!folder || parentId === (folder.parentId ?? null)) return folder;
+  if (!folder || parentId === folder.parentId) return folder;
   if (parentId && (parentId === id || folderPath(folders, parentId).includes(id))) return folder;
   return { ...folder, parentId, updatedAt: now };
 }
 
 // Deleting a folder keeps what was in it: its folders and collections move up to its parent.
 export function deleteFolder(folders, collections, id, now = Date.now()) {
-  const parentId = effectiveParents(folders).get(id) ?? null;
+  const parentId = effectiveParents(folders).get(id) || null;
   return {
     changed: collections.filter((c) => c.folderId === id).map((c) => moveCollection(c, parentId, now)),
     changedFolders: folders.filter((f) => f.parentId === id && f.id !== id).map((f) => ({ ...f, parentId, updatedAt: now })),
@@ -707,14 +619,14 @@ export function deleteFolder(folders, collections, id, now = Date.now()) {
 // Each folder's parent as shown: null for the top level, and also when the parent is gone or the
 // folder is part of a loop.
 function effectiveParents(folders) {
-  const stored = new Map(folders.map((f) => [f.id, f.parentId ?? null]));
+  const stored = new Map(folders.map((f) => [f.id, f.parentId]));
   const parents = new Map();
   for (const { id } of folders) {
     // Walk up until the top level, a missing folder, this folder again (a loop through it), or a
     // loop further up, which leaves this folder where it is.
     const seen = new Set();
     let at = stored.get(id);
-    while (at && stored.has(at) && at !== id && !seen.has(at)) {
+    while (stored.has(at) && at !== id && !seen.has(at)) {
       seen.add(at);
       at = stored.get(at);
     }
@@ -725,22 +637,22 @@ function effectiveParents(folders) {
 }
 
 // The sidebar tree: { folders, collections } at each level, where each folder node is
-// { folder, folders, collections, tabCount }. Folders sort by name, collections newest first.
+// { folder, folders, collections, tabCount }. Folders sort by name, collections in sidebar order.
 export function buildTree(folders, collections) {
   const parents = effectiveParents(folders);
-  const nodes = new Map(folders.map((folder) => [folder.id, { folder, folders: [], collections: [], tabCount: 0 }]));
+  const nodes = new Map(folders.map((folder) => [folder.id, { folder, folders: [], collections: [] }]));
   const root = { folders: [], collections: [] };
-  const levelOf = (id) => (id && nodes.has(id) ? nodes.get(id) : root);
+  const levelOf = (id) => (nodes.has(id) ? nodes.get(id) : root);
   for (const node of nodes.values()) levelOf(parents.get(node.folder.id)).folders.push(node);
   for (const collection of collections) levelOf(collection.folderId).collections.push(collection);
   const byName = (a, b) => a.folder.name.localeCompare(b.folder.name) || a.folder.createdAt - b.folder.createdAt;
+  // Sorts each level and counts the tabs in it and below it.
   const sort = (level) => {
     level.folders.sort(byName);
-    level.collections.sort((a, b) => Boolean(b.starred) - Boolean(a.starred) || byPosition(a, b));
-    let tabs = level.collections.reduce((sum, c) => sum + c.tabs.length, 0);
-    for (const child of level.folders) tabs += sort(child);
-    level.tabCount = tabs;
-    return tabs;
+    level.collections = sidebarOrder(level.collections);
+    const own = level.collections.reduce((sum, c) => sum + c.tabs.length, 0);
+    level.tabCount = level.folders.reduce((sum, child) => sum + sort(child), own);
+    return level.tabCount;
   };
   sort(root);
   return root;
@@ -760,12 +672,8 @@ export function flattenFolders(level, depth = 0) {
 // Whether the collection's Restore button should open a new window, given the user's default
 // restore target and the tabs currently open in the window.
 export function shouldRestoreInNewWindow(restoreTarget, windowTabs, tabStoreUrl) {
-  if (restoreTarget === 'new-window') return true;
-  if (restoreTarget === 'new-window-unless-only') {
-    const onlyTabStore = windowTabs.length === 1 && Boolean(windowTabs[0]?.url?.startsWith(tabStoreUrl));
-    return !onlyTabStore;
-  }
-  return false;
+  const onlyTabStore = windowTabs.length === 1 && windowTabs[0].url.startsWith(tabStoreUrl);
+  return restoreTarget === 'new-window' || (restoreTarget === 'new-window-unless-only' && !onlyTabStore);
 }
 
 // Where clicking a single saved tab on the TabStore page opens it.
@@ -775,7 +683,7 @@ export function singleTabDisposition(settings = {}) {
 
 // Options for tabs.create when restoring a tab. Firefox can create a background tab already
 // discarded (and accepts `title` only then); Chromium rejects those fields and discards after.
-export function tabCreateOptions(tab, windowId, { active = false, discard = false, isFirefox = false } = {}) {
+export function tabCreateOptions(tab, windowId, { active = false, discard, isFirefox } = {}) {
   const options = { ...(windowId != null ? { windowId } : {}), url: tab.url, active };
   if (discard && !active && isFirefox) {
     options.discarded = true;

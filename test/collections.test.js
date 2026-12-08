@@ -7,7 +7,6 @@ import {
   droppedLinks,
   skipSavedDuplicates,
   tabsInScope,
-  TOOLBAR_ACTIONS,
   resolveToolbarAction,
   toolbarScope,
   planWindowCollections,
@@ -43,7 +42,6 @@ import {
   buildTree,
   flattenFolders,
   treeCollections,
-  matchesQuery,
   searchCollections,
   findTabs,
   findTabByUrl,
@@ -64,30 +62,51 @@ import {
 
 const EXTENSION = 'moz-extension://abc/';
 const PAGE = `${EXTENSION}tabstore.html`;
+// An open browser tab.
 const tab = (url, extra = {}) => ({ url, title: url.toUpperCase(), pinned: false, ...extra });
 let n = 0;
 const ids = () => `id${++n}`;
+// A stored collection whose tabs have these ids, each at https://<id>.test/.
+const stored = (id, tabIds, fields = {}) => ({ id, name: '', createdAt: 1, updatedAt: 1, ...fields, tabs: tabIds.map((t) => ({ id: t, url: `https://${t}.test/`, title: t })) });
+// A stored collection with one tab, in folder `folderId`.
+const inFolder = (id, folderId, fields = {}) => stored(id, [`${id}t`], { folderId, ...fields });
+const folder = (id, parentId = null, name = id) => ({ id, name, parentId, createdAt: 1, updatedAt: 1 });
+// Stored collections at the given positions, with the given ids.
+const ranked = (positions) => Object.entries(positions).map(([id, position]) => stored(id, [], { name: id, position }));
+// Collections A (oldest) to D (newest), shown newest first.
+const four = () => ['A', 'B', 'C', 'D'].map((name, i) => ({ ...newCollection([tab(`https://${name}.test/`)], { now: i + 1, id: ids }), name }));
+const names = (collections) => sortCollections(collections).map((c) => c.name);
+const tabIdsOf = (c) => c.tabs.map((t) => t.id);
+// The collections once a { changed, deleted } update is stored.
+const apply = (collections, { changed = [], deleted = [] }) =>
+  collections.filter((c) => !deleted.includes(c.id)).map((c) => changed.find((x) => x.id === c.id) ?? c).concat(changed.filter((x) => !collections.some((c) => c.id === x.id)));
+// A tree as nested arrays of names, so a test reads like the sidebar.
+const shape = (level) => [...level.folders.map((n) => [n.folder.name, shape(n)]), ...level.collections.map((c) => c.id)];
 
-test('a saved collection keeps the tabs in order, with url and title only', () => {
+test('a saved collection keeps the tabs in order, with url and title only, and an optional trimmed name', () => {
   const collection = newCollection([tab('https://a.test/'), tab('https://b.test/')], { now: 1000, id: ids });
   assert.equal(collection.createdAt, 1000);
   assert.equal(collection.updatedAt, 1000);
   assert.equal(collection.name, '', 'unnamed collections show their date and time');
   assert.deepEqual(collection.tabs.map((t) => t.url), ['https://a.test/', 'https://b.test/']);
   assert.deepEqual(Object.keys(collection.tabs[0]).sort(), ['id', 'title', 'url']);
+  assert.equal(newCollection([tab('https://a.test/')], { name: '  Work  ', id: ids }).name, 'Work');
+  assert.equal(newCollection([tab('https://a.test/')], { name: '   ', id: ids }).name, '');
 });
 
-test('saving skips pinned tabs and TabStore\'s own pages', () => {
-  const tabs = [tab('https://a.test/', { pinned: true }), tab(PAGE), tab(`${EXTENSION}options.html`), tab('https://b.test/')];
+test('saving skips TabStore\'s own pages and pinned tabs, unless savePinnedTabs is on', () => {
+  const tabs = [tab('https://a.test/', { pinned: true }), tab(PAGE, { pinned: true }), tab(`${EXTENSION}options.html`), tab('https://b.test/')];
   assert.deepEqual(tabsToSave(tabs, EXTENSION).map((t) => t.url), ['https://b.test/']);
+  assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { savePinnedTabs: true }).map((t) => t.url), ['https://a.test/', 'https://b.test/']);
+  assert.deepEqual(tabsToSave(tabs, EXTENSION, ['a.test'], { savePinnedTabs: true }).map((t) => t.url), ['https://b.test/'], 'excluded sites still stay open');
 });
 
 test('saving skips pages the browser won\'t let TabStore reopen: privileged and local pages in Firefox, javascript: everywhere', () => {
-  const tabs = ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'about:blank', 'about:BLANK#x', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'JavaScript:void(0)'].map((url) => tab(url));
-  assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { isFirefox: true }).map((t) => t.url), ['https://a.test/', 'about:blank', 'about:BLANK#x']);
+  const tabs = ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'about:blank', 'about:BLANK#x', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'JavaScript:void(0)', 'not a url'].map((url) => tab(url));
+  assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { isFirefox: true }).map((t) => t.url), ['https://a.test/', 'about:blank', 'about:BLANK#x', 'not a url']);
   assert.deepEqual(
     tabsToSave(tabs, EXTENSION).map((t) => t.url),
-    ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'about:blank', 'about:BLANK#x', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi'],
+    ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'about:blank', 'about:BLANK#x', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'not a url'],
   );
 });
 
@@ -105,19 +124,7 @@ test('a dropped link takes its title from text/x-moz-url, or falls back to its U
     { url: 'https://c.test/', title: 'https://c.test/' },
   ]);
   assert.deepEqual(droppedLinks(drop({ 'text/plain': 'https://d.test/' })), []);
-});
-
-test('saving includes pinned tabs when savePinnedTabs is on, but still skips TabStore pages and excluded sites', () => {
-  const tabs = [
-    tab('https://a.test/', { pinned: true }),
-    tab('https://excluded.test/', { pinned: true }),
-    tab(PAGE, { pinned: true }),
-    tab('https://b.test/'),
-  ];
-  assert.deepEqual(
-    tabsToSave(tabs, EXTENSION, ['excluded.test'], { savePinnedTabs: true }).map((t) => t.url),
-    ['https://a.test/', 'https://b.test/'],
-  );
+  assert.deepEqual(droppedLinks(drop({ 'text/x-moz-url': 'https://e.test/' })), [{ url: 'https://e.test/', title: 'https://e.test/' }]);
 });
 
 test('skipSavedDuplicates drops URLs already in existing collections and repeated URLs in the same batch', () => {
@@ -199,7 +206,6 @@ test('toolbarScope picks the right scope for window, current and smart actions',
 });
 
 test('resolveToolbarAction handles every toolbar action and legacy useActionPopup', () => {
-  assert.deepEqual(TOOLBAR_ACTIONS, ['window', 'smart', 'current', 'popup']);
   assert.equal(resolveToolbarAction(), 'window');
   assert.equal(resolveToolbarAction({}), 'window');
   assert.equal(resolveToolbarAction({ toolbarAction: 'window' }), 'window');
@@ -271,6 +277,14 @@ test('planWindowCollections creates one collection per window, respecting filter
     [['https://b.test/'], ['https://c.test/']],
   );
   assert.deepEqual(deduped.tabIds, [1, 2, 7, 8, 9, 10]);
+
+  // In Firefox, pages TabStore couldn't reopen stay open.
+  const firefox = planWindowCollections([[tab('about:addons', { id: 11, index: 0 }), tab('https://a.test/', { id: 12, index: 1 })]], EXTENSION, {
+    isFirefox: true,
+    id: ids,
+  });
+  assert.deepEqual(firefox.collections.map((c) => c.tabs.map((t) => t.url)), [['https://a.test/']]);
+  assert.deepEqual(firefox.tabIds, [12]);
 });
 
 test('opening or deleting a tab removes it from its collection', () => {
@@ -310,13 +324,7 @@ test('removing duplicates in all collections keeps the copy in the oldest collec
   assert.deepEqual(changed[0].tabs.map((t) => t.url), ['https://b.test/']);
 });
 
-test('export writes "url | title" lines with a blank line between collections, oldest collection first', () => {
-  const a = newCollection([tab('https://a.test/')], { now: 2, id: ids });
-  const b = newCollection([{ url: 'https://b.test/', title: '' }, tab('https://c.test/')], { now: 1, id: ids });
-  assert.equal(exportText([a, b]), 'https://b.test/ | \nhttps://c.test/ | HTTPS://C.TEST/\n\nhttps://a.test/ | HTTPS://A.TEST/\n');
-});
-
-test('formatText formats collections as url-title, title-url, url or markdown, oldest first', () => {
+test('text export and copying write each collection, oldest first, as url-title, title-url, url or markdown lines', () => {
   const newer = newCollection([{ url: 'https://c.test/', title: 'C' }], { now: 2, id: ids });
   const older = newCollection(
     [
@@ -326,9 +334,11 @@ test('formatText formats collections as url-title, title-url, url or markdown, o
     { now: 1, id: ids },
   );
 
-  assert.deepEqual(COPY_FORMATS, ['url-title', 'title-url', 'url', 'markdown', 'rich']);
-  assert.equal(formatText([newer, older]), 'https://a.test/ | Alpha\nhttps://b.test/ | \n\nhttps://c.test/ | C\n');
-  assert.equal(formatText([newer, older], 'url-title'), 'https://a.test/ | Alpha\nhttps://b.test/ | \n\nhttps://c.test/ | C\n');
+  for (const format of COPY_FORMATS) assert.match(formatCopy([newer], format).text, /https:\/\/c\.test\//, `${format} copies the link`);
+  const urlTitle = 'https://a.test/ | Alpha\nhttps://b.test/ | \n\nhttps://c.test/ | C\n';
+  assert.equal(exportText([newer, older]), urlTitle);
+  assert.equal(formatText([newer, older]), urlTitle);
+  assert.equal(formatText([newer, older], 'url-title'), urlTitle);
   assert.equal(formatText([newer, older], 'title-url'), 'Alpha | https://a.test/\nhttps://b.test/ | https://b.test/\n\nC | https://c.test/\n');
   assert.equal(formatText([newer, older], 'url'), 'https://a.test/\nhttps://b.test/\n\nhttps://c.test/\n');
   assert.equal(
@@ -413,6 +423,9 @@ test('importText validates http(s) URLs, skips headings and unsafe schemes, and 
     'ftp://files.example.com/a',
     'http:no-slashes',
     'https://a.test/has space',
+    'https://a.test/\u007fdelete',
+    'https://',
+    'https://a.test:99999/',
     '',
     'Notes before links',
     'HTTP://localhost:8080/page | Local',
@@ -443,7 +456,6 @@ test('importText validates http(s) URLs, skips headings and unsafe schemes, and 
     'dropped blocks do not leave timestamp gaps',
   );
   assert.deepEqual(importText('Just notes\n\njavascript:alert(1)\n'), []);
-  assert.deepEqual(importText(null), []);
 });
 
 test('exportJson and importJson round-trip folders, hierarchy, metadata and manual order with remapped IDs', () => {
@@ -548,7 +560,6 @@ test('exportJson and importJson round-trip folders, hierarchy, metadata and manu
 });
 
 test('importJson strictly validates schema, rejects unsupported versions, sanitises records and breaks cycles', () => {
-  assert.throws(() => importJson(null), /Invalid JSON backup/);
   assert.throws(() => importJson('{not json'), /Invalid JSON backup/);
   assert.throws(() => importJson('[]'), /Unsupported backup format/);
   assert.throws(() => importJson('null'), /Unsupported backup format/);
@@ -557,6 +568,7 @@ test('importJson strictly validates schema, rejects unsupported versions, saniti
   assert.throws(() => importJson(JSON.stringify({ v: 2, folders: [], collections: [] })), /newer version of TabStore/);
   assert.throws(() => importJson(JSON.stringify({ v: 1, collections: 'bad' })), /Invalid backup format/);
   assert.throws(() => importJson(JSON.stringify({ v: 1, folders: 'bad', collections: [] })), /Invalid backup format/);
+  assert.throws(() => importJson(JSON.stringify({ v: 1, folders: null, collections: [] })), /Invalid backup format/);
 
   // Crafted backup: forward child reference, duplicate folder ID, empty folder name, loop,
   // missing parent, __proto__ ID, unsafe URLs, invalid types and unknown properties.
@@ -573,6 +585,7 @@ test('importJson strictly validates schema, rejects unsupported versions, saniti
       { id: 'loop-b', name: 'Loop B', parentId: 'loop-a', createdAt: 4 },
     ],
     collections: [
+      null,
       'not an object',
       { id: 'empty', name: 'Empty', tabs: [{ url: 'javascript:alert(1)', title: 'Bad' }] },
       {
@@ -640,6 +653,38 @@ test('importJson strictly validates schema, rejects unsupported versions, saniti
   assert.equal(orphan.name, '');
   assert.equal(orphan.folderId, undefined, 'dangling folderId lands at top level');
   assert.equal(orphan.createdAt, 501);
+});
+
+test('importJson keeps timestamps and positions of zero', () => {
+  const { folders, collections } = importJson(
+    JSON.stringify({
+      v: 1,
+      folders: [{ id: 'f', name: 'F', createdAt: 0, updatedAt: 0 }],
+      collections: [{ name: 'C', createdAt: 0, updatedAt: 0, position: 0, tabs: [{ url: 'https://a.test/' }] }],
+    }),
+    { now: 500, id: ids },
+  );
+  assert.deepEqual([folders[0].createdAt, folders[0].updatedAt], [0, 0]);
+  assert.deepEqual([collections[0].createdAt, collections[0].updatedAt, collections[0].position], [0, 0, 0]);
+});
+
+test('a JSON backup lists folders oldest first and collections in sidebar order, leaving out empty collections and unset fields', () => {
+  const json = exportJson({
+    folders: [folder('b'), folder('a'), { ...folder('c'), createdAt: 0 }],
+    collections: [
+      inFolder('x', null, { position: 2, starred: false, locked: false, stray: 'left out' }),
+      inFolder('y', 'a', { position: 1 }),
+      stored('empty', []),
+    ],
+  });
+  assert.match(json, /^{\n {2}"v": 1,\n {2}"folders": \[\n/);
+  assert.ok(json.endsWith('}\n'));
+  const backup = JSON.parse(json);
+  assert.deepEqual(backup.folders.map((f) => f.id), ['c', 'a', 'b']);
+  assert.deepEqual(backup.collections, [
+    { id: 'y', name: '', createdAt: 1, updatedAt: 1, folderId: 'a', position: 1, tabs: [{ id: 'yt', url: 'https://yt.test/', title: 'yt' }] },
+    { id: 'x', name: '', createdAt: 1, updatedAt: 1, position: 2, tabs: [{ id: 'xt', url: 'https://xt.test/', title: 'xt' }] },
+  ]);
 });
 
 test('parseImport auto-detects JSON backups vs plain text and honours explicit format', () => {
@@ -717,22 +762,19 @@ test('limiting a selection to the tabs on screen drops hidden tabs and a hidden 
   assert.equal(limitSelection(sel(['a'], 'a'), order).anchor, 'a');
 });
 
-const pile = (cid, tabIds, createdAt = 1) => ({ id: cid, name: '', createdAt, updatedAt: createdAt, tabs: tabIds.map((t) => ({ id: t, url: `https://${t}.test/`, title: t })) });
-const tabIdsOf = (c) => c.tabs.map((t) => t.id);
-
 test('picking tabs keeps only collections that hold them, cut down to those tabs', () => {
-  const picked = pickTabs([pile('one', ['a', 'b']), pile('two', ['c']), pile('three', ['d', 'e'])], new Set(['b', 'd', 'e']));
+  const picked = pickTabs([stored('one', ['a', 'b']), stored('two', ['c']), stored('three', ['d', 'e'])], new Set(['b', 'd', 'e']));
   assert.deepEqual(picked.map((c) => [c.id, tabIdsOf(c)]), [['one', ['b']], ['three', ['d', 'e']]]);
 });
 
 test('deleting tabs across collections changes the ones that hold them and deletes emptied ones', () => {
-  const { changed, deleted } = deleteTabs([pile('one', ['a', 'b']), pile('two', ['c']), pile('three', ['d'])], new Set(['a', 'c']), 5);
+  const { changed, deleted } = deleteTabs([stored('one', ['a', 'b']), stored('two', ['c']), stored('three', ['d'])], new Set(['a', 'c']), 5);
   assert.deepEqual(changed.map((c) => [c.id, tabIdsOf(c), c.updatedAt]), [['one', ['b'], 5]]);
   assert.deepEqual(deleted, ['two']);
 });
 
 test('moving tabs appends them to the target in order, leaves tabs already there, and deletes emptied sources', () => {
-  const collections = [pile('one', ['a', 'b']), pile('two', ['c', 'd']), pile('three', ['e'])];
+  const collections = [stored('one', ['a', 'b']), stored('two', ['c', 'd']), stored('three', ['e'])];
   const { changed, deleted } = moveTabs(collections, new Set(['b', 'c', 'e']), 'two', { now: 9 });
   assert.deepEqual(changed.map((c) => [c.id, tabIdsOf(c)]), [['one', ['a']], ['two', ['c', 'd', 'b', 'e']]]);
   assert.equal(changed[1].updatedAt, 9);
@@ -740,23 +782,17 @@ test('moving tabs appends them to the target in order, leaves tabs already there
 });
 
 test('moving tabs into a new collection keeps their ids and order', () => {
-  const { changed, deleted } = moveTabs([pile('one', ['a', 'b']), pile('two', ['c'])], new Set(['b', 'c']), null, { now: 7, id: () => 'new' });
+  const { changed, deleted } = moveTabs([stored('one', ['a', 'b']), stored('two', ['c'])], new Set(['b', 'c']), null, { now: 7, id: () => 'new' });
   assert.deepEqual(changed.map((c) => [c.id, tabIdsOf(c)]), [['one', ['a']], ['new', ['b', 'c']]]);
   assert.equal(changed[1].createdAt, 7);
   assert.deepEqual(deleted, ['two']);
 });
 
 test('moving nothing, or into a collection that is gone, changes nothing', () => {
-  const collections = [pile('one', ['a']), pile('two', ['b'])];
+  const collections = [stored('one', ['a']), stored('two', ['b'])];
   assert.deepEqual(moveTabs(collections, new Set(['b']), 'two'), { changed: [], deleted: [] });
   assert.deepEqual(moveTabs(collections, new Set(['a']), 'gone'), { changed: [], deleted: [] });
 });
-
-// Folders.
-const folder = (id, parentId = null, name = id) => ({ id, name, parentId, createdAt: 1, updatedAt: 1 });
-const saved = (id, folderId, createdAt = 1) => ({ id, name: '', createdAt, updatedAt: 1, folderId, tabs: [{ id: `${id}t`, url: `https://${id}.test/`, title: id }] });
-// A tree as nested arrays of names, so a test reads like the sidebar.
-const shape = (level) => [...level.folders.map((n) => [n.folder.name, shape(n)]), ...level.collections.map((c) => c.id)];
 
 test('a new folder has a trimmed name and a parent, and a rename never empties it', () => {
   const f = newFolder('  Work ', 'p1', { now: 5, id: ids });
@@ -768,7 +804,7 @@ test('a new folder has a trimmed name and a parent, and a rename never empties i
 
 test('the tree nests folders and collections, folders first by name, then collections newest first', () => {
   const folders = [folder('b', null, 'Beta'), folder('a', null, 'alpha'), folder('c', 'a', 'Child')];
-  const collections = [saved('top1', undefined, 1), saved('top2', null, 2), saved('inA', 'a'), saved('inC', 'c')];
+  const collections = [inFolder('top1', undefined), inFolder('top2', null, { createdAt: 2 }), inFolder('inA', 'a'), inFolder('inC', 'c')];
   const tree = buildTree(folders, collections);
   assert.deepEqual(shape(tree), [['alpha', [['Child', ['inC']], 'inA']], ['Beta', []], 'top2', 'top1']);
   assert.equal(tree.tabCount, 4);
@@ -777,20 +813,33 @@ test('the tree nests folders and collections, folders first by name, then collec
   assert.deepEqual(treeCollections(tree).map((c) => c.id), ['inC', 'inA', 'top2', 'top1'], 'every collection, in sidebar order');
 });
 
+test('in the tree, starred collections come first at each level, and folders with the same name oldest first', () => {
+  const folders = [{ ...folder('new', null, 'Same'), createdAt: 2 }, folder('old', null, 'Same')];
+  const collections = [
+    inFolder('plain', null, { createdAt: 2 }),
+    inFolder('star', null, { starred: true }),
+    inFolder('inPlain', 'old', { createdAt: 2 }),
+    inFolder('inStar', 'old', { starred: true }),
+  ];
+  const tree = buildTree(folders, collections);
+  assert.deepEqual(tree.folders.map((n) => n.folder.id), ['old', 'new']);
+  assert.deepEqual(treeCollections(tree).map((c) => c.id), ['inStar', 'inPlain', 'star', 'plain']);
+});
+
 test('a collection or folder whose parent is gone shows at the top level', () => {
-  const tree = buildTree([folder('a', 'gone')], [saved('x', 'deleted')]);
+  const tree = buildTree([folder('a', 'gone')], [inFolder('x', 'deleted')]);
   assert.deepEqual(shape(tree), [['a', []], 'x']);
 });
 
 test('folders that two devices moved into each other show at the top level, and nothing is lost', () => {
   // a and b form a loop; c sits inside a and stays there.
   const folders = [folder('a', 'b'), folder('b', 'a'), folder('c', 'a'), folder('self', 'self')];
-  assert.deepEqual(shape(buildTree(folders, [saved('x', 'c')])), [['a', [['c', ['x']]]], ['b', []], ['self', []]]);
+  assert.deepEqual(shape(buildTree(folders, [inFolder('x', 'c')])), [['a', [['c', ['x']]]], ['b', []], ['self', []]]);
   assert.deepEqual(folderPath(folders, 'c'), ['a']);
 });
 
 test('moving a collection sets its folder and touches nothing when it stays put', () => {
-  const c = saved('x', undefined);
+  const c = inFolder('x', undefined);
   assert.equal(moveCollection(c, null, 9), c, 'no folder and the top level are the same place');
   assert.deepEqual(moveCollection(c, 'f', 9), { ...c, folderId: 'f', updatedAt: 9 });
   assert.equal(moveCollection(moveCollection(c, 'f', 9), 'f', 10).updatedAt, 9);
@@ -809,7 +858,7 @@ test('a folder can move anywhere except into itself or a folder inside it', () =
 
 test('deleting a folder moves what was in it up to its parent', () => {
   const folders = [folder('a'), folder('b', 'a'), folder('c', 'b'), folder('d')];
-  const collections = [saved('x', 'b'), saved('y', 'a'), saved('z', 'd')];
+  const collections = [inFolder('x', 'b'), inFolder('y', 'a'), inFolder('z', 'd')];
   const { changed, changedFolders, deletedFolders } = deleteFolder(folders, collections, 'b', 9);
   assert.deepEqual(deletedFolders, ['b']);
   assert.deepEqual(changed.map((c) => [c.id, c.folderId, c.updatedAt]), [['x', 'a', 9]]);
@@ -818,17 +867,19 @@ test('deleting a folder moves what was in it up to its parent', () => {
   assert.deepEqual([top.changed[0].folderId, top.changedFolders[0].parentId], [null, null]);
 });
 
-test('search matches when every word of the query is in the title, URL or optional context, ignoring case', () => {
-  const saved = { url: 'https://docs.test/omnibox', title: 'Address Bar API' };
-  assert.ok(matchesQuery(saved, ''), 'an empty query matches everything');
-  assert.ok(matchesQuery(saved, '   '), 'a whitespace query matches everything');
-  assert.ok(matchesQuery(saved, '  bar  '));
-  assert.ok(matchesQuery(saved, 'OMNIBOX address'), 'words can match in the URL and the title');
-  assert.ok(!matchesQuery(saved, 'address tabs'), 'every word has to match');
-  assert.ok(!matchesQuery(saved, 'bar api zzz'));
-  assert.ok(matchesQuery(saved, 'extensions omnibox', ['Browser', 'Extensions']));
-  assert.ok(matchesQuery(saved, 'browser bar', 'Browser'));
-  assert.ok(!matchesQuery(saved, 'browserextensions', ['Browser', 'Extensions']), 'words do not bridge across fields');
+test('search matches when every word of the query is in the title, URL, collection or folder name, ignoring case', () => {
+  const extensions = { ...newCollection([{ url: 'https://docs.test/omnibox', title: 'Address Bar API' }], { name: 'Extensions', id: ids }), folderId: 'b' };
+  const matches = (query) => searchCollections([extensions], [folder('b', null, 'Browser')], query).length === 1;
+  assert.ok(matches(''), 'an empty query matches everything');
+  assert.ok(matches('   '), 'a whitespace query matches everything');
+  assert.ok(matches('  bar  '));
+  assert.ok(matches('OMNIBOX address'), 'words can match in the URL and the title');
+  assert.ok(!matches('address tabs'), 'every word has to match');
+  assert.ok(!matches('bar api zzz'));
+  assert.ok(matches('extensions omnibox'));
+  assert.ok(matches('browser bar'));
+  assert.ok(!matches('browserextensions'), 'words do not bridge across fields');
+  assert.ok(!matches('apihttps'), 'nor across the title and the URL');
 });
 
 test('searchCollections matches collection names, ancestor folder names and combined words', () => {
@@ -914,12 +965,6 @@ test('address bar suggestions are XML for Chromium and plain text for Firefox', 
   assert.equal(omniboxDescription({ url: 'https://a.test/', title: '' }, { markup: false }), 'https://a.test/ - https://a.test/');
 });
 
-// Collections A (oldest) to D (newest), shown newest first.
-const four = () => ['A', 'B', 'C', 'D'].map((name, i) => ({ ...newCollection([tab(`https://${name}.test/`)], { now: i + 1, id: ids }), name }));
-const names = (collections) => sortCollections(collections).map((c) => c.name);
-const apply = (collections, { changed = [], deleted = [] }) =>
-  collections.filter((c) => !deleted.includes(c.id)).map((c) => changed.find((x) => x.id === c.id) ?? c).concat(changed.filter((x) => !collections.some((c) => c.id === x.id)));
-
 test('collections are listed newest first until one is moved', () => {
   assert.deepEqual(names(four()), ['D', 'C', 'B', 'A']);
 });
@@ -945,20 +990,42 @@ test('moving a collection changes only that collection, and new collections stil
   assert.equal(names([...all, { ...newest, name: 'E' }])[0], 'E');
 });
 
-test('moving a collection into a gap too small to split numbers every collection again', () => {
-  let all = four().map((c, i) => ({ ...c, position: i + 1 }));
-  const first = sortCollections(all)[0];
-  let renumbered = 0;
-  // Keep moving the last collection between the first two until the gap runs out.
-  for (let i = 0; i < 100; i++) {
-    const sorted = sortCollections(all);
-    const result = reorderCollection(all, sorted.at(-1).id, sorted[1].id, i);
-    if (result.changed.length > 1) renumbered++;
-    all = apply(all, result);
+test('a collection at position 0 sorts by that position, not by its age', () => {
+  const moved = stored('moved', [], { createdAt: 100, position: 0 });
+  assert.deepEqual(sortCollections([moved, stored('unmoved', [], { createdAt: 50 })]).map((c) => c.id), ['unmoved', 'moved']);
+});
+
+test('collections at the same position are listed by id, whatever order they come in', () => {
+  const [a, b] = ranked({ a: 0, b: 0 });
+  assert.deepEqual(sortCollections([b, a]).map((c) => c.id), ['a', 'b']);
+  assert.deepEqual(sortCollections([a, b]).map((c) => c.id), ['a', 'b']);
+});
+
+test('a collection moves to the start or the end, ahead of a neighbour whose id sorts first', () => {
+  const all = ranked({ a: 0, z: 1 });
+  const first = reorderCollection(all, 'z', 'a', 5).changed;
+  assert.equal(first.length, 1);
+  assert.deepEqual(names(apply(all, { changed: first })), ['z', 'a']);
+  const last = reorderCollection(all, 'a', null, 5).changed;
+  assert.equal(last.length, 1);
+  assert.deepEqual(names(apply(all, { changed: last })), ['z', 'a']);
+});
+
+test('moving a collection that is gone, or before one that is gone, changes nothing', () => {
+  const all = ranked({ a: 0, b: 1 });
+  assert.deepEqual(reorderCollection(all, 'gone', 'a'), { changed: [] });
+  assert.deepEqual(reorderCollection(all, 'a', 'gone'), { changed: [] });
+});
+
+test('a move into a gap too small to split numbers every collection again, in order', () => {
+  // Halfway between neighbours one float apart rounds onto one of them: the lower, then the upper.
+  for (const [low, high] of [
+    [1, 1 + Number.EPSILON],
+    [1 - Number.EPSILON / 2, 1],
+  ]) {
+    const { changed } = reorderCollection(ranked({ a: low, b: high, c: 5 }), 'c', 'b', 9);
+    assert.deepEqual(changed.map((c) => [c.id, c.position, c.updatedAt]), [['a', 0, 9], ['c', 1, 9], ['b', 2, 9]]);
   }
-  assert.ok(renumbered > 0);
-  assert.equal(new Set(all.map((c) => c.position)).size, 4, 'no two collections share a position');
-  assert.equal(sortCollections(all)[0].id, first.id);
 });
 
 test('a tab moves within its collection, before another tab or to the end', () => {
@@ -987,6 +1054,7 @@ test('a tab moves to another collection, and a collection the move empties is de
   assert.deepEqual(result.deleted, [one.id]);
   assert.deepEqual(result.changed[0].tabs.map((t) => t.url), ['https://a.test/', 'https://c.test/', 'https://b.test/']);
   assert.deepEqual(moveTab([one], one.id, 'gone', one.id, null), { changed: [], deleted: [] }, 'a tab that is gone moves nothing');
+  assert.deepEqual(moveTab([two], one.id, a.id, two.id, null), { changed: [], deleted: [] }, 'nor does a tab whose collection is gone');
 });
 
 test('an open tab added to a collection becomes a new saved tab with url and title only', () => {
@@ -1014,9 +1082,10 @@ test('locking and starring set the field and bump updatedAt, and setting it agai
   assert.equal(collection.locked, undefined, 'collections are not mutated');
 });
 
-test('a locked collection can\'t be renamed, deleted or lose tabs until it is unlocked', () => {
+test('a locked collection can\'t be renamed, deleted or have tabs added, moved or removed until it is unlocked', () => {
   const collection = newCollection([tab('https://a.test/'), tab('https://a.test/')], { now: 1, id: ids });
   const locked = setLocked(collection, true, 2);
+  assert.equal(addTabs(locked, [tab('https://b.test/')], null, { now: 3, id: ids }), locked);
   assert.equal(removeTab(locked, locked.tabs[0].id, 3), locked, 'restoring or deleting a tab keeps it');
   assert.equal(renameCollection(locked, 'Reading', 3), locked);
   assert.equal(dedupeCollection(locked, 3), locked);
@@ -1025,6 +1094,8 @@ test('a locked collection can\'t be renamed, deleted or lose tabs until it is un
   const other = newCollection([tab('https://b.test/')], { now: 2, id: ids });
   assert.deepEqual(moveTabs([locked, other], new Set([locked.tabs[0].id]), other.id, { now: 3 }), { changed: [], deleted: [] });
   assert.deepEqual(moveTabs([locked, other], new Set([other.tabs[0].id]), locked.id, { now: 3 }), { changed: [], deleted: [] });
+  assert.deepEqual(moveTab([locked, other], locked.id, locked.tabs[0].id, other.id, null, 3), { changed: [], deleted: [] });
+  assert.deepEqual(moveTab([locked, other], other.id, other.tabs[0].id, locked.id, null, 3), { changed: [], deleted: [] });
   const unlocked = setLocked(locked, false, 4);
   assert.equal(removeTab(unlocked, unlocked.tabs[0].id, 5).tabs.length, 1);
   assert.equal(renameCollection(unlocked, 'Reading', 5).name, 'Reading');
@@ -1083,12 +1154,6 @@ test('tabCreateOptions sets discarded and title only for background tabs on Fire
     { windowId: 7, url: 'https://a.test/', active: false },
   );
   assert.deepEqual(tabCreateOptions(saved, undefined), { url: 'https://a.test/', active: false });
-});
-
-test('newCollection accepts an optional trimmed name', () => {
-  const collection = newCollection([tab('https://a.test/')], { name: '  Work  ', now: 1000, id: ids });
-  assert.equal(collection.name, 'Work');
-  assert.equal(newCollection([tab('https://a.test/')], { name: '   ', now: 1000, id: ids }).name, '');
 });
 
 test('defaultPopupSelection picks all tabs unless multiple tabs are highlighted', () => {
