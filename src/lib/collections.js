@@ -251,7 +251,9 @@ const escapeXml = (text) => text.replace(/[&<>"']/g, (c) => XML_ENTITIES[c]);
 // and sits at -createdAt, so new collections come first. Each collection keeps its own position,
 // rather than one shared list of ids, so a move changes only the collection moved.
 const positionOf = (c) => c.position ?? -c.createdAt;
-const byPosition = (a, b) => positionOf(a) - positionOf(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+// Ids compare by code unit, not by locale, so every device breaks a tie the same way.
+const compareIds = (a, b) => (a > b) - (a < b);
+const byPosition = (a, b) => positionOf(a) - positionOf(b) || compareIds(a.id, b.id);
 
 export function sortCollections(collections) {
   return [...collections].sort(byPosition);
@@ -380,24 +382,19 @@ const LINE_FORMATS = {
   markdown: (t) => `[${escapeMarkdownText(t.title || t.url)}](${escapeMarkdownUrl(t.url)})`,
 };
 
+// Each collection that has tabs, oldest first, as its tabs formatted by `line`.
+const linesByCollection = (collections, line) => byAge(collections).filter((c) => c.tabs.length).map((c) => c.tabs.map(line));
+
 // Plain-text formatting for copying or exporting, oldest collection first, a blank line between
 // collections. Unknown formats fall back to "url | title".
 export function formatText(collections, format = 'url-title') {
   const line = LINE_FORMATS[format] ?? LINE_FORMATS['url-title'];
-  return byAge(collections)
-    .filter((collection) => collection.tabs.length)
-    .map((collection) => collection.tabs.map(line).join('\n') + '\n')
-    .join('\n');
+  return linesByCollection(collections, line).map((lines) => `${lines.join('\n')}\n`).join('\n');
 }
 
 export function formatHtml(collections) {
-  return byAge(collections)
-    .filter((collection) => collection.tabs.length)
-    .map(
-      (collection) =>
-        `<ul>${collection.tabs.map((t) => `<li><a href="${escapeXml(t.url)}">${escapeXml(t.title || t.url)}</a></li>`).join('')}</ul>`,
-    )
-    .join('\n');
+  const item = (t) => `<li><a href="${escapeXml(t.url)}">${escapeXml(t.title || t.url)}</a></li>`;
+  return linesByCollection(collections, item).map((items) => `<ul>${items.join('')}</ul>`).join('\n');
 }
 
 // Clipboard payload for the chosen format: plain text always, plus HTML for rich links.
@@ -413,192 +410,153 @@ export function exportText(collections) {
   return formatText(collections, 'url-title');
 }
 
-const hasControlChar = (text) => {
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-};
+// Imports are where outside text enters the model, so this is the one place it is checked. Only
+// http(s) URLs with no whitespace or control characters, that the browser can parse, come in.
+const isImportableUrl = (url) => /^https?:\/\/\S*$/i.test(url) && ![...url].some((c) => c < ' ' || c === '\x7f') && URL.canParse(url);
 
-// Only http(s) URLs with a host and no whitespace or control characters are imported.
-function isImportableUrl(text) {
-  if (typeof text !== 'string' || /\s/.test(text) || hasControlChar(text) || !/^https?:\/\//i.test(text)) {
-    return false;
-  }
-  try {
-    const { protocol, hostname } = new URL(text);
-    return (protocol === 'http:' || protocol === 'https:') && Boolean(hostname);
-  } catch {
-    return false;
-  }
+// A "url | title" line; with no title, the URL is the title.
+function readLine(line) {
+  const bar = line.search(/\s\|/);
+  const url = bar === -1 ? line : line.slice(0, bar).trim();
+  const title = bar === -1 ? '' : line.slice(bar + 2).trim();
+  return { url, title: title || url };
 }
 
+// Plain text: a "url | title" line per tab, a blank line between collections. Lines without an
+// importable URL, such as headings and notes, are left out.
 export function importText(text, { now = Date.now(), id = randomId } = {}) {
-  if (typeof text !== 'string') return [];
-  const blocks = text.split(/\r?\n\s*\r?\n/).map((block) =>
-    block
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const bar = line.search(/\s\|/);
-        const url = bar === -1 ? line : line.slice(0, bar).trim();
-        const title = bar === -1 ? '' : line.slice(bar + 2).trim();
-        return { url, title: title || url };
-      })
-      .filter((tab) => isImportableUrl(tab.url)),
-  );
-  return blocks.filter((tabs) => tabs.length).map((tabs, i) => newCollection(tabs, { now: now + i, id }));
+  return text
+    .split(/\r?\n\s*\r?\n/)
+    .map((block) => block.split(/\r?\n/).map((line) => readLine(line.trim())).filter((tab) => isImportableUrl(tab.url)))
+    .filter((tabs) => tabs.length)
+    .map((tabs, i) => newCollection(tabs, { now: now + i, id }));
 }
 
 export const BACKUP_VERSION = 1;
 
-const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-const finiteNumber = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
-
-// Lossless JSON backup of folders and collections, preserving names, hierarchy, timestamps,
-// manual order, and starred/locked flags.
-export function exportJson({ collections = [], folders = [] } = {}) {
-  const orderedFolders = [...folders]
-    .sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .map((f) => ({
-      id: f.id,
-      name: f.name,
-      parentId: f.parentId ?? null,
-      createdAt: f.createdAt,
-      updatedAt: f.updatedAt ?? f.createdAt,
-    }));
-  const orderedCollections = sortCollections(collections)
-    .filter((c) => c.tabs?.length)
-    .map((c) => {
-      const record = {
-        id: c.id,
-        name: c.name ?? '',
-        createdAt: c.createdAt,
-        updatedAt: c.updatedAt ?? c.createdAt,
-      };
-      if (c.folderId != null) record.folderId = c.folderId;
-      if (Number.isFinite(c.position)) record.position = c.position;
-      if (c.starred) record.starred = true;
-      if (c.locked) record.locked = true;
-      record.tabs = c.tabs.map((t) => ({ id: t.id, url: t.url, title: t.title ?? '' }));
-      return record;
-    });
-  return `${JSON.stringify({ v: BACKUP_VERSION, folders: orderedFolders, collections: orderedCollections }, null, 2)}\n`;
+// Lossless JSON backup: folders oldest first, then collections in sidebar order (leaving out empty
+// ones), with names, hierarchy, timestamps, manual order and starred and locked flags.
+export function exportJson({ collections, folders }) {
+  const backup = {
+    v: BACKUP_VERSION,
+    folders: [...folders].sort((a, b) => a.createdAt - b.createdAt || compareIds(a.id, b.id)).map(backupFolder),
+    collections: sortCollections(collections).filter((c) => c.tabs.length).map(backupCollection),
+  };
+  return `${JSON.stringify(backup, null, 2)}\n`;
 }
 
-// Parses a JSON backup, validating every record and URL and remapping all IDs so importing never
-// overwrites existing records or creates duplicate IDs.
-export function importJson(text, { now = Date.now(), id = randomId } = {}) {
-  if (typeof text !== 'string') throw new Error('Invalid JSON backup.');
-  let parsed;
+const backupFolder = ({ id, name, parentId, createdAt, updatedAt }) => ({ id, name, parentId, createdAt, updatedAt });
+
+// Optional fields that aren't set stay undefined, which JSON leaves out.
+const backupCollection = (c) => ({
+  id: c.id,
+  name: c.name,
+  createdAt: c.createdAt,
+  updatedAt: c.updatedAt,
+  folderId: c.folderId || undefined,
+  position: c.position,
+  starred: c.starred || undefined,
+  locked: c.locked || undefined,
+  tabs: c.tabs.map(({ id, url, title }) => ({ id, url, title })),
+});
+
+const finiteOr = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+const textOf = (value) => (typeof value === 'string' ? value : '');
+
+// The parsed JSON, or undefined when the text isn't JSON.
+function parseJson(text) {
   try {
-    parsed = JSON.parse(text.trim());
+    return JSON.parse(text.trim());
   } catch {
-    throw new Error('Invalid JSON backup.');
+    return undefined;
   }
-  if (!isPlainObject(parsed)) throw new Error('Unsupported backup format.');
-  if (typeof parsed.v === 'number' && parsed.v > BACKUP_VERSION) {
+}
+
+// Parses a JSON backup. Records missing what they need and URLs TabStore wouldn't import are left
+// out, and every record gets a new id, so importing never overwrites what is saved.
+export function importJson(text, { now = Date.now(), id = randomId } = {}) {
+  const backup = parseJson(text);
+  if (backup === undefined) throw new Error('Invalid JSON backup.');
+  return readBackup(backup, { now, id });
+}
+
+function readBackup(backup, { now, id }) {
+  if (typeof backup?.v === 'number' && backup.v > BACKUP_VERSION) {
     throw new Error('This backup was created by a newer version of TabStore.');
   }
-  if (parsed.v !== BACKUP_VERSION) throw new Error('Unsupported backup format.');
-  if (!Array.isArray(parsed.collections)) throw new Error('Invalid backup format.');
-  if (parsed.folders !== undefined && !Array.isArray(parsed.folders)) throw new Error('Invalid backup format.');
-
-  const validFolders = [];
-  const seenFolderIds = new Set();
-  for (const raw of parsed.folders ?? []) {
-    if (!isPlainObject(raw)) continue;
-    if (typeof raw.id !== 'string' || !raw.id.trim() || seenFolderIds.has(raw.id)) continue;
-    const name = typeof raw.name === 'string' ? raw.name.trim() : '';
-    if (!name) continue;
-    seenFolderIds.add(raw.id);
-    const createdAt = finiteNumber(raw.createdAt) ?? now;
-    const updatedAt = finiteNumber(raw.updatedAt) ?? createdAt;
-    const parentId = typeof raw.parentId === 'string' && raw.parentId ? raw.parentId : null;
-    validFolders.push({ id: raw.id, name, parentId, createdAt, updatedAt });
-  }
-
-  // Resolve missing parents and break cycles before remapping IDs.
-  const parents = effectiveParents(validFolders);
-  const folderIds = new Map(validFolders.map((f) => [f.id, id()]));
-  const folders = validFolders.map((f) => {
-    const parent = parents.get(f.id);
-    return {
-      id: folderIds.get(f.id),
-      name: f.name,
-      parentId: parent ? folderIds.get(parent) : null,
-      createdAt: f.createdAt,
-      updatedAt: f.updatedAt,
-    };
-  });
-
-  const collections = [];
-  for (const raw of parsed.collections) {
-    if (!isPlainObject(raw) || !Array.isArray(raw.tabs)) continue;
-    const validTabs = [];
-    for (const tab of raw.tabs) {
-      if (!isPlainObject(tab) || typeof tab.url !== 'string') continue;
-      const url = tab.url.trim();
-      if (!isImportableUrl(url)) continue;
-      validTabs.push({ url, title: typeof tab.title === 'string' ? tab.title : '' });
-    }
-    if (!validTabs.length) continue;
-    const createdAt = finiteNumber(raw.createdAt) ?? now + collections.length;
-    const updatedAt = finiteNumber(raw.updatedAt) ?? createdAt;
-    const collection = {
-      id: id(),
-      name: typeof raw.name === 'string' ? raw.name.trim() : '',
-      createdAt,
-      updatedAt,
-      tabs: validTabs.map((t) => ({ id: id(), url: t.url, title: t.title })),
-    };
-    if (typeof raw.folderId === 'string' && folderIds.has(raw.folderId)) {
-      collection.folderId = folderIds.get(raw.folderId);
-    }
-    const position = finiteNumber(raw.position);
-    if (position !== null) collection.position = position;
-    if (raw.starred === true) collection.starred = true;
-    if (raw.locked === true) collection.locked = true;
-    collections.push(collection);
-  }
-
-  return { folders, collections };
+  if (backup?.v !== BACKUP_VERSION) throw new Error('Unsupported backup format.');
+  const { folders = [], collections } = backup;
+  if (!Array.isArray(folders) || !Array.isArray(collections)) throw new Error('Invalid backup format.');
+  const valid = readFolders(folders, now);
+  // A parent that is missing or part of a loop becomes the top level before ids change.
+  const parents = effectiveParents(valid);
+  const newIds = new Map(valid.map((f) => [f.id, id()]));
+  return {
+    folders: valid.map((f) => ({ ...f, id: newIds.get(f.id), parentId: parents.get(f.id) && newIds.get(parents.get(f.id)) })),
+    collections: readCollections(collections, newIds, { now, id }),
+  };
 }
 
-// Parses either a JSON backup or plain-text links. When format is 'auto', JSON objects are parsed
-// as backups (falling back to plain text only if JSON parsing fails and valid links are present).
-export function parseImport(text, { format = 'auto', now = Date.now(), id = randomId } = {}) {
-  if (format === 'json') return importJson(text, { now, id });
-  if (format === 'text') return { folders: [], collections: importText(text, { now, id }) };
-  if (typeof text !== 'string') return { folders: [], collections: [] };
-  const trimmed = text.trim();
-  if (trimmed.startsWith('{')) {
-    let isJson = false;
-    try {
-      JSON.parse(trimmed);
-      isJson = true;
-    } catch {
-      // Malformed JSON, or plain text whose first line starts with "{".
-    }
-    if (isJson) return importJson(trimmed, { now, id });
-    const collections = importText(text, { now, id });
-    if (collections.length) return { folders: [], collections };
-    throw new Error('Invalid JSON backup.');
+// The folders that have an id and a name, the first of each id.
+function readFolders(raw, now) {
+  const folders = new Map();
+  for (const folder of raw) {
+    const name = textOf(folder?.name).trim();
+    if (!textOf(folder?.id).trim() || !name || folders.has(folder.id)) continue;
+    const createdAt = finiteOr(folder.createdAt, now);
+    folders.set(folder.id, { id: folder.id, name, parentId: folder.parentId, createdAt, updatedAt: finiteOr(folder.updatedAt, createdAt) });
   }
-  return { folders: [], collections: importText(text, { now, id }) };
+  return [...folders.values()];
+}
+
+// The collections that have an importable tab. One with no creation time sorts as imported now,
+// in the order of the backup.
+function readCollections(raw, newIds, { now, id }) {
+  const collections = [];
+  for (const collection of raw) {
+    const tabs = Array.isArray(collection?.tabs) ? collection.tabs.flatMap(readTab) : [];
+    if (tabs.length) collections.push(readCollection(collection, tabs, { now: now + collections.length, newIds, id }));
+  }
+  return collections;
+}
+
+function readCollection(raw, tabs, { now, newIds, id }) {
+  const createdAt = finiteOr(raw.createdAt, now);
+  return {
+    ...newCollection(tabs, { name: textOf(raw.name), now: createdAt, id }),
+    updatedAt: finiteOr(raw.updatedAt, createdAt),
+    ...(newIds.has(raw.folderId) && { folderId: newIds.get(raw.folderId) }),
+    ...(Number.isFinite(raw.position) && { position: raw.position }),
+    ...(raw.starred === true && { starred: true }),
+    ...(raw.locked === true && { locked: true }),
+  };
+}
+
+// A backup tab with an importable URL, as [{ url, title }], or [] without one.
+function readTab(tab) {
+  const url = textOf(tab?.url).trim();
+  return isImportableUrl(url) ? [{ url, title: textOf(tab.title) }] : [];
+}
+
+// Parses either a JSON backup or plain-text links. In 'auto', text that starts "{" is a backup,
+// unless it isn't JSON and has links in it.
+export function parseImport(text, { format = 'auto', now = Date.now(), id = randomId } = {}) {
+  const options = { now, id };
+  if (format === 'json') return importJson(text, options);
+  const braced = format === 'auto' && text.trim().startsWith('{');
+  const backup = braced ? parseJson(text) : undefined;
+  if (backup !== undefined) return readBackup(backup, options);
+  const collections = importText(text, options);
+  if (braced && !collections.length) throw new Error('Invalid JSON backup.');
+  return { folders: [], collections };
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export function formatImportSummary({ tabs = 0, collections = 0, folders = 0 } = {}) {
-  if (collections > 0 && folders > 0) {
-    return `Imported ${plural(tabs, 'tab')} in ${plural(collections, 'collection')} and ${plural(folders, 'folder')}.`;
-  }
-  if (collections > 0) return `Imported ${plural(tabs, 'tab')} in ${plural(collections, 'collection')}.`;
-  if (folders > 0) return `Imported ${plural(folders, 'folder')}.`;
-  return '';
+export function formatImportSummary({ tabs, collections, folders }) {
+  const parts = [collections && `${plural(tabs, 'tab')} in ${plural(collections, 'collection')}`, folders && plural(folders, 'folder')];
+  const imported = parts.filter(Boolean).join(' and ');
+  return imported ? `Imported ${imported}.` : '';
 }
 
 // Selecting saved tabs on the TabStore page. A selection is { selected: Set of tab ids, anchor },

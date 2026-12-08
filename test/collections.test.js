@@ -455,7 +455,6 @@ test('importText validates http(s) URLs, skips headings and unsafe schemes, and 
     'dropped blocks do not leave timestamp gaps',
   );
   assert.deepEqual(importText('Just notes\n\njavascript:alert(1)\n'), []);
-  assert.deepEqual(importText(null), []);
 });
 
 test('exportJson and importJson round-trip folders, hierarchy, metadata and manual order with remapped IDs', () => {
@@ -560,7 +559,6 @@ test('exportJson and importJson round-trip folders, hierarchy, metadata and manu
 });
 
 test('importJson strictly validates schema, rejects unsupported versions, sanitises records and breaks cycles', () => {
-  assert.throws(() => importJson(null), /Invalid JSON backup/);
   assert.throws(() => importJson('{not json'), /Invalid JSON backup/);
   assert.throws(() => importJson('[]'), /Unsupported backup format/);
   assert.throws(() => importJson('null'), /Unsupported backup format/);
@@ -586,6 +584,7 @@ test('importJson strictly validates schema, rejects unsupported versions, saniti
       { id: 'loop-b', name: 'Loop B', parentId: 'loop-a', createdAt: 4 },
     ],
     collections: [
+      null,
       'not an object',
       { id: 'empty', name: 'Empty', tabs: [{ url: 'javascript:alert(1)', title: 'Bad' }] },
       {
