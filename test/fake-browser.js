@@ -18,7 +18,7 @@ const event = () => {
 
 function storageArea(name, onChanged) {
   const data = {};
-  const emit = (changes) => Object.keys(changes).length && setTimeout(() => onChanged.emit(changes, name));
+  const emit = (changes) => Object.keys(changes).length && setImmediate(() => onChanged.emit(changes, name));
   return {
     data,
     async get(keys) {
