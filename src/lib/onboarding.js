@@ -6,32 +6,39 @@ import { endpointOrigin } from './s3.js';
 
 export const STEPS = ['preferences', 'sync', 'done'];
 
+// The first preset is the default. `domains` are the hostnames (and their subdomains) of the
+// provider's endpoints.
 export const S3_PROVIDERS = [
   {
     id: 'r2',
     name: 'Cloudflare R2',
     region: 'auto',
     endpointPlaceholder: 'https://<account-id>.r2.cloudflarestorage.com',
+    domains: ['r2.cloudflarestorage.com'],
   },
   {
     id: 'aws',
     name: 'AWS S3',
     region: 'us-east-1',
     endpointPlaceholder: 'https://s3.us-east-1.amazonaws.com',
+    domains: ['amazonaws.com', 'amazonaws.com.cn'],
   },
   {
     id: 'b2',
     name: 'Backblaze B2',
     region: 'us-west-004',
     endpointPlaceholder: 'https://s3.us-west-004.backblazeb2.com',
+    domains: ['backblazeb2.com'],
   },
   {
     id: 'custom',
     name: 'MinIO / Other',
     region: 'us-east-1',
     endpointPlaceholder: 'https://minio.example.com',
+    domains: [],
   },
 ];
+const CUSTOM = S3_PROVIDERS.at(-1);
 
 export function stepIndex(step) {
   const index = STEPS.indexOf(step);
@@ -46,58 +53,36 @@ export function prevStep(step) {
   return STEPS[Math.max(stepIndex(step) - 1, 0)];
 }
 
-export function providerById(id) {
-  return S3_PROVIDERS.find((p) => p.id === id) ?? S3_PROVIDERS[0];
-}
-
-const PROVIDER_DOMAINS = [
-  ['r2', 'r2.cloudflarestorage.com'],
-  ['aws', 'amazonaws.com'],
-  ['aws', 'amazonaws.com.cn'],
-  ['b2', 'backblazeb2.com'],
-];
-
 // Guesses which provider preset matches an existing endpoint URL, so reopening onboarding
 // highlights the right card. Matches on the hostname, so a domain in the path or query, or
 // as a prefix of another host, does not count.
 export function detectProvider(endpoint) {
-  const value = (endpoint ?? '').trim();
-  if (!value) return 'r2';
+  const value = endpoint.trim();
+  if (!value) return S3_PROVIDERS[0];
   let hostname;
   try {
     hostname = new URL(endpointOrigin(value)).hostname;
   } catch {
-    return 'custom';
+    return CUSTOM;
   }
-  const match = PROVIDER_DOMAINS.find(
-    ([, domain]) => hostname === domain || hostname.endsWith(`.${domain}`),
-  );
-  return match ? match[0] : 'custom';
+  const serves = (domain) => hostname === domain || hostname.endsWith(`.${domain}`);
+  return S3_PROVIDERS.find((provider) => provider.domains.some(serves)) || CUSTOM;
 }
 
-// Short summary lines for the final step of onboarding.
-export function summariseSetup({
-  keepAfterRestore = false,
-  importedTabs = 0,
-  importedCollections = 0,
-  importedFolders = 0,
-  syncEnabled = false,
-  syncBucket = '',
-  syncEncrypted = false,
-} = {}) {
-  const items = [
+// The region after switching from one provider preset to another: the new preset's, unless
+// someone typed their own.
+export function switchRegion(region, from, to) {
+  const typed = region.trim();
+  return !typed || typed === from.region ? to.region : region;
+}
+
+// Short summary lines for the final step of onboarding. `imports` are the counts of each import
+// (readImport); `sync` is null while sync is off.
+export function summariseSetup({ keepAfterRestore, imports, sync }) {
+  const total = (key) => imports.reduce((sum, counts) => sum + counts[key], 0);
+  return [
     `Keep collections after restoring: ${keepAfterRestore ? 'on' : 'off'}`,
-  ];
-  const importSummary = formatImportSummary({
-    tabs: importedTabs,
-    collections: importedCollections,
-    folders: importedFolders,
-  });
-  if (importSummary) items.push(importSummary);
-  items.push(
-    syncEnabled && syncBucket.trim()
-      ? `Sync: on (${syncBucket.trim()}${syncEncrypted ? ', encrypted' : ''})`
-      : 'Sync: off',
-  );
-  return items;
+    formatImportSummary({ tabs: total('tabs'), collections: total('collections'), folders: total('folders') }),
+    sync ? `Sync: on (${sync.bucket}${sync.encrypted ? ', encrypted' : ''})` : 'Sync: off',
+  ].filter(Boolean);
 }
