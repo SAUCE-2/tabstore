@@ -64,7 +64,7 @@ export async function openPage(windowId, options) {
   const existing = (await windowTabs(windowId)).find((t) => t.url.startsWith(pageUrl()));
   const page = existing || (await createPage(windowId, url));
   await api.tabs.update(page.id, existing && url !== pageUrl() ? { active: true, url } : { active: true });
-  if (api.windows) await api.windows.update(windowId, { focused: true });
+  if (api.windows && windowId != null) await api.windows.update(windowId, { focused: true });
   return page;
 }
 

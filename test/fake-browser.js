@@ -48,8 +48,11 @@ const REFUSES = /^javascript:/;
 const FIREFOX_REFUSES = /^(about:(?!blank$)|chrome:|file:|data:|javascript:)/;
 
 // Browsers validate options against a schema, where a windowId must be a number if present.
-function checkWindowId(options) {
-  if ('windowId' in options && typeof options.windowId !== 'number') throw new TypeError(`Invalid windowId: ${options.windowId}`);
+// Firefox for Android has no windows API and rejects windowId filters.
+function checkWindowId(options, android) {
+  if (!('windowId' in options)) return;
+  if (android) throw new Error('unexpected windowId on Firefox for Android');
+  if (typeof options.windowId !== 'number') throw new TypeError(`Invalid windowId: ${options.windowId}`);
 }
 
 export function fakeBrowser({ firefox = false, android = false } = {}) {
@@ -107,7 +110,7 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
     tabs: {
       ...tabsChanged,
       async query(filter) {
-        checkWindowId(filter);
+        checkWindowId(filter, android);
         const { windowId, active, lastFocusedWindow } = filter;
         return windows
           .filter((w) => (windowId === undefined || w.id === windowId) && (!lastFocusedWindow || w === focused))
@@ -117,7 +120,7 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
         return view(...find(tabId));
       },
       async create(options) {
-        checkWindowId(options);
+        checkWindowId(options, android);
         const { windowId, ...fields } = options;
         const { url } = fields;
         if (!firefox && ('discarded' in options || 'title' in options)) throw new TypeError('Unexpected property: discarded');

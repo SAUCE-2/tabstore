@@ -78,7 +78,7 @@ test('background startup and tab actions work on Firefox for Android without con
       { url: 'https://example.com/a', title: 'Alpha', active: true },
       { url: 'https://example.com/b', title: 'Beta' },
     ]);
-    const tabs = () => browser.allTabs().map((t) => [t.url, t.pinned]);
+    const tabs = () => browser.allTabs().map((t) => [t.url, t.pinned, t.active]);
 
     await import(root + 'src/background.js');
     await Promise.all(browser.runtime.onInstalled.emit({ reason: 'install' }));
@@ -107,14 +107,14 @@ test('background startup and tab actions work on Firefox for Android without con
   assert.equal(result.winId, undefined);
   assert.equal(result.privateHint, false);
   assert.deepEqual(result.afterSave, [
-    [`${ext}onboarding.html`, false],
-    [`${ext}tabstore.html#${result.savedId}`, false],
+    [`${ext}onboarding.html`, false, false],
+    [`${ext}tabstore.html#${result.savedId}`, false, true],
   ]);
   assert.equal(result.restoredPrivate, null);
   assert.deepEqual(result.afterRestore, [
     ...result.afterSave,
-    ['https://example.com/a', false],
-    ['https://example.com/b', false],
+    ['https://example.com/a', false, false],
+    ['https://example.com/b', false, false],
   ]);
 });
 

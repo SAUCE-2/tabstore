@@ -66,6 +66,8 @@ test('an open TabStore tab is reused, focused, and reloaded only for a search or
   await actions.openPage(windowId, { collectionId: 'c1' });
   assert.equal(tabsIn(windowId)[0].url, `${PAGE}#c1`);
   assert.equal(browser.allTabs().length, 3);
+
+  assert.equal((await actions.openPage()).id, page, 'omitting windowId still opens or focuses TabStore');
 });
 
 test('with skip duplicates on, saved and repeated URLs close without being saved again', async () => {

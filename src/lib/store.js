@@ -67,11 +67,9 @@ export async function getCollection(id) {
 
 export const putCollections = (collections) => putEntries(collections.map(collectionEntry));
 
-export const deleteCollections = (ids) => updateTree(() => ({ deleted: ids }));
+export const deleteCollections = (ids) => writeTree(() => ({ deleted: ids }));
 
 // Writes the patch `read` returns under TREE_LOCK, then drops favicons no saved tab uses any more.
-// ponytail: prunes after every write, a full storage read on Firefox once icons are cached; track
-// whether the patch removed tabs if that ever shows up in a profile.
 async function writeTree(read) {
   await navigator.locks.request(TREE_LOCK, async () => {
     const { changed = [], deleted = [], changedFolders = [], deletedFolders = [] } = await read();
