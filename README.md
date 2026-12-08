@@ -17,6 +17,7 @@ npm run dev             # watches src/ and rebuilds dist/extension/
 npm run start:firefox   # or start:chrome: builds and launches a temporary profile with the extension loaded
 npm run lint            # ESLint + Vite build + web-ext lint
 npm test                # unit tests (node:test)
+npm run coverage        # unit tests with Node's coverage, written to coverage/lcov.info
 npm run test:browser    # builds and runs the real extension in a real browser, through Puppeteer
 npm run check           # all three above: run before you open a PR
 npm run build           # dist/tabstore-<version>.zip, the same zip for both stores
