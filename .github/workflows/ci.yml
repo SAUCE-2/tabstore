@@ -41,14 +41,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: chrome
-            install: chrome # the build this Puppeteer version is pinned to
-          - name: firefox-140
-            install: firefox@esr_140.0esr
-          - name: firefox-stable
-            install: firefox@stable
-    name: browser (${{ matrix.name }})
+        rep: [1, 2, 3, 4, 5, 6, 7, 8]
+        name: [firefox-140]
+        install: ['firefox@esr_140.0esr']
+    name: browser (${{ matrix.name }} ${{ matrix.rep }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

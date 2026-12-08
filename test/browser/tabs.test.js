@@ -126,7 +126,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     assert.deepEqual(tabs.map((x) => [x.page, x.pinned, x.active]), [[true, true, true], [false, false, false]]);
   });
 
-  test('"Save tabs from all windows" saves each window into its own collection', async (t) => {
+  for (const n of Array.from({ length: 8 }, (_, i) => i)) test('"Save tabs from all windows" saves each window into its own collection #' + n, async (t) => {
     const { control, site } = await setup(t);
     const one = await newWindow(control, [site.url('a')]);
     const two = await newWindow(control, [site.url('b'), site.url('c')]);
@@ -162,7 +162,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     assert.ok((await openUrls()).includes('about:robots'), 'the about:robots tab stays open');
   });
 
-  test('"Save tabs from all windows" respects skipDuplicates across existing collections and windows', async (t) => {
+  for (const n of Array.from({ length: 8 }, (_, i) => i)) test('"Save tabs from all windows" respects skipDuplicates across existing collections and windows #' + n, async (t) => {
     const { control, site } = await setup(t);
     await save(control, await newWindow(control, [site.url('a')]));
     await inExtension(control, ({ store }) => store.updateSettings(() => ({ skipDuplicates: true })));

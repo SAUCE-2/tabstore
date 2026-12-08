@@ -86,7 +86,18 @@ export async function openTabStore(browser, pageUrl) {
 // A new tab can report about:blank as "complete" before it starts loading, so this waits for each
 // tab to reach its own URL. Under load, Firefox sometimes never loads a background tab of a new
 // window and leaves it on about:blank, so a tab still blank every 5 seconds is sent to its page again.
-export function newWindow(page, urls, pinned = []) {
+export async function newWindow(page, urls, pinned = []) {
+  const started = Date.now();
+  const id = await realNewWindow(page, urls, pinned);
+  const retried = await page.evaluate('JSON.stringify(globalThis.diagRetries ?? null)');
+  if (retried !== 'null') {
+    console.log(`DIAG retried in ${Date.now() - started}ms: ${retried}`);
+    await page.evaluate('globalThis.diagRetries = null');
+  }
+  return id;
+}
+
+function realNewWindow(page, urls, pinned) {
   return inExtension(
     page,
     async ({ api }, { urls, pinned }) => {
@@ -99,7 +110,7 @@ export function newWindow(page, urls, pinned = []) {
           return id;
         }
         if (i % 100 === 0 && tabs.length === urls.length) {
-          for (const [j, t] of tabs.entries()) if (t.url === 'about:blank') await api.tabs.update(t.id, { url: urls[j] });
+          for (const [j, t] of tabs.entries()) if (t.url === 'about:blank') { globalThis.diagRetries = [...(globalThis.diagRetries ?? []), [i, urls[j], t.status]]; await api.tabs.update(t.id, { url: urls[j] }); }
         }
         await new Promise((r) => setTimeout(r, 50));
       }
