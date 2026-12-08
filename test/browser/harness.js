@@ -102,7 +102,7 @@ export function newWindow(page, urls, pinned = []) {
           return id;
         }
         if (performance.now() >= retryAt && tabs.length === urls.length) {
-          retryAt += 5000;
+          retryAt = performance.now() + 5000;
           for (const [j, t] of tabs.entries()) if (t.url === 'about:blank') await api.tabs.update(t.id, { url: urls[j] });
         }
         await new Promise((r) => setTimeout(r, 50));
