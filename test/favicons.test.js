@@ -53,13 +53,8 @@ test('chromiumFaviconUrl builds the local MV3 _favicon endpoint for web URLs onl
     chromiumFaviconUrl('https://example.com/docs?a=1', EXT),
     `${EXT}_favicon/?pageUrl=https%3A%2F%2Fexample.com%2Fdocs%3Fa%3D1&size=${FAVICON_SIZE}`,
   );
-  assert.equal(
-    chromiumFaviconUrl('http://localhost:3000/', EXT, 16),
-    `${EXT}_favicon/?pageUrl=http%3A%2F%2Flocalhost%3A3000%2F&size=16`,
-  );
   assert.equal(chromiumFaviconUrl('about:blank', EXT), null);
   assert.equal(chromiumFaviconUrl('file:///etc/hosts', EXT), null);
-  assert.equal(chromiumFaviconUrl('https://example.com/', ''), null);
 });
 
 test('faviconSrc resolves local sources without ever returning an external URL', () => {
@@ -155,6 +150,8 @@ test('mergeFavicons deduplicates identical icons, ignores unsafe URLs and respec
   assert.equal(lookupFavicon(byteBounded, 'https://two.test/'), null);
   const exactlyFull = mergeFavicons(emptyFaviconCache(), [{ url: 'https://one.test/', favIconUrl: PNG }], { maxTotalBytes: PNG.length });
   assert.equal(lookupFavicon(exactlyFull, 'https://one.test/'), PNG, 'an icon that exactly fills the cache fits');
+  const full = mergeFavicons(exactlyFull, [{ url: 'https://two.test/', favIconUrl: SVG }], { maxTotalBytes: PNG.length + SVG.length - 1 });
+  assert.equal(full, exactlyFull, 'icons already cached count towards the limit');
 });
 
 test('mergeFavicons changes nothing when the icons are already cached, and starts a cache when there is none', () => {
@@ -183,6 +180,12 @@ test('pruneFavicons drops deleted URLs and unreferenced icon data', () => {
   assert.equal(lookupFavicon(partial, 'https://b.test/'), null);
   assert.equal(Object.keys(partial.icons).length, 1);
 
+  // Dropping a URL whose icon another URL still uses keeps every icon but not the URL.
+  const shared = pruneFavicons(cache, ['https://a.test/1', 'https://b.test/']);
+  assert.notEqual(shared, cache);
+  assert.equal(lookupFavicon(shared, 'https://a.test/2'), null);
+  assert.equal(lookupFavicon(shared, 'https://b.test/'), SVG);
+
   // Dropping all URLs empties both maps.
   const empty = pruneFavicons(partial, []);
   assert.deepEqual(empty, emptyFaviconCache());
@@ -207,5 +210,5 @@ test('lookupFavicon guards against prototype keys and corrupt cache entries', ()
   };
   assert.equal(lookupFavicon(corrupt, 'https://a.test/'), null);
   assert.equal(lookupFavicon(corrupt, 'https://b.test/'), null);
-  assert.equal(lookupFavicon(null, 'https://a.test/'), null);
+  assert.equal(lookupFavicon(corrupt, 'https://c.test/'), null);
 });

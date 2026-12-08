@@ -16,10 +16,9 @@ export const MAX_CACHED_ICONS = 500;
 export const MAX_CACHE_BYTES = 2 * 1024 * 1024;
 
 const SAFE_DATA_IMAGE =
-  /^data:image\/(?:png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon|svg\+xml)(?:;charset=[a-z0-9._-]+)?(?:;base64)?,/i;
+  /^data:image\/(?:png|jpeg|gif|webp|x-icon|vnd\.microsoft\.icon|svg\+xml)(?:;charset=[a-z0-9._-]+)?(?:;base64)?,./is;
 
 export function isWebUrl(url) {
-  if (typeof url !== 'string') return false;
   try {
     const { protocol } = new URL(url);
     return protocol === 'http:' || protocol === 'https:';
@@ -31,138 +30,77 @@ export function isWebUrl(url) {
 // Accepts only small, safe data:image/... URIs with non-empty payloads. Rejects http(s), file,
 // chrome, moz-extension, javascript, non-image data URIs and oversized icons.
 export function isSafeDataFavicon(url, maxBytes = MAX_FAVICON_BYTES) {
-  if (typeof url !== 'string' || !url.length || url.length > maxBytes) return false;
-  const match = SAFE_DATA_IMAGE.exec(url);
-  return Boolean(match && url.length > match[0].length);
+  return typeof url === 'string' && url.length <= maxBytes && SAFE_DATA_IMAGE.test(url);
 }
 
 // Chromium's local-only MV3 favicon endpoint for a web page, or null for non-web URLs.
-export function chromiumFaviconUrl(pageUrl, extensionUrl, size = FAVICON_SIZE) {
-  if (!extensionUrl || !isWebUrl(pageUrl)) return null;
-  try {
-    const url = new URL('_favicon/', extensionUrl);
-    url.searchParams.set('pageUrl', pageUrl);
-    url.searchParams.set('size', String(size));
-    return url.href;
-  } catch {
-    return null;
-  }
+export function chromiumFaviconUrl(pageUrl, extensionUrl) {
+  if (!isWebUrl(pageUrl)) return null;
+  const url = new URL('_favicon/', extensionUrl);
+  url.searchParams.set('pageUrl', pageUrl);
+  url.searchParams.set('size', FAVICON_SIZE);
+  return url.href;
 }
 
+// The cache stores each icon once, however many pages share it: byUrl maps a page URL to an icon
+// id, and icons maps the id to the icon's data URI.
 export const emptyFaviconCache = () => ({ byUrl: {}, icons: {} });
 
-function normaliseCache(cache) {
-  const byUrl = cache && typeof cache.byUrl === 'object' && cache.byUrl ? cache.byUrl : {};
-  const icons = cache && typeof cache.icons === 'object' && cache.icons ? cache.icons : {};
-  return { byUrl, icons };
-}
-
 export function lookupFavicon(cache, url) {
-  if (!cache || typeof url !== 'string') return null;
-  const id = Object.hasOwn(cache.byUrl ?? {}, url) ? cache.byUrl[url] : null;
-  const data = id && Object.hasOwn(cache.icons ?? {}, id) ? cache.icons[id] : null;
+  const data = Object.hasOwn(cache.byUrl, url) ? cache.icons[cache.byUrl[url]] : null;
   return isSafeDataFavicon(data) ? data : null;
 }
 
 // Resolves a privacy-safe <img src> for a tab, or null to show the inline SVG fallback.
 // Never returns an http(s) or external URL.
-export function faviconSrc(
-  url,
-  { isFirefox = false, extensionUrl = '', liveFavIconUrl = '', cache = null, size = FAVICON_SIZE } = {},
-) {
+export function faviconSrc(url, { isFirefox, extensionUrl, liveFavIconUrl, cache = emptyFaviconCache() } = {}) {
   if (isSafeDataFavicon(liveFavIconUrl)) return liveFavIconUrl;
-  if (!isFirefox) return chromiumFaviconUrl(url, extensionUrl, size);
-  return lookupFavicon(cache, url);
+  return isFirefox ? lookupFavicon(cache, url) : chromiumFaviconUrl(url, extensionUrl);
 }
 
-// Fast deterministic content id for deduplicating identical icon data URIs in the local cache.
-function iconIdFor(data, icons) {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < data.length; i++) {
-    const code = data.charCodeAt(i);
-    h1 = Math.imul(h1 ^ code, 0x01000193);
-    h2 = Math.imul(h2 ^ code, 0x85ebca6b);
-  }
-  const base = `i${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
-  let id = base;
-  for (let n = 1; Object.hasOwn(icons, id) && icons[id] !== data; n++) id = `${base}-${n}`;
-  return id;
+// The cache as a Map of page URL to icon, without missing or unsafe icons.
+const iconsByUrl = (cache) =>
+  new Map(Object.keys(cache.byUrl).map((url) => [url, lookupFavicon(cache, url)]).filter(([, data]) => data));
+
+function toCache(icons) {
+  const ids = new Map([...new Set(icons.values())].map((data, i) => [data, `i${i}`]));
+  return {
+    byUrl: Object.fromEntries([...icons].map(([url, data]) => [url, ids.get(data)])),
+    icons: Object.fromEntries([...ids].map(([data, id]) => [id, data])),
+  };
 }
 
-// Merges safe data:image/... favicons from saved tabs into the local cache, deduplicating
-// identical icons and enforcing per-icon and total cache bounds. Returns the same cache object
-// when nothing changes.
+// Adds the safe data:image/... favicons of saved tabs to the cache, within the per-icon and whole
+// cache limits. Returns the same cache object when nothing changes.
 export function mergeFavicons(
-  cache,
+  cache = emptyFaviconCache(),
   tabs,
   { maxIconBytes = MAX_FAVICON_BYTES, maxIcons = MAX_CACHED_ICONS, maxTotalBytes = MAX_CACHE_BYTES } = {},
 ) {
-  const current = normaliseCache(cache);
-  const byUrl = { ...current.byUrl };
-  const icons = { ...current.icons };
-  const dataToId = new Map();
-  let totalBytes = 0;
-  let iconCount = 0;
-  for (const [id, data] of Object.entries(icons)) {
-    if (isSafeDataFavicon(data, maxIconBytes)) {
-      dataToId.set(data, id);
-      totalBytes += data.length;
-      iconCount += 1;
-    } else {
-      delete icons[id];
-    }
-  }
-
+  const icons = iconsByUrl(cache);
+  const stored = new Set(icons.values());
+  let bytes = [...stored].reduce((sum, data) => sum + data.length, 0);
   let changed = false;
-  for (const tab of tabs ?? []) {
-    if (!tab || !isWebUrl(tab.url) || !isSafeDataFavicon(tab.favIconUrl, maxIconBytes)) continue;
-    let id = dataToId.get(tab.favIconUrl);
-    if (!id) {
-      if (iconCount >= maxIcons || totalBytes + tab.favIconUrl.length > maxTotalBytes) continue;
-      id = iconIdFor(tab.favIconUrl, icons);
-      icons[id] = tab.favIconUrl;
-      dataToId.set(tab.favIconUrl, id);
-      totalBytes += tab.favIconUrl.length;
-      iconCount += 1;
+  for (const { url, favIconUrl } of tabs) {
+    if (!isWebUrl(url) || !isSafeDataFavicon(favIconUrl, maxIconBytes) || icons.get(url) === favIconUrl) continue;
+    if (!stored.has(favIconUrl)) {
+      if (stored.size >= maxIcons || bytes + favIconUrl.length > maxTotalBytes) continue;
+      stored.add(favIconUrl);
+      bytes += favIconUrl.length;
     }
-    if (byUrl[tab.url] !== id) {
-      byUrl[tab.url] = id;
-      changed = true;
-    }
+    icons.set(url, favIconUrl);
+    changed = true;
   }
-
-  if (!changed) return cache ?? current;
-
-  // Drop icons that are no longer referenced after a URL's icon was replaced.
-  const referenced = new Set(Object.values(byUrl));
-  for (const id of Object.keys(icons)) {
-    if (!referenced.has(id)) delete icons[id];
-  }
-  return { byUrl, icons };
+  return changed ? toCache(icons) : cache;
 }
 
-// Removes cached favicons for URLs no longer in any saved collection, and drops unreferenced icons.
-// Returns the same cache object when nothing changes.
+const count = (record) => Object.keys(record).length;
+
+// Keeps only the favicons of URLs still saved in a collection. Returns the same cache object when
+// nothing changes.
 export function pruneFavicons(cache, keptUrls) {
-  const current = normaliseCache(cache);
-  const kept = keptUrls instanceof Set ? keptUrls : new Set(keptUrls);
-  const byUrl = {};
-  const icons = {};
-  let changed = false;
-
-  for (const [url, id] of Object.entries(current.byUrl)) {
-    const data = Object.hasOwn(current.icons, id) ? current.icons[id] : null;
-    if (kept.has(url) && isSafeDataFavicon(data)) {
-      byUrl[url] = id;
-      icons[id] = data;
-    } else {
-      changed = true;
-    }
-  }
-
-  if (!changed && Object.keys(current.icons).length === Object.keys(icons).length) {
-    return cache ?? current;
-  }
-  return { byUrl, icons };
+  const kept = new Set(keptUrls);
+  const pruned = toCache(new Map([...iconsByUrl(cache)].filter(([url]) => kept.has(url))));
+  const same = count(pruned.byUrl) === count(cache.byUrl) && count(pruned.icons) === count(cache.icons);
+  return same ? cache : pruned;
 }
