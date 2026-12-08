@@ -636,12 +636,24 @@ const dropTargets = {
       return placeFolder(item.id, targetId);
     },
   },
-  // Empty space: tabs make a new collection.
+  // Empty space in the main pane: tabs make a new collection.
   new: {
     place: (item) => isTabLike(item) && 'into',
     drop: (item) => placeTab(item, null),
   },
+  // The sidebar's heading and the empty space under the tree: tabs make a new collection, and
+  // collections and folders move out of their folders to the top level.
+  sidebar: {
+    place: (item) => (isTabLike(item) || !isTopLevel(item)) && 'into',
+    drop: (item) => {
+      if (isTabLike(item)) return placeTab(item, null);
+      if (item.kind === 'folder') return placeFolder(item.id, null);
+      return placeCollection(item.id, null, null);
+    },
+  },
 };
+// Whether a dragged collection or folder already shows at the top level of the tree.
+const isTopLevel = (item) => !itemOf(item.id)?.parentElement.closest('[role="treeitem"]');
 
 // Native drag and drop. The page can't read a drag's data until the drop, so the item is kept here.
 let dragged = null;

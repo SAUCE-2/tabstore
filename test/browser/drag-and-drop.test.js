@@ -163,6 +163,37 @@ test('dragging collections in the sidebar reorders them and the order survives r
   await reopened.close();
 });
 
+test('dropping a nested folder or collection on the sidebar heading or empty space moves it to the top level', async (t) => {
+  const { control } = await setup(t);
+  await inExtension(control, async ({ store }) => {
+    await store.putFolders([
+      { id: 'outer', name: 'Outer', parentId: null, createdAt: 1, updatedAt: 1 },
+      { id: 'inner', name: 'Inner', parentId: 'outer', createdAt: 1, updatedAt: 1 },
+    ]);
+    const [collection] = (await import('/lib/collections.js')).importText('https://a.test/ | A\n');
+    await store.putCollections([{ ...collection, name: 'Nested', folderId: 'outer' }]);
+  });
+  await until(async () => (await treeLabels(control))[0] === 'Outer', 'the folder in the sidebar');
+  // Outer may already be open, as when the page selects the collection inside it.
+  if ((await control.$eval('#tree [data-id="outer"]', (li) => li.getAttribute('aria-expanded'))) === 'false') await control.click('#tree .chevron');
+  await until(async () => (await treeLabels(control)).join(',') === 'Outer,Inner,Nested', 'the open folder');
+  const node = (name) => `#tree [data-id="${name}"] > .node`;
+
+  const folderDrag = await dragAndDrop(control, node('inner'), '.sidebar-head');
+  assert.deepEqual([folderDrag.dragging, folderDrag.dropPlace], ['folder', 'into']);
+  await until(async () => (await inExtension(control, ({ store }) => store.getTree())).folders.find((f) => f.id === 'inner').parentId === null);
+  await until(async () => (await treeLabels(control)).join(',') === 'Inner,Outer,Nested', 'Inner at the top level');
+
+  const collectionId = (await collectionsOf(control))[0].id;
+  const collectionDrag = await dragAndDrop(control, node(collectionId), '#collections-zone', 'bottom');
+  assert.deepEqual([collectionDrag.dragging, collectionDrag.dropPlace], ['collection', 'into']);
+  await until(async () => (await collectionsOf(control))[0].folderId === null);
+  await until(async () => (await control.$(`#tree > [data-id="${collectionId}"]`)) !== null, 'Nested at the top level of the sidebar');
+
+  const topLevelDrag = await dragAndDrop(control, node('inner'), '.sidebar-head');
+  assert.equal(topLevelDrag.dropPlace, null, 'something already at the top level has nowhere to go');
+});
+
 test('dropping a link from outside saves it into a new collection or before a saved tab, and closes nothing', async (t) => {
   const { control, site } = await setup(t);
   await openPageTab(control, site.url('alpha'));
