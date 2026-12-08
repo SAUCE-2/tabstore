@@ -1,7 +1,16 @@
 // What the TabStore page shows for the selected item and the search, and the words it uses.
 // Pure functions over the collections, folders and buildTree's tree, no browser APIs.
-import { deleteCollection, deleteFolder, flattenFolders, folderPath, searchCollections, treeCollections } from './collections.js';
+import {
+  deleteCollection,
+  deleteFolder,
+  flattenFolders,
+  folderPath,
+  pickTabs,
+  searchCollections,
+  treeCollections,
+} from './collections.js';
 import { findNode } from './sidebar.js';
+import { removedTabCount } from './undo.js';
 
 // The selected id that shows every collection, as in tabstore.html#all.
 export const ALL = 'all';
@@ -43,6 +52,31 @@ export function pageView(collections, folders, tree, id, query) {
     shown,
     actionable: id !== ALL && (folderNode ? !query : shown.some(({ collection }) => collection.id === id)),
   };
+}
+
+// Picked tabs are { selected: Set of tab ids, anchor }, as clickSelection makes them, and arrive
+// here grouped by collection, as pickTabs groups them.
+
+// How many picked tabs an action can change: those in unlocked collections.
+export const editableCount = (groups) => groups.reduce((n, c) => (c.locked ? n : n + c.tabs.length), 0);
+
+export const samePicked = (a, b) => a.selected.size === b.selected.size && [...a.selected].every((id) => b.selected.has(id));
+
+export const deletedTabsMessage = (before, patch) => `Deleted ${plural(removedTabCount(before, patch), 'tab')}.`;
+
+// What moving the picked tabs to collection `targetId` (null for a new one) says it did, or '' when
+// that collection is gone.
+export function movedMessage(collections, tabIds, targetId) {
+  const target = collections.find((c) => c.id === targetId);
+  if (targetId && !target) return '';
+  const moved = editableCount(pickTabs(collections.filter((c) => c !== target), tabIds));
+  return `Moved ${plural(moved, 'tab')} to ${target ? formatLabel(target) : 'a new collection'}.`;
+}
+
+// 'clear' for Escape and 'all' for Ctrl+A or Cmd+A, which act on the picked tabs; null otherwise.
+export function pickingKey({ key, ctrlKey, metaKey, altKey, shiftKey }) {
+  if (key === 'Escape') return 'clear';
+  return key.toLowerCase() === 'a' && (ctrlKey || metaKey) && !altKey && !shiftKey ? 'all' : null;
 }
 
 // The folder that holds this folder or collection, or null at the top level or when it is gone.

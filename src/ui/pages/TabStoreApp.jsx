@@ -4,21 +4,10 @@ import { Button } from '@cloudflare/kumo/components/button';
 import { Empty } from '@cloudflare/kumo/components/empty';
 import { Input } from '@cloudflare/kumo/components/input';
 import { Text } from '@cloudflare/kumo/components/text';
-import {
-  ArrowBendUpRight,
-  ArrowSquareOut,
-  CaretDown,
-  Copy,
-  MagnifyingGlass,
-  SlidersHorizontal,
-  Trash,
-  Tray,
-  X,
-} from '@phosphor-icons/react';
+import { MagnifyingGlass, SlidersHorizontal, Tray } from '@phosphor-icons/react';
 import {
   currentWindowId,
   isFirefox,
-  openTabs,
   privateWindowNeedsPermission,
   restoreCollection,
   restoreCollectionDefault,
@@ -27,20 +16,15 @@ import {
 } from '../../lib/actions.js';
 import {
   buildTree,
-  clickSelection,
   dedupeCollection,
   deleteTabs,
   formatCopy,
-  limitSelection,
   moveCollection,
-  moveTabs,
   newFolder,
-  pickTabs,
   renameCollection,
   renameFolder,
   setLocked,
   setStarred,
-  singleTabDisposition,
 } from '../../lib/collections.js';
 import { faviconSrc } from '../../lib/favicons.js';
 import { shouldFocusSearch } from '../../lib/shortcuts.js';
@@ -48,6 +32,7 @@ import { isTypeaheadKey, reveal, setOpen, tabStop, treeKey, typeahead, visibleRo
 import {
   ALL,
   deletedMessage,
+  deletedTabsMessage,
   deletePatch,
   formatLabel,
   moveChoices,
@@ -62,13 +47,15 @@ import { api, getSettings, updateCollection, updateTree } from '../../lib/store.
 import { applyUndo, captureUndo, removedTabCount } from '../../lib/undo.js';
 import { CollectionCard } from '../components/CollectionCard.jsx';
 import { FolderCard } from '../components/FolderCard.jsx';
-import { BulkMoveMenu, ItemMenu, MoveItemMenu } from '../components/ItemMenu.jsx';
+import { ItemMenu, MoveItemMenu } from '../components/ItemMenu.jsx';
 import { MoveDialog } from '../components/MoveDialog.jsx';
+import { SelectionBar } from '../components/SelectionBar.jsx';
 import { SidebarTree } from '../components/SidebarTree.jsx';
 import { StatusToast } from '../components/StatusToast.jsx';
 import { SyncUi } from '../components/SyncUi.jsx';
-import { treeItemIn } from '../dom.js';
+import { hidePopoverSafe, treeItemIn } from '../dom.js';
 import { moveFolderTo, moveTabTo, useDragAndDrop, useReorderKeys } from '../hooks/useMoves.js';
+import { usePicking } from '../hooks/usePicking.js';
 import { useStatus } from '../hooks/useStatus.js';
 import { useTabStoreData } from '../hooks/useTabStoreData.js';
 
@@ -108,10 +95,6 @@ function placePopover(popover, button, { align = 'right' } = {}) {
   }
 }
 
-function hidePopoverSafe(el) {
-  if (el?.matches?.(':popover-open')) el.hidePopover();
-}
-
 export function TabStoreApp() {
   const [initialSearch] = useState(() => {
     const params = new URLSearchParams(location.search);
@@ -127,8 +110,6 @@ export function TabStoreApp() {
   const [selectedId, setSelectedIdState] = useState(() => location.hash.slice(1));
   const [focusedId, setFocusedId] = useState('');
   const [expanded, setExpandedState] = useState(loadExpanded);
-  const [picked, setPicked] = useState(() => ({ selected: new Set(), anchor: null }));
-  const [deleteArmed, setDeleteArmed] = useState(false);
   const [armedFor, setArmedFor] = useState(null);
   const [movingSourceId, setMovingSourceId] = useState(null);
   const [moveDialogState, setMoveDialogState] = useState(null);
@@ -199,21 +180,6 @@ export function TabStoreApp() {
     () => shown.flatMap(({ tabs }) => tabs.map((t) => t.id)),
     [shown],
   );
-  const effectivePicked = useMemo(
-    () => limitSelection(picked, shownTabIds),
-    [picked, shownTabIds],
-  );
-  const pickedCount = effectivePicked.selected.size;
-  const pickedGroups = useMemo(
-    () => pickTabs(collections, effectivePicked.selected),
-    [collections, effectivePicked.selected],
-  );
-  const editableCount = useMemo(
-    () => pickedGroups.filter((c) => !c.locked).reduce((n, c) => n + c.tabs.length, 0),
-    [pickedGroups],
-  );
-  const effectiveDeleteArmed = deleteArmed && editableCount > 0;
-
   const rows = useMemo(() => visibleRows(tree, expanded, formatLabel), [tree, expanded]);
   const tabStopId = tabStop(rows, focusedId, effectiveSelectedId);
 
@@ -228,11 +194,6 @@ export function TabStoreApp() {
     actionable,
     expanded,
     rows,
-    shownTabIds,
-    effectivePicked,
-    pickedGroups,
-    editableCount,
-    deleteArmed: effectiveDeleteArmed,
     tabStopId,
   };
 
@@ -258,40 +219,12 @@ export function TabStoreApp() {
     [select],
   );
 
-  const pick = useCallback((next) => {
-    setPicked((prev) => {
-      const same =
-        next.selected.size === prev.selected.size &&
-        [...next.selected].every((id) => prev.selected.has(id));
-      if (!same) setDeleteArmed(false);
-      return next;
-    });
-  }, []);
-
-  const clearPicked = useCallback(() => {
-    pick({ selected: new Set(), anchor: null });
-  }, [pick]);
-
   // Keep selectedId fallback synced when the selected item disappears.
   useLayoutEffect(() => {
     if (selectedId === effectiveSelectedId) return;
     setSelected(effectiveSelectedId);
     revealItem(effectiveSelectedId, collections, folders);
   }, [selectedId, effectiveSelectedId, setSelected, revealItem, collections, folders]);
-
-  // Keep picked limited to shown tabs when shownTabIds shrinks.
-  useEffect(() => {
-    if (effectivePicked.selected.size !== picked.selected.size) {
-      setDeleteArmed(false);
-      setPicked(effectivePicked);
-    }
-  }, [effectivePicked, picked]);
-
-  // Manage popover/dialogue visibility on selection & data changes.
-  useEffect(() => {
-    if (pickedCount > 0) hidePopoverSafe(itemMenuRef.current);
-    else hidePopoverSafe(moveMenuRef.current);
-  }, [pickedCount]);
 
   useEffect(() => {
     const menuEl = itemMenuRef.current;
@@ -409,37 +342,26 @@ export function TabStoreApp() {
 
   useDragAndDrop(treeRef, stateRef, showStatus);
   useReorderKeys(stateRef, pendingFocusRef);
+  const picking = usePicking(shownTabIds, collections, {
+    moveMenuRef,
+    moveDialogRef,
+    copy: copyCollections,
+    applyDestructive,
+    showStatus,
+  });
+  const pickedCount = picking.count;
+
+  useEffect(() => {
+    if (pickedCount > 0) hidePopoverSafe(itemMenuRef.current);
+    else hidePopoverSafe(moveMenuRef.current);
+  }, [pickedCount]);
 
   // Global keyboard shortcuts, hashchange, and resize
   useEffect(() => {
     const onKeyDown = (event) => {
-      if (shouldFocusSearch(event)) {
-        event.preventDefault();
-        searchRef.current?.focus();
-        return;
-      }
-
-      if (event.target.matches?.('input:not(.pick), textarea')) return;
-
-      const cur = stateRef.current;
-      if (
-        event.key === 'Escape' &&
-        cur.effectivePicked.selected.size &&
-        !document.querySelector(':popover-open') &&
-        !moveDialogRef.current?.open
-      ) {
-        clearPicked();
-      } else if (
-        event.key.toLowerCase() === 'a' &&
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        !event.shiftKey
-      ) {
-        const order = cur.shownTabIds;
-        if (!order.length) return;
-        event.preventDefault();
-        pick({ selected: new Set(order), anchor: cur.effectivePicked.anchor });
-      }
+      if (!shouldFocusSearch(event)) return;
+      event.preventDefault();
+      searchRef.current?.focus();
     };
 
     const onResize = () => {
@@ -473,7 +395,7 @@ export function TabStoreApp() {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('hashchange', onHashChange);
     };
-  }, [clearPicked, loadTree, pick, select]);
+  }, [loadTree, select]);
 
   // Native popover beforetoggle / toggle listeners
   useEffect(() => {
@@ -808,34 +730,6 @@ export function TabStoreApp() {
     });
   }, []);
 
-  const handleTabRowClick = useCallback(
-    async (collection, tab, event) => {
-      const target = event.target.closest('a, button, input');
-      if (target?.matches('.move, .remove')) return;
-      const toggle = event.ctrlKey || event.metaKey;
-      const range = event.shiftKey;
-      const checkbox = Boolean(target?.matches('.pick'));
-      if (!checkbox) event.preventDefault();
-      if (target?.matches('.open') && !toggle && !range) {
-        await openTabs(
-          collection.id,
-          new Set([tab.id]),
-          await currentWindowId(),
-          singleTabDisposition(await getSettings()),
-        );
-        return;
-      }
-      const cur = stateRef.current;
-      pick(
-        clickSelection(cur.effectivePicked, cur.shownTabIds, tab.id, {
-          range,
-          toggle: toggle || checkbox,
-        }),
-      );
-    },
-    [pick],
-  );
-
   const handleTabMoveClick = useCallback((collection, tab, event) => {
     movingRef.current = { kind: 'tab', tabId: tab.id, collectionId: collection.id };
     moveButtonRef.current = event.currentTarget;
@@ -853,7 +747,7 @@ export function TabStoreApp() {
             cols.filter((c) => c.id === collection.id),
             new Set([tab.id]),
           ),
-        { done: (before, patch) => `Deleted ${plural(removedTabCount(before, patch), 'tab')}.` },
+        { done: deletedTabsMessage },
       );
     },
     [applyDestructive],
@@ -873,51 +767,6 @@ export function TabStoreApp() {
   const handleRestoreCollection = useCallback(async (id) => {
     await restoreCollectionDefault(id, await currentWindowId());
   }, []);
-
-  const handleOpenSelected = useCallback(async () => {
-    const groups = stateRef.current.pickedGroups;
-    const win = await currentWindowId();
-    clearPicked();
-    for (const c of groups) {
-      await openTabs(c.id, new Set(c.tabs.map((t) => t.id)), win);
-    }
-  }, [clearPicked]);
-
-  const handleCopySelected = useCallback(() => {
-    return copyCollections(stateRef.current.pickedGroups);
-  }, [copyCollections]);
-
-  const handleDeleteSelected = useCallback(async () => {
-    const cur = stateRef.current;
-    if (!cur.deleteArmed) {
-      setDeleteArmed(true);
-      return;
-    }
-    const ids = new Set(cur.effectivePicked.selected);
-    clearPicked();
-    await applyDestructive(({ collections: cols }) => deleteTabs(cols, ids), {
-      done: (before, patch) => `Deleted ${plural(removedTabCount(before, patch), 'tab')}.`,
-    });
-  }, [applyDestructive, clearPicked]);
-
-  const handleBulkMovePick = useCallback(
-    async (targetId) => {
-      const cur = stateRef.current;
-      const target = targetId && cur.collections.find((c) => c.id === targetId);
-      if (targetId && !target) return;
-      const name = target ? formatLabel(target) : 'a new collection';
-      const ids = cur.effectivePicked.selected;
-      const moved = pickTabs(
-        cur.collections.filter((c) => c.id !== targetId && !c.locked),
-        ids,
-      ).reduce((n, c) => n + c.tabs.length, 0);
-      hidePopoverSafe(moveMenuRef.current);
-      clearPicked();
-      await updateTree(({ collections: cols }) => moveTabs(cols, ids, targetId));
-      showStatus(`Moved ${plural(moved, 'tab')} to ${name}.`);
-    },
-    [clearPicked, showStatus],
-  );
 
   const getFaviconUrl = useCallback(
     (url) => faviconSrc(url, { isFirefox, extensionUrl, cache: favicons }),
@@ -954,72 +803,12 @@ export function TabStoreApp() {
             />
           </label>
 
-          <div
-            id="selection-bar"
-            role="group"
-            aria-label="Selected tabs"
-            hidden={pickedCount === 0}
-            className="flex min-w-0 flex-wrap items-center gap-2"
-          >
-            <span id="selection-count" className="text-sm whitespace-nowrap text-kumo-subtle tabular-nums">
-              {`${pickedCount} selected`}
-            </span>
-            <Button
-              id="open-selected"
-              variant="primary"
-              icon={<ArrowSquareOut size={16} aria-hidden="true" />}
-              onClick={handleOpenSelected}
-            >
-              Open
-            </Button>
-            <Button
-              id="move-selected"
-              ref={moveSelectedRef}
-              variant="secondary"
-              popoverTarget="move-menu"
-              disabled={!editableCount}
-              icon={<ArrowBendUpRight size={16} aria-hidden="true" />}
-            >
-              Move to
-              <CaretDown size={13} aria-hidden="true" />
-            </Button>
-            <Button
-              id="copy-selected"
-              variant="secondary"
-              shape="square"
-              title="Copy links"
-              aria-label="Copy links"
-              icon={<Copy size={16} aria-hidden="true" />}
-              onClick={handleCopySelected}
-            />
-            <Button
-              id="delete-selected"
-              variant={effectiveDeleteArmed ? 'destructive' : 'secondary-destructive'}
-              className="danger"
-              disabled={!editableCount}
-              data-armed={effectiveDeleteArmed ? '' : undefined}
-              icon={<Trash size={16} aria-hidden="true" />}
-              onClick={handleDeleteSelected}
-            >
-              <span className="label">{effectiveDeleteArmed ? 'Confirm delete' : 'Delete'}</span>
-            </Button>
-            <Button
-              id="clear-selection"
-              variant="ghost"
-              shape="square"
-              title="Clear selection (Esc)"
-              aria-label="Clear selection"
-              icon={<X size={16} aria-hidden="true" />}
-              onClick={clearPicked}
-            />
-            <BulkMoveMenu
-              menuRef={moveMenuRef}
-              collections={collections}
-              pickedSet={effectivePicked.selected}
-              formatLabel={formatLabel}
-              onPickTarget={handleBulkMovePick}
-            />
-          </div>
+          <SelectionBar
+            picking={picking}
+            collections={collections}
+            moveMenuRef={moveMenuRef}
+            moveButtonRef={moveSelectedRef}
+          />
         </div>
 
         <Button
@@ -1077,14 +866,14 @@ export function TabStoreApp() {
             tabs={tabs}
             placeholder={savedAt(collection)}
             countText={plural(collection.tabs.length, 'tab')}
-            pickedSet={effectivePicked.selected}
+            pickedSet={picking.selected}
             hasSelection={pickedCount > 0}
             urlDisplay={urlDisplay}
             getFaviconUrl={getFaviconUrl}
             onRename={handleRenameCollection}
             onRestore={handleRestoreCollection}
             onDedupe={handleDedupeCollection}
-            onRowClick={handleTabRowClick}
+            onRowClick={picking.clickTab}
             onMoveClick={handleTabMoveClick}
             onRemoveClick={handleTabRemoveClick}
           />

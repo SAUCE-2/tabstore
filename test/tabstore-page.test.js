@@ -4,13 +4,18 @@ import { buildTree } from '../src/lib/collections.js';
 import {
   ALL,
   deletedMessage,
+  deletedTabsMessage,
   deletePatch,
+  editableCount,
   formatLabel,
+  movedMessage,
   moveChoices,
   newFolderParentId,
   pageView,
   parentFolderId,
+  pickingKey,
   plural,
+  samePicked,
   savedAt,
   shownId,
 } from '../src/lib/tabstore-page.js';
@@ -91,6 +96,45 @@ test('pageView shows search results instead, trimmed, and the menu only while th
   assert.deepEqual(shownTitles(folder), ['work:plum']);
   assert.equal(folder.actionable, false, 'a search hides the open folder');
   assert.equal(view('top', '   ').query, '', 'spaces are no search');
+});
+
+const picked = (...ids) => ({ selected: new Set(ids), anchor: ids[0] ?? null });
+
+test('editableCount counts the picked tabs in unlocked collections', () => {
+  assert.equal(editableCount([{ locked: false, tabs: [1, 2] }, { locked: true, tabs: [3] }, { tabs: [4] }]), 3);
+  assert.equal(editableCount([]), 0);
+});
+
+test('samePicked compares which tabs are picked, not the anchor or the order', () => {
+  assert.equal(samePicked(picked('a', 'b'), { selected: new Set(['b', 'a']), anchor: 'b' }), true);
+  assert.equal(samePicked(picked('a', 'b'), picked('a')), false);
+  assert.equal(samePicked(picked('a', 'b'), picked('a', 'c')), false);
+  assert.equal(samePicked(picked(), picked()), true);
+});
+
+test('deletedTabsMessage counts the tabs a patch removed', () => {
+  const before = { collections };
+  assert.equal(deletedTabsMessage(before, { changed: [{ ...collections[0], tabs: [] }], deleted: [] }), 'Deleted 2 tabs.');
+  assert.equal(deletedTabsMessage(before, { changed: [], deleted: ['work'] }), 'Deleted 1 tab.');
+});
+
+test('movedMessage says how many tabs move where, leaving out locked ones and those already there', () => {
+  const cols = [...collections, { id: 'safe', name: 'Safe', locked: true, tabs: tabs('kiwi'), createdAt: 4 }];
+  const ids = new Set(['t-apple', 't-plum', 't-kiwi']);
+  assert.equal(movedMessage(cols, ids, 'work'), 'Moved 1 tab to Desk.', 'plum is already in Desk and kiwi is locked');
+  assert.equal(movedMessage(cols, ids, null), 'Moved 2 tabs to a new collection.');
+  assert.equal(movedMessage(cols, ids, 'in'), `Moved 2 tabs to ${savedAt(collections[2])}.`);
+  assert.equal(movedMessage(cols, ids, 'gone'), '');
+});
+
+test('pickingKey is Escape to clear and Ctrl or Cmd+A alone to pick every shown tab', () => {
+  assert.equal(pickingKey({ key: 'Escape' }), 'clear');
+  assert.equal(pickingKey({ key: 'a', ctrlKey: true }), 'all');
+  assert.equal(pickingKey({ key: 'A', metaKey: true }), 'all');
+  assert.equal(pickingKey({ key: 'a' }), null);
+  assert.equal(pickingKey({ key: 'a', ctrlKey: true, altKey: true }), null);
+  assert.equal(pickingKey({ key: 'a', ctrlKey: true, shiftKey: true }), null);
+  assert.equal(pickingKey({ key: 'c', ctrlKey: true }), null);
 });
 
 test('parentFolderId is the folder holding a folder or collection, or null', () => {

@@ -1,0 +1,117 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { currentWindowId, openTabs } from '../../lib/actions.js';
+import { clickSelection, deleteTabs, limitSelection, moveTabs, pickTabs, singleTabDisposition } from '../../lib/collections.js';
+import { getSettings, updateTree } from '../../lib/store.js';
+import { deletedTabsMessage, editableCount, movedMessage, pickingKey, samePicked } from '../../lib/tabstore-page.js';
+import { hidePopoverSafe } from '../dom.js';
+
+const nothing = () => ({ selected: new Set(), anchor: null });
+
+// A click on a saved tab's row: its link opens it, and anywhere else, its checkbox, or the link with
+// Ctrl/Cmd or Shift, picks it. The row's Move and Delete buttons handle their own clicks.
+async function clickRow(event, collection, tab, { shown, order }, pick) {
+  const target = event.target.closest('a, button, input');
+  if (target?.matches('.move, .remove')) return;
+  const toggle = event.ctrlKey || event.metaKey;
+  const checkbox = Boolean(target?.matches('.pick'));
+  if (!checkbox) event.preventDefault();
+  if (target?.matches('.open') && !toggle && !event.shiftKey) {
+    await openTabs(collection.id, new Set([tab.id]), await currentWindowId(), singleTabDisposition(await getSettings()));
+    return;
+  }
+  pick(clickSelection(shown, order, tab.id, { range: event.shiftKey, toggle: toggle || checkbox }));
+}
+
+// Escape unpicks every tab unless a menu or the move dialogue takes it; Ctrl/Cmd+A picks every
+// tab shown. Neither applies while typing, except on a tab's own checkbox.
+function shortcut(event, { shown, order }, { clear, pick, dialogOpen }) {
+  if (event.target.matches?.('input:not(.pick), textarea')) return;
+  const key = pickingKey(event);
+  if (key === 'clear' && shown.selected.size && !document.querySelector(':popover-open') && !dialogOpen()) {
+    clear();
+  } else if (key === 'all' && order.length) {
+    event.preventDefault();
+    pick({ selected: new Set(order), anchor: shown.anchor });
+  }
+}
+
+async function openGroups(groups, clear) {
+  const win = await currentWindowId();
+  clear();
+  for (const c of groups) await openTabs(c.id, new Set(c.tabs.map((t) => t.id)), win);
+}
+
+// The saved tabs picked on the page, limited to those shown (`order`, top to bottom), and what the
+// selection bar does with them. Delete takes two clicks; picking other tabs disarms it.
+export function usePicking(order, collections, { moveMenuRef, moveDialogRef, copy, applyDestructive, showStatus }) {
+  const [picked, setPicked] = useState(nothing);
+  const [armed, setArmed] = useState(false);
+  const shown = useMemo(() => limitSelection(picked, order), [picked, order]);
+  const groups = useMemo(() => pickTabs(collections, shown.selected), [collections, shown.selected]);
+  const editable = editableCount(groups);
+  const latest = useRef(null);
+  latest.current = { shown, order, groups, armed: armed && editable > 0 };
+
+  // A tab a search hides stays unpicked when the search clears.
+  useEffect(() => {
+    if (shown.selected.size === picked.selected.size) return;
+    setArmed(false);
+    setPicked(shown);
+  }, [shown, picked]);
+
+  const pick = useCallback((next) => {
+    setPicked((prev) => {
+      if (!samePicked(prev, next)) setArmed(false);
+      return next;
+    });
+  }, []);
+  const clear = useCallback(() => pick(nothing()), [pick]);
+
+  useEffect(() => {
+    const actions = { clear, pick, dialogOpen: () => moveDialogRef.current?.open };
+    const onKeyDown = (event) => shortcut(event, latest.current, actions);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [clear, pick, moveDialogRef]);
+
+  const clickTab = useCallback((collection, tab, event) => clickRow(event, collection, tab, latest.current, pick), [pick]);
+
+  const open = useCallback(() => openGroups(latest.current.groups, clear), [clear]);
+  const copyPicked = useCallback(() => copy(latest.current.groups), [copy]);
+
+  const remove = useCallback(async () => {
+    if (!latest.current.armed) {
+      setArmed(true);
+      return;
+    }
+    const ids = new Set(latest.current.shown.selected);
+    clear();
+    await applyDestructive(({ collections: cols }) => deleteTabs(cols, ids), { done: deletedTabsMessage });
+  }, [applyDestructive, clear]);
+
+  const moveTo = useCallback(
+    async (targetId) => {
+      const ids = latest.current.shown.selected;
+      const message = movedMessage(collections, ids, targetId);
+      if (!message) return;
+      hidePopoverSafe(moveMenuRef.current);
+      clear();
+      await updateTree(({ collections: cols }) => moveTabs(cols, ids, targetId));
+      showStatus(message);
+    },
+    [clear, collections, moveMenuRef, showStatus],
+  );
+
+  return {
+    selected: shown.selected,
+    count: shown.selected.size,
+    editable,
+    armed: armed && editable > 0,
+    clickTab,
+    open,
+    copy: copyPicked,
+    remove,
+    clear,
+    moveTo,
+  };
+}
