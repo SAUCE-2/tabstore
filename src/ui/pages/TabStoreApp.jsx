@@ -85,9 +85,8 @@ import { MoveDialog } from '../components/MoveDialog.jsx';
 import { SidebarTree } from '../components/SidebarTree.jsx';
 import { StatusToast } from '../components/StatusToast.jsx';
 import { SyncUi } from '../components/SyncUi.jsx';
+import { useStatus } from '../hooks/useStatus.js';
 
-const STATUS_MS = 4000;
-const UNDO_STATUS_MS = 9000;
 const extensionUrl = api.runtime.getURL('');
 const [aPrivateWindow, privateWindow] = isFirefox
   ? ['a private window', 'private window']
@@ -185,7 +184,15 @@ export function TabStoreApp() {
   const [armedFor, setArmedFor] = useState(null);
   const [movingSourceId, setMovingSourceId] = useState(null);
   const [moveDialogState, setMoveDialogState] = useState(null);
-  const [status, setStatus] = useState(null);
+  const {
+    status,
+    show: showStatus,
+    showUndo,
+    clear: clearStatus,
+    pause: pauseStatus,
+    resume: resumeStatus,
+    undo,
+  } = useStatus();
 
   const searchRef = useRef(null);
   const treeRef = useRef(null);
@@ -202,9 +209,6 @@ export function TabStoreApp() {
   const moveButtonRef = useRef(null);
   const pendingFocusRef = useRef(null);
   const typeaheadRef = useRef({ text: '', timer: 0 });
-  const statusTimerRef = useRef(0);
-  const statusDurationRef = useRef(0);
-  const pendingUndoRef = useRef(null);
   const readyMarkedRef = useRef(false);
   const mountedRef = useRef(true);
   const treeSeqRef = useRef(0);
@@ -260,52 +264,6 @@ export function TabStoreApp() {
     deleteArmed: effectiveDeleteArmed,
     tabStopId,
   };
-
-  // Status toast lifecycle
-  const clearStatus = useCallback(() => {
-    clearTimeout(statusTimerRef.current);
-    statusTimerRef.current = 0;
-    statusDurationRef.current = 0;
-    pendingUndoRef.current = null;
-    setStatus(null);
-  }, []);
-
-  const scheduleStatusClear = useCallback(
-    (ms) => {
-      clearTimeout(statusTimerRef.current);
-      statusTimerRef.current = setTimeout(clearStatus, ms);
-    },
-    [clearStatus],
-  );
-
-  const showStatus = useCallback(
-    (text, options = {}) => {
-      const { ms = options.onUndo ? UNDO_STATUS_MS : STATUS_MS, onUndo = null } =
-        typeof options === 'number' ? { ms: options } : options;
-      clearTimeout(statusTimerRef.current);
-      statusDurationRef.current = ms;
-      pendingUndoRef.current = onUndo;
-      setStatus({ text, onUndo });
-      scheduleStatusClear(ms);
-    },
-    [scheduleStatusClear],
-  );
-
-  const handleStatusPause = useCallback(() => {
-    clearTimeout(statusTimerRef.current);
-  }, []);
-
-  const handleStatusResume = useCallback(() => {
-    if (pendingUndoRef.current && statusDurationRef.current > 0) {
-      scheduleStatusClear(statusDurationRef.current);
-    }
-  }, [scheduleStatusClear]);
-
-  const handleStatusUndoClick = useCallback(async () => {
-    const undo = pendingUndoRef.current;
-    clearStatus();
-    if (undo) await undo();
-  }, [clearStatus]);
 
   const setSelected = useCallback((id) => {
     setSelectedIdState(id);
@@ -436,7 +394,6 @@ export function TabStoreApp() {
     return () => {
       mountedRef.current = false;
       unsubscribe();
-      clearTimeout(statusTimerRef.current);
       clearTimeout(typeahead.timer);
     };
   }, [loadFavicons, loadSettings, loadTree, revealItem]);
@@ -547,12 +504,10 @@ export function TabStoreApp() {
         patch.deleted?.includes(prevSelected) || patch.deletedFolders?.includes(prevSelected)
           ? prevSelected
           : null;
-      showStatus(describe.done(before, patch), {
-        onUndo: () => restoreSnapshot(snapshot, restoreSelectedId),
-      });
+      showUndo(describe.done(before, patch), () => restoreSnapshot(snapshot, restoreSelectedId));
       return true;
     },
-    [restoreSnapshot, showStatus],
+    [restoreSnapshot, showStatus, showUndo],
   );
 
   const restoreInPrivateWindow = useCallback(
@@ -1063,9 +1018,9 @@ export function TabStoreApp() {
               setSelected(prevSelected);
               return;
             }
-            showStatus(`Deleted “${formatLabel(deletedCollection)}”.`, {
-              onUndo: () => restoreSnapshot(snapshot, prevSelected === id ? id : null),
-            });
+            showUndo(`Deleted “${formatLabel(deletedCollection)}”.`, () =>
+              restoreSnapshot(snapshot, prevSelected === id ? id : null),
+            );
             return;
           }
           const parent = cur.folders.find((f) => f.id === folderPath(cur.folders, id).at(-1));
@@ -1092,9 +1047,7 @@ export function TabStoreApp() {
           const message = moved
             ? `Deleted “${deletedFolder.name}”. What was in it moved to ${parentAfter ? `“${parentAfter.name}”` : 'the top level'}.`
             : `Deleted “${deletedFolder.name}”.`;
-          showStatus(message, {
-            onUndo: () => restoreSnapshot(snapshot, prevSelected === id ? id : null),
-          });
+          showUndo(message, () => restoreSnapshot(snapshot, prevSelected === id ? id : null));
           return;
         }
         default:
@@ -1108,7 +1061,7 @@ export function TabStoreApp() {
       restoreInPrivateWindow,
       restoreSnapshot,
       setSelected,
-      showStatus,
+      showUndo,
     ],
   );
 
@@ -1571,9 +1524,9 @@ export function TabStoreApp() {
 
       <StatusToast
         status={status}
-        onUndoClick={handleStatusUndoClick}
-        onPause={handleStatusPause}
-        onResume={handleStatusResume}
+        onUndo={undo}
+        onPause={pauseStatus}
+        onResume={resumeStatus}
         onDismiss={clearStatus}
       />
 
