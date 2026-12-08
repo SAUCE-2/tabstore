@@ -50,9 +50,9 @@ async function clickItem(page, name, part = '.label') {
   await (await item.$(`:scope > .node ${part}`)).click();
 }
 async function menu(page, action) {
-  await page.click('#more');
-  await page.waitForSelector('#more-menu:popover-open');
-  await page.click(`#more-menu [data-action="${action}"]`);
+  await page.click('#tree [aria-selected="true"] > .node .node-menu');
+  await page.waitForSelector('#item-menu:popover-open');
+  await page.click(`#item-menu [data-action="${action}"]`);
 }
 async function moveTo(page, folderName) {
   await menu(page, 'move');
@@ -165,12 +165,12 @@ test('deleting a folder takes two clicks and moves what was in it up a level', a
   await clickItem(page, 'Middle');
   await menu(page, 'delete');
   assert.deepEqual(
-    await page.$$eval('#more-menu > :not([hidden])', (els) => els.map((el) => el.dataset.action)),
+    await page.$$eval('#item-menu > :not([hidden])', (els) => els.map((el) => el.dataset.action)),
     ['rename', 'move', 'delete'],
     'a folder gets only the actions that apply to folders',
   );
   assert.equal((await stored(page)).folders.length, 3, 'the first click only asks for confirmation');
-  await page.click('#more-menu [data-action="delete"]');
+  await page.click('#item-menu [data-action="delete"]');
   await until(async () => (await stored(page)).folders.length === 2);
   const { collections, folders } = await stored(page);
   assert.equal(collections[0].folderId, 'a');
@@ -179,6 +179,50 @@ test('deleting a folder takes two clicks and moves what was in it up a level', a
   assert.deepEqual((await outline(page)).slice(0, 2), ['-Outer *', '   Inner'], 'the folder it was in opens');
   await until(async () => (await page.$eval('#status .status-text', (el) => el.textContent).catch(() => '')) === 'Deleted “Middle”. What was in it moved to “Outer”.');
   assert.equal(await page.$eval('#status .status-undo', (el) => el.textContent), 'Undo');
+});
+
+test('right-clicking a sidebar item opens it and shows its menu at the pointer', async (t) => {
+  const { page } = await setup(t);
+  await seedFolders(page, [['a', 'Outer'], ['b', 'Inner', 'a']]);
+  await seed(page, 'https://x.test/ | X\n');
+  await until(async () => (await outline(page)).length === 2);
+  const label = await (await treeItem(page, 'Outer')).$(':scope > .node .label');
+  const box = await label.boundingBox();
+  await label.click({ button: 'right' });
+  await page.waitForSelector('#item-menu:popover-open');
+  assert.equal((await outline(page))[0], '+Outer *', 'the item opens, and a folder stays closed');
+  const menuBox = await page.$eval('#item-menu', (el) => el.getBoundingClientRect().toJSON());
+  assert.ok(Math.abs(menuBox.left - (box.x + box.width / 2)) < 2, 'the menu starts at the pointer');
+  assert.deepEqual(
+    await page.$$eval('#item-menu > :not([hidden])', (els) => els.map((el) => el.dataset.action)),
+    ['rename', 'move', 'delete'],
+  );
+  // Delete armed in one opening of the menu is not armed in the next.
+  await page.click('#item-menu [data-action="delete"]');
+  await (await (await treeItem(page, 'Outer')).$(':scope > .node .label')).click({ button: 'right' });
+  await until(() => page.$eval('#item-menu [data-action="delete"]', (el) => el.textContent === 'Delete'), 'Delete to be disarmed');
+  await page.click('#item-menu [data-action="delete"]');
+  await page.click('#item-menu [data-action="delete"]');
+  await until(async () => (await stored(page)).folders.length === 1);
+
+  // From the keyboard, the menu opens under the focused item with its first action focused, and
+  // Escape gives focus back to the tree.
+  await until(async () => (await outline(page)).includes(' Inner'));
+  await clickItem(page, 'Inner');
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('F10');
+  await page.keyboard.up('Shift');
+  await page.waitForSelector('#item-menu:popover-open');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.action), 'rename');
+  await page.keyboard.press('Escape');
+  await until(async () => (await focusedLabel(page)) === 'Inner', 'focus to return to the tree');
+
+  // The item's button opens the menu, and a second press closes it.
+  const button = '#tree [aria-selected="true"] > .node .node-menu';
+  await page.click(button);
+  await page.waitForSelector('#item-menu:popover-open');
+  await page.click(button);
+  await until(() => page.$eval('#item-menu', (el) => !el.matches(':popover-open')), 'the menu to close');
 });
 
 test('the tree follows the WAI-ARIA tree pattern from the keyboard', async (t) => {

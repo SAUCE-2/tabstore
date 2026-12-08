@@ -63,7 +63,7 @@ const nodeTemplate = $('#node-template').content;
 const moveItemTemplate = $('#move-item-template').content;
 const folderTemplate = $('#folder-template').content;
 const contentTemplate = $('#content-template').content;
-const menu = $('#more-menu');
+const menu = $('#item-menu');
 const moveMenu = $('#move-menu');
 const moveDialog = $('#move-dialog');
 const moveItemMenu = $('#move-item-menu');
@@ -79,11 +79,13 @@ let folders = [];
 let tree = buildTree([], []);
 let favicons = emptyFaviconCache();
 let urlDisplay = 'full';
-// The collection or folder shown in the main pane, and the one Restore and More act on. Kept in
+// The collection or folder shown in the main pane, and the one Restore and the item menu act on. Kept in
 // the URL hash, so a reload shows the same one.
 let selectedId = location.hash.slice(1);
 // The tree item that takes Tab focus (roving tabindex), and the folders that are open.
 let focusedId = '';
+// Whether the selected item is on screen, so Restore and the item menu can act on it.
+let actionable = false;
 const expanded = loadExpanded();
 
 // The address bar opens the page with ?search=<text>. It fills the search box once, then leaves
@@ -135,7 +137,7 @@ function reveal(id) {
 // Not to be confused with the selected collection above. Only tabs on screen stay picked, so while
 // searching it can span several collections, and changing the search drops the tabs it hides.
 let picked = { selected: new Set(), anchor: null };
-// The selection bar's Delete takes two clicks, like the More menu's.
+// The selection bar's Delete takes two clicks, like the item menu's.
 let deleteArmed = false;
 const shownTabIds = () => [...document.querySelectorAll('.tabs li')].map((li) => li.dataset.id);
 const pickedCollections = () => pickTabs(collections, picked.selected);
@@ -157,7 +159,7 @@ function paintPicked() {
   }
   const count = picked.selected.size;
   $('#selection-bar').hidden = !count;
-  for (const button of ['#restore', '#more', '#dedupe-all']) $(button).hidden = count > 0;
+  for (const button of ['#restore', '#dedupe-all']) $(button).hidden = count > 0;
   $('#selection-count').textContent = `${count} selected`;
   const editable = pickedCollections()
     .filter((c) => !c.locked)
@@ -341,7 +343,11 @@ function render() {
   const treeFocused = $('#tree').contains(document.activeElement);
   const focusedTab = document.activeElement?.matches('.collection .open') && document.activeElement.closest('li').dataset.id;
 
-  if (!selected()) setSelected(collections[0]?.id ?? tree.folders[0]?.folder.id ?? '');
+  // A fallback selection is revealed, so its sidebar item (and the menu on it) is on screen.
+  if (!selected()) {
+    setSelected(collections[0]?.id ?? tree.folders[0]?.folder.id ?? '');
+    reveal(selectedId);
+  }
   const folderNode = isFolder(selectedId) && findNode(selectedId);
 
   // While searching, every collection with a match is shown; otherwise the selected collection, or
@@ -369,8 +375,7 @@ function render() {
 
   $('#empty').hidden = collections.length + folders.length > 0;
   // While a search hides the selected item, there is nothing on screen to act on.
-  const actionable = folderNode ? !query : shown.some(({ collection }) => collection.id === selectedId);
-  $('#more').disabled = !actionable;
+  actionable = folderNode ? !query : shown.some(({ collection }) => collection.id === selectedId);
   $('#restore').disabled = !actionable || Boolean(folderNode);
   if (!actionable || menu.dataset.target !== selectedId) menu.hidePopover();
   updateMenu();
@@ -783,18 +788,70 @@ $('#tree').addEventListener('click', (event) => {
   const item = event.target.closest('[role="treeitem"]');
   if (!item) return;
   const { id } = item.dataset;
+  if (event.target.closest('.node-menu')) {
+    // Activated without a press (by assistive technology, say), the menu is still open.
+    const wasOpen = (event.detail > 0 && menuWasOpenFor === id) || (menu.matches(':popover-open') && menu.dataset.target === id);
+    menuWasOpenFor = null;
+    if (wasOpen) return menu.hidePopover();
+    return showItemMenu(id, (node) => node.querySelector('.node-menu').getBoundingClientRect());
+  }
   if (event.target.closest('.chevron') && item.hasAttribute('aria-expanded')) return toggle(id);
   if (isFolder(id)) setExpanded(id, true);
   open(id);
 });
 
+// Each item's menu opens from its button, from a right-click (at the pointer), or from Shift+F10
+// or the Menu key (under the item, with its first action focused; see the tree's keydown handler). Opening the menu opens the item,
+// which redraws the tree, so the place to show it is measured on the redrawn item's row.
+function showItemMenu(id, placeOn, { focusFirst = false, afterRelease = false } = {}) {
+  open(id);
+  const node = itemOf(id)?.querySelector(':scope > .node');
+  if (!actionable || !node) return;
+  const box = placeOn(node);
+  const show = () => {
+    if (selectedId !== id || !actionable) return;
+    menu.hidePopover();
+    menuAnchor = { getBoundingClientRect: () => box };
+    menu.showPopover();
+    // Placed assuming a narrower menu; keep the whole of it on screen.
+    const overflow = menu.getBoundingClientRect().right - (innerWidth - 8);
+    if (overflow > 0) menu.style.left = `${Math.max(8, menu.getBoundingClientRect().left - overflow)}px`;
+    if (focusFirst) menu.querySelector('button:not([hidden]):not(:disabled)')?.focus();
+  };
+  // On Linux and macOS a right-click opens the menu on press, and Firefox closes a popover when
+  // the button is released outside it, so it shows once the button is up.
+  if (afterRelease) addEventListener('pointerup', () => setTimeout(show), { once: true, capture: true });
+  else show();
+}
+
+// A press on an item's button while its menu is open closes the menu, and the click that follows
+// must not open it again.
+let menuWasOpenFor = null;
+$('#tree').addEventListener('pointerdown', (event) => {
+  const button = event.target.closest('.node-menu');
+  menuWasOpenFor = button && menu.matches(':popover-open') ? menu.dataset.target : null;
+});
+
+$('#tree').addEventListener('contextmenu', (event) => {
+  const item = event.target.closest('[role="treeitem"]');
+  if (!item) return;
+  event.preventDefault();
+  const { id } = item.dataset;
+  const { clientX: x, clientY: y } = event;
+  showItemMenu(id, () => new DOMRect(x, y, 0, 0), { afterRelease: Boolean(event.buttons & 2) });
+});
+
 // Keyboard use follows the WAI-ARIA tree pattern: arrows move, Right and Left open, close and
 // step in and out of folders, Home and End jump, Enter or Space opens, and typing a letter jumps to
-// the next item whose name starts with it.
+// the next item whose name starts with it. Shift+F10 or the Menu key opens the item's menu.
 const typeahead = { text: '', timer: 0 };
 $('#tree').addEventListener('keydown', (event) => {
   const item = event.target.closest('[role="treeitem"]');
   if (!item || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+    event.preventDefault();
+    return showItemMenu(item.dataset.id, (node) => node.getBoundingClientRect(), { focusFirst: true });
+  }
   const items = visibleItems();
   const index = items.indexOf(item);
   const { id } = item.dataset;
@@ -1043,13 +1100,19 @@ function placePopover(popover, button, { align = 'right' } = {}) {
   }
 }
 
-// The More menu remembers the item it opened for and closes if the selection changes under it.
+// The item menu remembers the item it opened for and closes if the selection changes under it.
 const deleteItem = menu.querySelector('[data-action="delete"]');
+// Where the menu shows: under an item's button, at the pointer, or under the item. See showItemMenu.
+let menuAnchor = null;
 // Placed before it shows, so it never flashes in the wrong spot. A folder gets only the items
 // that apply to folders.
 menu.addEventListener('beforetoggle', (event) => {
   if (event.newState !== 'open') return;
+  if (!menuAnchor) return event.preventDefault();
   menu.dataset.target = selectedId;
+  // Here rather than on close: a quick close and reopen can come as a single toggle event.
+  delete deleteItem.dataset.armedFor;
+  deleteItem.querySelector('.label').textContent = 'Delete';
   const folder = isFolder(selectedId);
   for (const el of menu.querySelectorAll('[data-for="collection"]')) el.hidden = folder;
   if (!api.windows) {
@@ -1057,12 +1120,13 @@ menu.addEventListener('beforetoggle', (event) => {
       menu.querySelector(`[data-action="${action}"]`).hidden = true;
     }
   }
-  placePopover(menu, $('#more'));
+  placePopover(menu, menuAnchor, { align: 'left' });
 });
 menu.addEventListener('toggle', (event) => {
   if (event.newState === 'closed') {
-    delete deleteItem.dataset.armedFor;
-    deleteItem.querySelector('.label').textContent = 'Delete';
+    // Opened from the keyboard, focus went into the menu; send it back to the tree.
+    if (menuAnchor && menu.contains(document.activeElement)) itemOf(selectedId)?.focus();
+    menuAnchor = null;
   }
 });
 
@@ -1209,7 +1273,7 @@ menu.addEventListener('click', (event) => {
   const item = event.target.closest('[data-action]');
   const action = item?.dataset.action;
   // A click on the icon inside a disabled item can still reach here in some browsers.
-  if (!action || item.disabled || menu.dataset.target !== selectedId || $('#more').disabled) return;
+  if (!action || item.disabled || menu.dataset.target !== selectedId || !actionable) return;
   // Two clicks instead of confirm(): the first arms the item, and the menu stays open.
   // Armed for one item, so a selection that changes in between never deletes another.
   if (action === 'delete' && deleteItem.dataset.armedFor !== selectedId) {

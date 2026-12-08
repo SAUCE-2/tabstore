@@ -33,7 +33,7 @@ To load it by hand, point "Load unpacked" (`chrome://extensions`) or "Load Tempo
 | `src/` | The extension itself, loaded as is: no bundler, plain ES modules. |
 | `src/manifest.json` | One manifest for both browsers. Chromium reads `background.service_worker`, Firefox reads `background.scripts`. |
 | `src/background.js` | Toolbar button, right-click menus, keyboard commands and the `ts` address bar keyword. |
-| `src/tabstore.html`, `.js`, `.css` | The TabStore page: a sidebar of collections, the open collection, search, Restore and the More menu. The stylesheet is shared with the options page. |
+| `src/tabstore.html`, `.js`, `.css` | The TabStore page: a sidebar of collections, the open collection, search, Restore, and a menu of actions on each sidebar item. The stylesheet is shared with the options page. |
 | `src/options.html`, `.js` | The options page (settings, never-saved sites, S3 sync, import and export), opened by the Options button or the browser's extension options. |
 | `src/popup.html`, `.js` | The optional toolbar popup for choosing open tabs and a destination collection before saving. |
 | `src/onboarding.html`, `.js` | The guided setup page opened on first install (and re-openable from Options or the empty TabStore page). |
