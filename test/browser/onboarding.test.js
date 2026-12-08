@@ -1,11 +1,17 @@
 // First-install onboarding flow in a real browser.
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, launch, openTabStore, tabsSeenByExtension, until } from './harness.js';
+import { inExtension, launch, openTabStore, resetBrowser, tabsSeenByExtension, until } from './harness.js';
 
-test('fresh install opens the onboarding page automatically', async (t) => {
-  const { browser, optionsUrl, onboardingUrl } = await launch();
-  t.after(() => browser.close());
+let env;
+before(async () => {
+  env = await launch();
+});
+after(() => env?.browser.close());
+
+test('fresh install opens the onboarding page automatically', async () => {
+  const { browser, optionsUrl, onboardingUrl } = env;
+  env.used = true;
 
   const options = await openTabStore(browser, optionsUrl);
   let tab;
@@ -20,9 +26,9 @@ test('fresh install opens the onboarding page automatically', async (t) => {
   assert.equal(await page.$eval('[data-step="preferences"]', (el) => el.hidden), false);
 });
 
-test('walking through onboarding saves preferences, imports tabs, switches S3 presets and finishes to TabStore', async (t) => {
-  const { browser, pageUrl, onboardingUrl } = await launch();
-  t.after(() => browser.close());
+test('walking through onboarding saves preferences, imports tabs, switches S3 presets and finishes to TabStore', async () => {
+  await resetBrowser(env);
+  const { browser, pageUrl, onboardingUrl } = env;
 
   const page = await openTabStore(browser, onboardingUrl);
 
@@ -66,12 +72,9 @@ test('walking through onboarding saves preferences, imports tabs, switches S3 pr
   assert.equal((await inExtension(page, ({ store }) => store.getCollections())).length, 1);
 });
 
-test('onboarding can be reopened from Options and from the empty TabStore page', async (t) => {
-  const { browser, pageUrl, optionsUrl, onboardingUrl } = await launch();
-  t.after(() => browser.close());
-
-  const tabstore = await openTabStore(browser, pageUrl);
-  for (const other of await browser.pages()) if (other !== tabstore) await other.close();
+test('onboarding can be reopened from Options and from the empty TabStore page', async () => {
+  const tabstore = await resetBrowser(env);
+  const { browser, optionsUrl, onboardingUrl } = env;
 
   // Empty state links directly to onboarding.html.
   const emptyHref = await tabstore.$eval('#empty #open-onboarding', (el) => el.href);
@@ -83,9 +86,9 @@ test('onboarding can be reopened from Options and from the empty TabStore page',
   await until(async () => (await tabsSeenByExtension(options)).some((t) => t.url === onboardingUrl), 'Options to open onboarding');
 });
 
-test('onboarding imports a JSON backup file with folders and metadata and summarises it', async (t) => {
-  const { browser, onboardingUrl } = await launch();
-  t.after(() => browser.close());
+test('onboarding imports a JSON backup file with folders and metadata and summarises it', async () => {
+  await resetBrowser(env);
+  const { browser, onboardingUrl } = env;
 
   const page = await openTabStore(browser, onboardingUrl);
   const backup = JSON.stringify({

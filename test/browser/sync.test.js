@@ -1,8 +1,25 @@
 // End-to-end S3 sync and conflict resolution in real browsers against a local S3-compatible mock.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startS3Mock } from '../s3-mock.js';
-import { inExtension, launch, openTabStore, until } from './harness.js';
+import { createBrowserPool, inExtension, openTabStore, until } from './harness.js';
+
+const pool = createBrowserPool(2);
+after(() => pool.close());
+
+async function setupPair(t) {
+  const s3 = await startS3Mock();
+  t.after(() => s3.close());
+  const [a, b] = await Promise.all([pool.acquire(t), pool.acquire(t)]);
+  return { s3, a, b, pageA: a.control, pageB: b.control };
+}
+
+async function setupOne(t, { withS3 = false } = {}) {
+  const s3 = withS3 ? await startS3Mock() : null;
+  if (s3) t.after(() => s3.close());
+  const env = await pool.acquire(t);
+  return { env, page: env.control, s3 };
+}
 
 const configureSync = (page, config) =>
   inExtension(page, async (_, cfg) => (await import('/lib/sync.js')).saveSyncConfig(cfg), config);
@@ -34,17 +51,7 @@ const deleteFolderInTree = (page, id) =>
   );
 
 test('two browsers sync collections, edits and deletions through S3', async (t) => {
-  const s3 = await startS3Mock();
-  const a = await launch();
-  const b = await launch();
-  t.after(async () => {
-    await a.browser.close();
-    await b.browser.close();
-    s3.close();
-  });
-
-  const pageA = await openTabStore(a.browser, a.pageUrl);
-  const pageB = await openTabStore(b.browser, b.pageUrl);
+  const { s3, pageA, pageB } = await setupPair(t);
   await configureSync(pageA, s3.config);
   await configureSync(pageB, s3.config);
 
@@ -77,17 +84,7 @@ test('two browsers sync collections, edits and deletions through S3', async (t) 
 });
 
 test('conflicting edits pause the collection and can be resolved side-by-side', async (t) => {
-  const s3 = await startS3Mock();
-  const a = await launch();
-  const b = await launch();
-  t.after(async () => {
-    await a.browser.close();
-    await b.browser.close();
-    s3.close();
-  });
-
-  const pageA = await openTabStore(a.browser, a.pageUrl);
-  const pageB = await openTabStore(b.browser, b.pageUrl);
+  const { s3, pageA, pageB } = await setupPair(t);
   await configureSync(pageA, s3.config);
   await configureSync(pageB, s3.config);
 
@@ -144,17 +141,7 @@ test('conflicting edits pause the collection and can be resolved side-by-side', 
 });
 
 test('a sync waits for an edit in progress before it applies a change from the bucket', async (t) => {
-  const s3 = await startS3Mock();
-  const a = await launch();
-  const b = await launch();
-  t.after(async () => {
-    await a.browser.close();
-    await b.browser.close();
-    s3.close();
-  });
-
-  const pageA = await openTabStore(a.browser, a.pageUrl);
-  const pageB = await openTabStore(b.browser, b.pageUrl);
+  const { s3, pageA, pageB } = await setupPair(t);
   await configureSync(pageA, s3.config);
   await configureSync(pageB, s3.config);
 
@@ -204,10 +191,7 @@ test('a sync waits for an edit in progress before it applies a change from the b
 });
 
 test('the periodic sync alarm follows the settings without restarting its interval', async (t) => {
-  const env = await launch();
-  t.after(() => env.browser.close());
-
-  const page = await openTabStore(env.browser, env.pageUrl);
+  const { page } = await setupOne(t);
   const alarm = () => inExtension(page, ({ api }) => api.alarms.get('tabstore-sync-periodic'));
   // Saving the settings never contacts the bucket, so the endpoint needn't exist.
   const config = { enabled: true, endpoint: 'https://s3.example.com', region: 'auto', bucket: 'b', folder: 'tabstore/', accessKeyId: 'k', secretAccessKey: 's', intervalMinutes: 15 };
@@ -229,12 +213,7 @@ test('the periodic sync alarm follows the settings without restarting its interv
 });
 
 test('the options page shows sync settings and runs Sync now', async (t) => {
-  const s3 = await startS3Mock();
-  const env = await launch();
-  t.after(async () => {
-    await env.browser.close();
-    s3.close();
-  });
+  const { env, s3 } = await setupOne(t, { withS3: true });
 
   const options = await openTabStore(env.browser, env.optionsUrl);
   await configureSync(options, s3.config);
@@ -255,17 +234,7 @@ const enterPassphrase = (page, passphrase, options) =>
   }, [passphrase, options]);
 
 test('encrypting an existing folder re-uploads every record sealed, and the other browser needs the passphrase', async (t) => {
-  const s3 = await startS3Mock();
-  const a = await launch();
-  const b = await launch();
-  t.after(async () => {
-    await a.browser.close();
-    await b.browser.close();
-    s3.close();
-  });
-
-  const pageA = await openTabStore(a.browser, a.pageUrl);
-  const pageB = await openTabStore(b.browser, b.pageUrl);
+  const { s3, pageA, pageB } = await setupPair(t);
   await configureSync(pageA, s3.config);
   await configureSync(pageB, s3.config);
 
@@ -339,15 +308,10 @@ test('encrypting an existing folder re-uploads every record sealed, and the othe
 });
 
 test('the options page turns encryption on and unlocks it', async (t) => {
-  const s3 = await startS3Mock();
-  const env = await launch();
-  t.after(async () => {
-    await env.browser.close();
-    s3.close();
-  });
+  const { env, page, s3 } = await setupOne(t, { withS3: true });
 
   // Saved before Options opens, as reloading never finishes in Firefox over WebDriver BiDi.
-  await configureSync(await openTabStore(env.browser, env.pageUrl), s3.config);
+  await configureSync(page, s3.config);
   const options = await openTabStore(env.browser, env.optionsUrl);
   const state = () => options.$eval('#encryption-state', (el) => el.textContent);
   await until(async () => (await state()) === 'Not encrypted', 'not encrypted state');
@@ -374,17 +338,7 @@ test('the options page turns encryption on and unlocks it', async (t) => {
 });
 
 test('two browsers sync nested folders, collections in folders, moves and deletions through S3', async (t) => {
-  const s3 = await startS3Mock();
-  const a = await launch();
-  const b = await launch();
-  t.after(async () => {
-    await a.browser.close();
-    await b.browser.close();
-    s3.close();
-  });
-
-  const pageA = await openTabStore(a.browser, a.pageUrl);
-  const pageB = await openTabStore(b.browser, b.pageUrl);
+  const { s3, pageA, pageB } = await setupPair(t);
   await configureSync(pageA, s3.config);
   await configureSync(pageB, s3.config);
 
@@ -437,17 +391,7 @@ test('two browsers sync nested folders, collections in folders, moves and deleti
 });
 
 test('conflicting folder edits show side-by-side in the dialogue and resolve cleanly', async (t) => {
-  const s3 = await startS3Mock();
-  const a = await launch();
-  const b = await launch();
-  t.after(async () => {
-    await a.browser.close();
-    await b.browser.close();
-    s3.close();
-  });
-
-  const pageA = await openTabStore(a.browser, a.pageUrl);
-  const pageB = await openTabStore(b.browser, b.pageUrl);
+  const { s3, pageA, pageB } = await setupPair(t);
   await configureSync(pageA, s3.config);
   await configureSync(pageB, s3.config);
 
@@ -533,17 +477,7 @@ test('conflicting folder edits show side-by-side in the dialogue and resolve cle
 });
 
 test('encrypted sync seals folders and decrypts folder changes across browsers', async (t) => {
-  const s3 = await startS3Mock();
-  const a = await launch();
-  const b = await launch();
-  t.after(async () => {
-    await a.browser.close();
-    await b.browser.close();
-    s3.close();
-  });
-
-  const pageA = await openTabStore(a.browser, a.pageUrl);
-  const pageB = await openTabStore(b.browser, b.pageUrl);
+  const { s3, pageA, pageB } = await setupPair(t);
   await configureSync(pageA, s3.config);
   await configureSync(pageB, s3.config);
 
@@ -588,10 +522,7 @@ test('encrypted sync seals folders and decrypts folder changes across browsers',
 });
 
 test('missing endpoint permission is detected and reported cleanly in Chromium and Firefox', async (t) => {
-  const env = await launch();
-  t.after(() => env.browser.close());
-
-  const page = await openTabStore(env.browser, env.pageUrl);
+  const { page } = await setupOne(t);
   const config = {
     enabled: true,
     endpoint: 'https://ungranted.example.com',
@@ -617,17 +548,7 @@ test('missing endpoint permission is detected and reported cleanly in Chromium a
 });
 
 test('the banner offers Retry after a failed sync, and a conflict being resolved disables its choices', async (t) => {
-  const s3 = await startS3Mock();
-  const a = await launch();
-  const b = await launch();
-  t.after(async () => {
-    await a.browser.close();
-    await b.browser.close();
-    s3.close();
-  });
-
-  const pageA = await openTabStore(a.browser, a.pageUrl);
-  const pageB = await openTabStore(b.browser, b.pageUrl);
+  const { s3, pageA, pageB } = await setupPair(t);
   const banner = () => pageA.$eval('#sync-banner', (el) => ({ hidden: el.hidden, error: el.classList.contains('is-error'), text: el.textContent }));
 
   await configureSync(pageA, { ...s3.config, bucket: 'missing-bucket' });

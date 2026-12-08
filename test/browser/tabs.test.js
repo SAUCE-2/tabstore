@@ -1,23 +1,19 @@
 // Saving, restoring and managing collections in a real browser with the real extension loaded.
-// Each test starts its own browser, so no state leaks between tests; they run concurrently up to
-// four at a time to keep the suite fast without overloading CI runners.
+// Reuses a small pool of browsers and wipes all extension state and extra tabs between tests.
 import { availableParallelism } from 'node:os';
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, kind, launch, newWindow, openTabStore, retryDetached, startSite, until } from './harness.js';
+import { createBrowserPool, inExtension, kind, newWindow, openTabStore, retryDetached, startSite, until } from './harness.js';
+
+const POOL_SIZE = Math.min(3, availableParallelism());
+const pool = createBrowserPool(POOL_SIZE);
+after(() => pool.close());
 
 async function setup(t) {
-  const env = await launch();
+  const env = await pool.acquire(t);
   const site = await startSite();
-  t.after(async () => {
-    await env.browser.close();
-    site.close();
-  });
-  // A TabStore page in the first window, used to drive and inspect the extension.
-  const control = await openTabStore(env.browser, env.pageUrl);
-  // Close the browser's starting blank tab, so a blank tab always means one still loading.
-  for (const page of await env.browser.pages()) if (page !== control) await page.close();
-  return { ...env, site, control };
+  t.after(() => site.close());
+  return { ...env, site };
 }
 
 // Firefox shows a just-created tab as about:blank until it starts loading, so this waits until
@@ -64,7 +60,7 @@ const seed = (page, text) =>
 const seedTabs = (page, tabs) =>
   inExtension(page, async ({ store }, tabs) => store.putCollections([(await import('/lib/collections.js')).newCollection(tabs)]), tabs);
 
-describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () => {
+describe('TabStore', { concurrency: POOL_SIZE }, () => {
   test('saving a window stores its unpinned tabs in order, closes them and switches to a pinned TabStore tab', async (t) => {
     const { control, site } = await setup(t);
     const win = await newWindow(control, [site.url('pinned'), site.url('a'), site.url('b')], [0]);
@@ -348,6 +344,19 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     // outside, through CDP: Puppeteer files the incognito pages under its default context, but CDP
     // gives them the incognito profile's own browserContextId.
     const cdp = await browser.target().createCDPSession();
+    t.after(async () => {
+      try {
+        const { targetInfos } = await cdp.send('Target.getTargets');
+        const regular = targetInfos.find((x) => x.url === control.url())?.browserContextId;
+        for (const info of targetInfos) {
+          if (info.type === 'page' && info.browserContextId !== regular) {
+            await cdp.send('Target.closeTarget', { targetId: info.targetId }).catch(() => {});
+          }
+        }
+      } finally {
+        await cdp.detach().catch(() => {});
+      }
+    });
     const privatePages = async () => {
       const { targetInfos } = await cdp.send('Target.getTargets');
       const regular = targetInfos.find((x) => x.url === control.url()).browserContextId;
@@ -919,8 +928,17 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await omnibox(control, (o) => o.enter('banana', 'currentTab'));
     const state = await windowState(control, win);
     assert.deepEqual(state.tabs.map((x) => [x.page ? 'tabstore' : x.url, x.active]), [['tabstore', true], [site.url('elsewhere'), false]]);
+    const href = (p) => p.evaluate(() => location.href).catch(() => '');
     let page;
-    await until(async () => (page = (await browser.pages()).find((p) => p.url().startsWith(pageUrl) && p !== control)));
+    await until(async () => {
+      for (const p of await browser.pages()) {
+        if (p !== control && !p.isClosed() && (await href(p)).startsWith(pageUrl)) {
+          page = p;
+          return true;
+        }
+      }
+      return false;
+    });
     await page.waitForSelector('html[data-ready]');
     assert.equal(await page.$eval('#search', (el) => el.value), 'banana');
     assert.deepEqual(await shown(page), [['banana']]);

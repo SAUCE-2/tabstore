@@ -1,16 +1,16 @@
 // Undo toast for destructive actions on the TabStore page: single-tab delete (including the last
 // tab in a collection), multi-select delete, collection delete, folder delete, single-collection
 // dedupe and dedupe-all.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, kind, launch, openTabStore, until } from './harness.js';
+import { createBrowserPool, inExtension, kind, openTabStore, retryDetached, until } from './harness.js';
+
+const pool = createBrowserPool(1);
+after(() => pool.close());
 
 async function setup(t) {
-  const env = await launch();
-  t.after(() => env.browser.close());
-  const page = await openTabStore(env.browser, env.pageUrl);
-  for (const other of await env.browser.pages()) if (other !== page) await other.close();
-  return { ...env, page };
+  const env = await pool.acquire(t);
+  return { ...env, page: env.control };
 }
 
 const seed = (page, text, { name = '', folderId = null, updatedAt = 100 } = {}) =>
@@ -52,11 +52,23 @@ async function menu(page, action) {
 }
 
 async function clickTreeItem(page, name) {
-  const item = await page.evaluateHandle(
-    (name) => [...document.querySelectorAll('#tree [role="treeitem"]')].find((li) => li.querySelector(':scope > .node .label').textContent === name),
-    name,
+  await until(
+    () =>
+      page.evaluate(
+        (name) => [...document.querySelectorAll('#tree [role="treeitem"] > .node .label')].some((el) => el.textContent === name),
+        name,
+      ),
+    `tree item "${name}"`,
   );
-  await (await item.$(':scope > .node .label')).click();
+  await retryDetached(async () => {
+    const item = await page.evaluateHandle(
+      (name) => [...document.querySelectorAll('#tree [role="treeitem"]')].find((li) => li.querySelector(':scope > .node .label').textContent === name),
+      name,
+    );
+    const label = await item.$(':scope > .node .label');
+    if (!label) throw new Error('Node is detached from document');
+    await label.click();
+  });
 }
 
 test('undo restores a single deleted tab in order, including when it was the last tab in a collection', async (t) => {
@@ -221,7 +233,12 @@ test('the undo toast stays within a narrow viewport without overflowing', async 
   const { page } = await setup(t);
   // Firefox rejects WebDriver BiDi setViewport on moz-extension:// pages, so resize via the extension API there.
   if (kind === 'firefox') {
-    await inExtension(page, async ({ api }) => api.windows.update((await api.windows.getCurrent()).id, { width: 360, height: 640 }));
+    const original = await inExtension(page, async ({ api }) => {
+      const win = await api.windows.getCurrent();
+      await api.windows.update(win.id, { width: 360, height: 640 });
+      return { id: win.id, width: win.width, height: win.height };
+    });
+    t.after(() => inExtension(page, ({ api }, { id, width, height }) => api.windows.update(id, { width, height }), original).catch(() => {}));
   } else {
     await page.setViewport({ width: 360, height: 640 });
   }

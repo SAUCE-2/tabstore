@@ -1,19 +1,16 @@
 // The optional toolbar action popup: setting toggle, tab selection, naming/appending and Open TabStore.
-import { availableParallelism } from 'node:os';
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, launch, newWindow, openTabStore, startSite } from './harness.js';
+import { createBrowserPool, inExtension, navigateReady, newWindow, openTabStore, startSite } from './harness.js';
+
+const pool = createBrowserPool(1);
+after(() => pool.close());
 
 async function setup(t) {
-  const env = await launch();
+  const env = await pool.acquire(t);
   const site = await startSite();
-  t.after(async () => {
-    await env.browser.close();
-    site.close();
-  });
-  const control = await openTabStore(env.browser, env.pageUrl);
-  for (const page of await env.browser.pages()) if (page !== control) await page.close();
-  return { ...env, site, control };
+  t.after(() => site.close());
+  return { ...env, site };
 }
 
 const windowState = (control, windowId) =>
@@ -44,21 +41,7 @@ const until = async (check, what = check.toString()) => {
 
 const getPopup = (control) => inExtension(control, ({ api }) => api.action.getPopup({}));
 
-// Navigates an already-opened tab (in the control window) to `url` and waits for its ready marker.
-async function navigateReady(page, url) {
-  for (let attempt = 1; ; attempt++) {
-    page.goto(url).catch(() => {});
-    try {
-      await page.waitForSelector('html[data-ready]', { timeout: 10_000 });
-      return page;
-    } catch (error) {
-      if (attempt === 5) throw error;
-      await new Promise((r) => setTimeout(r, 100 * attempt));
-    }
-  }
-}
-
-describe('Action popup', { concurrency: Math.min(4, availableParallelism()) }, () => {
+describe('Action popup', () => {
   test('off by default, selecting popup configures and clears the toolbar popup, and legacy useActionPopup still works', async (t) => {
     const { browser, optionsUrl, control } = await setup(t);
     assert.equal(await getPopup(control), '');
