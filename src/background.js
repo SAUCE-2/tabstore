@@ -1,32 +1,27 @@
 // Entry point for both browsers: Chromium runs it as a service worker, Firefox as an event page.
 // Listeners are registered at the top level so the browser can wake the script for them.
-import { excludeSiteOf, openPage, runCommand, runToolbarAction, saveAllWindows, saveChosenTabs, saveTabs } from './lib/actions.js';
+import { excludeSiteOf, runCommand, runToolbarAction, saveChosenTabs } from './lib/actions.js';
 import * as omnibox from './lib/omnibox.js';
 import { api, getSettings, onStorageChanged } from './lib/store.js';
 import { initBackgroundSync } from './lib/sync.js';
 
-api.action.onClicked.addListener((tab) => runToolbarAction(tab));
+api.action.onClicked.addListener(runToolbarAction);
 
 async function applyActionPopup() {
   const { toolbarAction } = await getSettings();
   await api.action.setPopup({ popup: toolbarAction === 'popup' ? 'popup.html' : '' });
 }
 
-api.runtime.onStartup.addListener(() => {
-  applyActionPopup();
-});
+api.runtime.onStartup.addListener(applyActionPopup);
 
 onStorageChanged((changes) => {
   if (changes.settings) applyActionPopup();
 });
 
+// The popup sends { type: 'save-chosen', windowId, tabIds, collectionId, name, closeTabs }.
 api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type !== 'save-chosen') return;
-  saveChosenTabs(message.windowId, message.tabIds, {
-    collectionId: message.collectionId ?? null,
-    name: message.name ?? '',
-    closeTabs: message.closeTabs ?? true,
-  }).then(
+  saveChosenTabs(message.windowId, message.tabIds, message).then(
     ({ ok, collection }) => sendResponse({ ok, id: collection?.id ?? null }),
     (error) => sendResponse({ ok: false, error: error.message }),
   );
@@ -71,15 +66,12 @@ api.runtime.onInstalled.addListener(async ({ reason }) => {
   }
 });
 
-// Not in Firefox for Android, which has no contextMenus API.
+// Not in Firefox for Android, which has no contextMenus API. Apart from "exclude", a menu item's id
+// is the keyboard command's name with ':' for '-'.
 if (api.contextMenus) {
-  api.contextMenus.onClicked.addListener((info, tab) => {
-    const id = info.menuItemId;
-    if (id === 'open') openPage(tab.windowId);
-    else if (id === 'save-all') saveAllWindows(tab.windowId);
-    else if (id === 'exclude') excludeSiteOf(info.pageUrl);
-    else if (id.startsWith('save:')) saveTabs(id.slice(5), tab);
-  });
+  api.contextMenus.onClicked.addListener(({ menuItemId, pageUrl }, tab) =>
+    menuItemId === 'exclude' ? excludeSiteOf(pageUrl) : runCommand(menuItemId.replace(':', '-'), tab),
+  );
 }
 
 // Not in Firefox for Android, which has no address bar API.
@@ -92,7 +84,7 @@ if (api.omnibox) {
 
 // Not in Firefox for Android, which has no keyboard shortcut API.
 if (api.commands) {
-  api.commands.onCommand.addListener((command, tab) => runCommand(command, tab));
+  api.commands.onCommand.addListener(runCommand);
 }
 
 applyActionPopup();

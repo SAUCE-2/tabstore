@@ -1,10 +1,21 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { newCollection } from '../src/lib/collections.js';
+import { fakeBrowser } from './fake-browser.js';
+
+// This file's own process is desktop Firefox; scenarios for another browser run in a child process.
+const browser = (globalThis.browser = fakeBrowser({ firefox: true }));
+const actions = await import('../src/lib/actions.js');
+const omnibox = await import('../src/lib/omnibox.js');
+const store = await import('../src/lib/store.js');
 
 const execFileAsync = promisify(execFile);
 const root = new URL('../', import.meta.url).href;
+const ICON = 'data:image/png;base64,AAAA';
+
+beforeEach(() => browser.reset());
 
 // Runs a small ES module snippet in a fresh Node process so each scenario can stub a different
 // browser API surface before importing src/ modules (which bind `api` and `isFirefox` at load).
@@ -15,133 +26,96 @@ async function runInIsolatedBrowser(script) {
   return JSON.parse(stdout.trim());
 }
 
+test('Firefox creates restored background tabs already discarded, and a URL it refuses stays saved', async () => {
+  await store.updateSettings(() => ({ discardRestoredTabs: true }));
+  const { windowId } = browser.openWindow([{ url: browser.runtime.getURL('tabstore.html'), active: true }]);
+  const collection = newCollection([
+    { url: 'https://a.test/', title: 'Alpha' },
+    { url: 'about:config', title: 'Config' },
+  ]);
+  await store.putCollections([collection]);
+
+  await actions.restoreCollection(collection.id, windowId);
+
+  const [, ...restored] = browser.allTabs();
+  assert.deepEqual(
+    restored.map((t) => [t.url, t.title, t.discarded, t.active]),
+    [['https://a.test/', 'Alpha', true, false]],
+  );
+  assert.deepEqual((await store.getCollection(collection.id)).tabs.map((t) => t.url), ['about:config']);
+});
+
+test('Firefox caches the favicons of every tab it saves, however it saves them', async () => {
+  const one = browser.openWindow([{ url: 'https://a.test/', favIconUrl: ICON, active: true }]);
+  const collection = await actions.saveWindow(one.windowId);
+  const two = browser.openWindow([{ url: 'https://b.test/', favIconUrl: ICON }]);
+  await actions.saveChosenTabs(two.windowId, two.tabIds, { collectionId: collection.id });
+  const three = browser.openWindow([{ url: 'https://c.test/', favIconUrl: ICON }]);
+  await actions.saveAllWindows(three.windowId);
+
+  const { byUrl } = await store.getFavicons();
+  assert.deepEqual(Object.keys(byUrl).sort(), ['https://a.test/', 'https://b.test/', 'https://c.test/']);
+});
+
+test('Firefox opens a private window only once TabStore may run in private windows', async () => {
+  assert.equal(await actions.privateWindowNeedsPermission(), true);
+  browser.extension.incognitoAllowed = true;
+  assert.equal(await actions.privateWindowNeedsPermission(), false);
+});
+
+test('Firefox shows address bar suggestions as plain text', async () => {
+  await store.putCollections([newCollection([{ url: 'https://a.test/', title: 'Apple <pie>' }])]);
+  assert.equal(omnibox.defaultSuggestion.description, 'Search your saved tabs in TabStore');
+  assert.deepEqual(await omnibox.suggestions('apple'), [{ content: 'https://a.test/', description: 'Apple <pie> - https://a.test/' }]);
+});
+
 test('background startup and tab actions work on Firefox for Android without contextMenus, omnibox, commands or windows', async () => {
   const result = await runInIsolatedBrowser(`
     const root = process.env.TABSTORE_ROOT;
-    const localData = {};
-    const listeners = {};
-    const event = (name) => ({
-      addListener(fn) { (listeners[name] ??= []).push(fn); },
-      removeListener() {},
-    });
-    const createdTabs = [];
-    const updatedTabs = [];
-    const removedTabs = [];
-    let nextTabId = 10;
-    const openTabs = [
-      { id: 1, url: 'https://example.com/a', title: 'Alpha', active: true, pinned: false },
-      { id: 2, url: 'https://example.com/b', title: 'Beta', active: false, pinned: false },
-    ];
-    let popup = null;
-
-    Object.defineProperty(globalThis, 'navigator', {
-      value: { locks: { request: (_name, fn) => fn() } },
-      configurable: true,
-    });
-
-    globalThis.browser = {
-      action: {
-        onClicked: event('action.onClicked'),
-        setPopup: async (details) => { popup = details.popup; },
-      },
-      alarms: {
-        onAlarm: event('alarms.onAlarm'),
-        get: async () => undefined,
-        create: async () => {},
-        clear: async () => true,
-      },
-      extension: {
-        isAllowedIncognitoAccess: async () => false,
-      },
-      permissions: {
-        onRemoved: event('permissions.onRemoved'),
-        contains: async () => false,
-        request: async () => true,
-      },
-      runtime: {
-        getBrowserInfo: async () => ({ name: 'Fennec' }),
-        getURL: (path) => 'moz-extension://android-test/' + path,
-        onInstalled: event('runtime.onInstalled'),
-        onStartup: event('runtime.onStartup'),
-        onMessage: event('runtime.onMessage'),
-      },
-      storage: {
-        onChanged: event('storage.onChanged'),
-        local: {
-          get: async (keys) => {
-            if (keys == null) return { ...localData };
-            if (typeof keys === 'string') return { [keys]: localData[keys] };
-            return Object.fromEntries(keys.map((k) => [k, localData[k]]));
-          },
-          set: async (obj) => { Object.assign(localData, obj); },
-          remove: async (keys) => {
-            for (const k of Array.isArray(keys) ? keys : [keys]) delete localData[k];
-          },
-        },
-        session: {
-          get: async () => ({}),
-          set: async () => {},
-          remove: async () => {},
-        },
-      },
-      tabs: {
-        onUpdated: event('tabs.onUpdated'),
-        onRemoved: event('tabs.onRemoved'),
-        query: async (filter) => {
-          if ('windowId' in filter) throw new Error('unexpected windowId in tabs.query');
-          return openTabs.slice();
-        },
-        create: async (opts) => {
-          if (opts.pinned) throw new Error('pinned is not supported on Android');
-          const tab = { id: nextTabId++, ...opts };
-          createdTabs.push(opts);
-          openTabs.push(tab);
-          return tab;
-        },
-        update: async (id, opts) => {
-          updatedTabs.push({ id, opts });
-          return { id, ...opts };
-        },
-        remove: async (ids) => {
-          removedTabs.push(ids);
-        },
-      },
-    };
+    const { fakeBrowser } = await import(root + 'test/fake-browser.js');
+    const browser = (globalThis.browser = fakeBrowser({ firefox: true, android: true }));
+    browser.openWindow([
+      { url: 'https://example.com/a', title: 'Alpha', active: true },
+      { url: 'https://example.com/b', title: 'Beta' },
+    ]);
+    const tabs = () => browser.allTabs().map((t) => [t.url, t.pinned, t.active]);
 
     await import(root + 'src/background.js');
-    for (const fn of listeners['runtime.onInstalled']) await fn({ reason: 'install' });
+    await Promise.all(browser.runtime.onInstalled.emit({ reason: 'install' }));
 
     const actions = await import(root + 'src/lib/actions.js');
     const winId = await actions.currentWindowId();
     const privateHint = await actions.privateWindowNeedsPermission();
     const [saved] = await actions.saveAllWindows();
+    const afterSave = tabs();
     const restoredPrivate = await actions.restoreCollectionInPrivateWindow(saved.id);
     await actions.restoreCollectionInNewWindow(saved.id);
 
     console.log(JSON.stringify({
-      popup,
+      popup: browser.action.popup,
       winId,
       privateHint,
-      onboardingOpened: createdTabs.some((t) => t.url.endsWith('/onboarding.html')),
-      tabstoreOpenedWithoutPinned: createdTabs.some((t) => t.url.includes('/tabstore.html') && !t.pinned),
-      savedCount: saved.tabs.length,
-      removedTabs,
+      savedId: saved.id,
+      afterSave,
       restoredPrivate,
-      restoredTabs: createdTabs.filter((t) => t.url.startsWith('https://example.com/')).map((t) => t.url),
-      updatedCount: updatedTabs.length,
+      afterRestore: tabs(),
     }));
   `);
 
+  const ext = 'moz-extension://fake/';
   assert.equal(result.popup, '');
   assert.equal(result.winId, undefined);
   assert.equal(result.privateHint, false);
-  assert.equal(result.onboardingOpened, true);
-  assert.equal(result.tabstoreOpenedWithoutPinned, true);
-  assert.equal(result.savedCount, 2);
-  assert.deepEqual(result.removedTabs, [[1, 2]]);
+  assert.deepEqual(result.afterSave, [
+    [`${ext}onboarding.html`, false, false],
+    [`${ext}tabstore.html#${result.savedId}`, false, true],
+  ]);
   assert.equal(result.restoredPrivate, null);
-  assert.deepEqual(result.restoredTabs, ['https://example.com/a', 'https://example.com/b']);
-  assert.ok(result.updatedCount >= 1);
+  assert.deepEqual(result.afterRestore, [
+    ...result.afterSave,
+    ['https://example.com/a', false, false],
+    ['https://example.com/b', false, false],
+  ]);
 });
 
 test('Firefox sync requests browsingActivity synchronously, handles denial/fallback and stops sync on revocation', async () => {

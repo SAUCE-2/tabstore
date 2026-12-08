@@ -1,81 +1,55 @@
 // Snapshots and inverse patches for undoing destructive actions on the TabStore page.
 // Pure functions only: no browser APIs, so node:test covers all of it.
 
-const nextUpdatedAt = (record, current, now) =>
-  Math.max(now, (record.updatedAt ?? 0) + 1, (current?.updatedAt ?? 0) + 1);
+const byId = (records) => new Map(records.map((r) => [r.id, r]));
 
-// Captures the pre-mutation state of every collection and folder affected by an updateTree patch.
+// One kind of record (collections or folders) as it was before `changed` and `deleted` were
+// written: copies of the records they change or delete, and the ids of the ones they create.
+function capture(before, changed = [], deleted = []) {
+  const prev = byId(before);
+  const touched = new Set([...changed.filter((r) => prev.get(r.id) !== r).map((r) => r.id), ...deleted]);
+  return {
+    restore: [...touched].filter((id) => prev.has(id)).map((id) => structuredClone(prev.get(id))),
+    remove: changed.filter((r) => !prev.has(r.id)).map((r) => r.id),
+  };
+}
+
+// Later than now and than both the snapshot and the record stored now, so sync uploads the
+// restored record rather than keeping the deletion or edit it undoes.
+function restoredAt(record, stored, now) {
+  const latest = stored ? Math.max(record.updatedAt, stored.updatedAt) : record.updatedAt;
+  return Math.max(now, latest + 1);
+}
+
+function restore({ restore, remove }, current, now) {
+  const stored = byId(current);
+  return {
+    changed: restore.map((r) => ({ ...structuredClone(r), updatedAt: restoredAt(r, stored.get(r.id), now) })),
+    deleted: [...remove],
+  };
+}
+
+// Captures what an updateTree patch is about to change, from the tree it is applied to.
 // Returns null when the patch changes nothing.
-export function captureUndo(before, patch = {}) {
-  const beforeCollections = new Map((before.collections ?? []).map((c) => [c.id, c]));
-  const beforeFolders = new Map((before.folders ?? []).map((f) => [f.id, f]));
-  const collections = new Map();
-  const removeCollections = new Set();
-  const folders = new Map();
-  const removeFolders = new Set();
-
-  for (const after of patch.changed ?? []) {
-    const prev = beforeCollections.get(after.id);
-    if (prev === after) continue;
-    if (prev) collections.set(prev.id, structuredClone(prev));
-    else removeCollections.add(after.id);
-  }
-  for (const id of patch.deleted ?? []) {
-    const prev = beforeCollections.get(id);
-    if (prev) collections.set(prev.id, structuredClone(prev));
-  }
-
-  for (const after of patch.changedFolders ?? []) {
-    const prev = beforeFolders.get(after.id);
-    if (prev === after) continue;
-    if (prev) folders.set(prev.id, structuredClone(prev));
-    else removeFolders.add(after.id);
-  }
-  for (const id of patch.deletedFolders ?? []) {
-    const prev = beforeFolders.get(id);
-    if (prev) folders.set(prev.id, structuredClone(prev));
-  }
-
-  if (!collections.size && !removeCollections.size && !folders.size && !removeFolders.size) return null;
-  return {
-    collections: [...collections.values()],
-    removeCollections: [...removeCollections],
-    folders: [...folders.values()],
-    removeFolders: [...removeFolders],
+export function captureUndo(before, patch) {
+  const snapshot = {
+    collections: capture(before.collections, patch.changed, patch.deleted),
+    folders: capture(before.folders, patch.changedFolders, patch.deletedFolders),
   };
+  const empty = Object.values(snapshot).every(({ restore, remove }) => !restore.length && !remove.length);
+  return empty ? null : snapshot;
 }
 
-// Turns a captured snapshot into an updateTree patch that restores every affected record,
-// advancing updatedAt so sync uploads the restored state rather than keeping a deletion or old edit.
-export function applyUndo(snapshot, current = {}, now = Date.now()) {
-  if (!snapshot) return { changed: [], deleted: [], changedFolders: [], deletedFolders: [] };
-  const currentCollections = new Map((current.collections ?? []).map((c) => [c.id, c]));
-  const currentFolders = new Map((current.folders ?? []).map((f) => [f.id, f]));
-  return {
-    changed: snapshot.collections.map((c) => ({
-      ...structuredClone(c),
-      updatedAt: nextUpdatedAt(c, currentCollections.get(c.id), now),
-    })),
-    deleted: [...snapshot.removeCollections],
-    changedFolders: snapshot.folders.map((f) => ({
-      ...structuredClone(f),
-      updatedAt: nextUpdatedAt(f, currentFolders.get(f.id), now),
-    })),
-    deletedFolders: [...snapshot.removeFolders],
-  };
+// Turns a snapshot into the updateTree patch that puts back every record it captured.
+export function applyUndo(snapshot, current, now = Date.now()) {
+  const collections = restore(snapshot.collections, current.collections, now);
+  const folders = restore(snapshot.folders, current.folders, now);
+  return { ...collections, changedFolders: folders.changed, deletedFolders: folders.deleted };
 }
 
-// How many tabs a patch removed across modified and deleted collections.
-export function removedTabCount(before, patch = {}) {
-  const beforeCollections = new Map((before.collections ?? []).map((c) => [c.id, c]));
-  let removed = 0;
-  for (const after of patch.changed ?? []) {
-    const prev = beforeCollections.get(after.id);
-    if (prev) removed += Math.max(0, prev.tabs.length - after.tabs.length);
-  }
-  for (const id of patch.deleted ?? []) {
-    const prev = beforeCollections.get(id);
-    if (prev) removed += prev.tabs.length;
-  }
-  return removed;
+// How many tabs a patch removed: the tabs its collections had before, less those they have after.
+export function removedTabCount(before, { changed = [], deleted = [] }) {
+  const tabsBefore = new Map(before.collections.map((c) => [c.id, c.tabs.length]));
+  const had = [...changed.map((c) => c.id), ...deleted].reduce((sum, id) => sum + tabsBefore.get(id), 0);
+  return had - changed.reduce((sum, c) => sum + c.tabs.length, 0);
 }

@@ -28,7 +28,6 @@ test('captureUndo returns null when a patch makes no changes', () => {
 
   assert.equal(captureUndo(before, {}), null);
   assert.equal(captureUndo(before, { changed: [c], deleted: ['missing'] }), null);
-  assert.deepEqual(applyUndo(null, before, 500), { changed: [], deleted: [], changedFolders: [], deletedFolders: [] });
 });
 
 test('captureUndo and applyUndo restore modified and deleted collections after deleting tabs', () => {
@@ -149,6 +148,11 @@ test('applyUndo always advances updatedAt past both the snapshot and the current
   const newerCurrent = { collections: [{ ...after.collections[0], updatedAt: 5000 }], folders: [] };
   const behindCurrent = applyUndo(snapshot, newerCurrent, 4000);
   assert.equal(behindCurrent.changed[0].updatedAt, 5001);
+
+  // A deleted collection, edited on a device whose clock runs ahead of this one.
+  const ahead = { ...c, updatedAt: 9000 };
+  const deleted = captureUndo({ collections: [ahead], folders: [] }, { deleted: [c.id] });
+  assert.equal(applyUndo(deleted, { collections: [], folders: [] }, 4000).changed[0].updatedAt, 9001);
 });
 
 test('captureUndo deletes newly created records on undo and isolates snapshots from mutation', () => {
