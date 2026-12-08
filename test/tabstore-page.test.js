@@ -1,7 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildTree } from '../src/lib/collections.js';
-import { ALL, formatLabel, moveChoices, newFolderParentId, pageView, parentFolderId, plural, savedAt, shownId } from '../src/lib/tabstore-page.js';
+import {
+  ALL,
+  deletedMessage,
+  deletePatch,
+  formatLabel,
+  moveChoices,
+  newFolderParentId,
+  pageView,
+  parentFolderId,
+  plural,
+  savedAt,
+  shownId,
+} from '../src/lib/tabstore-page.js';
 
 // Work holds Inner (which holds "in") and "work"; Play is empty; "top" is at the top level.
 const folders = [
@@ -95,6 +107,31 @@ test('newFolderParentId puts a new folder inside the open folder or beside the o
   assert.equal(newFolderParentId('in', collections, folders), 'i');
   assert.equal(newFolderParentId('top', collections, folders), null);
   assert.equal(newFolderParentId(ALL, collections, folders), null);
+});
+
+test('deletePatch deletes an unlocked collection, and a folder by moving what was in it up a level', () => {
+  const before = { collections, folders };
+  assert.deepEqual(deletePatch(before, 'top'), { deleted: ['top'] });
+  const locked = { collections: [{ ...collections[0], locked: true }], folders };
+  assert.deepEqual(deletePatch(locked, 'top'), {}, 'a locked collection stays');
+  assert.deepEqual(deletePatch(before, 'gone'), {});
+  const patch = deletePatch(before, 'i');
+  assert.deepEqual(patch.deletedFolders, ['i']);
+  assert.deepEqual(patch.changed.map((c) => [c.id, c.folderId]), [['in', 'w']], 'its collection moves into Work');
+  assert.deepEqual(deletePatch(before, 'w').changedFolders.map((f) => [f.id, f.parentId]), [['i', null]], 'its folder moves to the top level');
+});
+
+test('deletedMessage names what was deleted and where its contents went', () => {
+  const before = { collections, folders };
+  assert.equal(deletedMessage(before, deletePatch(before, 'top'), 'top'), 'Deleted “Top”.');
+  assert.equal(deletedMessage(before, deletePatch(before, 'in'), 'in'), `Deleted “${savedAt(collections[2])}”.`);
+  assert.equal(deletedMessage(before, deletePatch(before, 'p'), 'p'), 'Deleted “Play”.', 'an empty folder');
+  assert.equal(deletedMessage(before, deletePatch(before, 'i'), 'i'), 'Deleted “Inner”. What was in it moved to “Work”.');
+  assert.equal(deletedMessage(before, deletePatch(before, 'w'), 'w'), 'Deleted “Work”. What was in it moved to the top level.');
+  const onlyFolders = { collections: [], folders };
+  assert.equal(deletedMessage(onlyFolders, deletePatch(onlyFolders, 'w'), 'w'), 'Deleted “Work”. What was in it moved to the top level.', 'a folder holding only a folder');
+  const onlyCollections = { collections, folders: folders.filter((f) => f.id !== 'i') };
+  assert.equal(deletedMessage(onlyCollections, deletePatch(onlyCollections, 'w'), 'w'), 'Deleted “Work”. What was in it moved to the top level.', 'a folder holding only a collection');
 });
 
 test('moveChoices offers the top level and every folder by depth, never a folder into itself', () => {

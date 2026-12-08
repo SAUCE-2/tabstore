@@ -1,6 +1,6 @@
 // What the TabStore page shows for the selected item and the search, and the words it uses.
 // Pure functions over the collections, folders and buildTree's tree, no browser APIs.
-import { flattenFolders, folderPath, searchCollections, treeCollections } from './collections.js';
+import { deleteCollection, deleteFolder, flattenFolders, folderPath, searchCollections, treeCollections } from './collections.js';
 import { findNode } from './sidebar.js';
 
 // The selected id that shows every collection, as in tabstore.html#all.
@@ -54,6 +54,23 @@ export function parentFolderId(id, collections, folders) {
 // Where "New folder" puts it: inside the open folder, or beside the open collection.
 export const newFolderParentId = (id, collections, folders) =>
   folders.some((f) => f.id === id) ? id : parentFolderId(id, collections, folders);
+
+// The updateTree patch that deletes a folder, moving what was in it up a level, or an unlocked
+// collection. Empty for a locked or missing collection.
+export function deletePatch({ collections, folders }, id) {
+  if (folders.some((f) => f.id === id)) return deleteFolder(folders, collections, id);
+  const collection = collections.find((c) => c.id === id);
+  return collection && deleteCollection(collection) === null ? { deleted: [id] } : {};
+}
+
+// What deletePatch did to the tree it was given, in words.
+export function deletedMessage(before, patch, id) {
+  const folder = before.folders.find((f) => f.id === id);
+  if (!folder) return `Deleted “${formatLabel(before.collections.find((c) => c.id === id))}”.`;
+  if (!patch.changed.length && !patch.changedFolders.length) return `Deleted “${folder.name}”.`;
+  const parent = before.folders.find((f) => f.id === parentFolderId(id, before.collections, before.folders));
+  return `Deleted “${folder.name}”. What was in it moved to ${parent ? `“${parent.name}”` : 'the top level'}.`;
+}
 
 // The "Move to" dialogue for a folder or collection, { title, current, options }: the top level and
 // every folder, indented by depth, except a folder itself and the folders inside it.

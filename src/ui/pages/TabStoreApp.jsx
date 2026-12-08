@@ -30,11 +30,8 @@ import {
   buildTree,
   clickSelection,
   dedupeCollection,
-  deleteCollection,
-  deleteFolder,
   deleteTabs,
   droppedLinks,
-  folderPath,
   formatCopy,
   limitSelection,
   LINK_DRAG_TYPES,
@@ -58,10 +55,13 @@ import { shouldFocusSearch } from '../../lib/shortcuts.js';
 import { isTypeaheadKey, reveal, setOpen, tabStop, treeKey, typeahead, visibleRows } from '../../lib/sidebar.js';
 import {
   ALL,
+  deletedMessage,
+  deletePatch,
   formatLabel,
   moveChoices,
   newFolderParentId,
   pageView,
+  parentFolderId,
   plural,
   savedAt,
   shownId,
@@ -485,8 +485,7 @@ export function TabStoreApp() {
   );
 
   const applyDestructive = useCallback(
-    async (mutate, describe) => {
-      const prevSelected = stateRef.current.selectedId;
+    async (mutate, describe, prevSelected = stateRef.current.selectedId) => {
       let outcome = null;
       await updateTree((before) => {
         const patch = mutate(before) ?? {};
@@ -998,71 +997,21 @@ export function TabStoreApp() {
         case 'dedupe':
           return handleDedupeCollection(id);
         case 'delete': {
-          const prevSelected = cur.selectedId;
-          const folder = cur.folders.find((f) => f.id === id);
-          if (!folder) {
-            const collection = cur.collections.find((c) => c.id === id);
-            if (!collection || collection.locked) return;
-            setSelected(collection.folderId ?? '');
-            let deletedCollection = null;
-            let snapshot = null;
-            await updateTree((before) => {
-              const target = before.collections.find((c) => c.id === id);
-              if (!target || deleteCollection(target) !== null) return {};
-              const patch = { deleted: [id] };
-              deletedCollection = target;
-              snapshot = captureUndo(before, patch);
-              return patch;
-            });
-            if (!snapshot) {
-              setSelected(prevSelected);
-              return;
-            }
-            showUndo(`Deleted “${formatLabel(deletedCollection)}”.`, () =>
-              restoreSnapshot(snapshot, prevSelected === id ? id : null),
-            );
-            return;
-          }
-          const parent = cur.folders.find((f) => f.id === folderPath(cur.folders, id).at(-1));
-          setSelected(parent?.id ?? '');
-          let deletedFolder = null;
-          let moved = false;
-          let parentAfter = null;
-          let snapshot = null;
-          await updateTree((before) => {
-            const target = before.folders.find((f) => f.id === id);
-            if (!target) return {};
-            const patch = deleteFolder(before.folders, before.collections, id);
-            deletedFolder = target;
-            moved = patch.changed.length + patch.changedFolders.length > 0;
-            const parentId = folderPath(before.folders, id).at(-1);
-            parentAfter = before.folders.find((f) => f.id === parentId) ?? null;
-            snapshot = captureUndo(before, patch);
-            return patch;
-          });
-          if (!snapshot) {
-            setSelected(prevSelected);
-            return;
-          }
-          const message = moved
-            ? `Deleted “${deletedFolder.name}”. What was in it moved to ${parentAfter ? `“${parentAfter.name}”` : 'the top level'}.`
-            : `Deleted “${deletedFolder.name}”.`;
-          showUndo(message, () => restoreSnapshot(snapshot, prevSelected === id ? id : null));
+          // Show where it was while it goes, rather than the first collection; back if nothing went.
+          setSelected(parentFolderId(id, cur.collections, cur.folders) ?? '');
+          const deleted = await applyDestructive(
+            (before) => deletePatch(before, id),
+            { done: (before, patch) => deletedMessage(before, patch, id) },
+            id,
+          );
+          if (!deleted) setSelected(id);
           return;
         }
         default:
           return;
       }
     },
-    [
-      copyCollections,
-      handleDedupeCollection,
-      openMoveDialog,
-      restoreInPrivateWindow,
-      restoreSnapshot,
-      setSelected,
-      showUndo,
-    ],
+    [applyDestructive, copyCollections, handleDedupeCollection, openMoveDialog, restoreInPrivateWindow, setSelected],
   );
 
   const handleItemMenuClick = useCallback(
