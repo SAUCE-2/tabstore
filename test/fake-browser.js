@@ -59,7 +59,7 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
   let focused = null;
 
   const tabsChanged = { onUpdated: event(), onRemoved: event() };
-  const view = (w, t) => ({ ...t, windowId: w.id, index: w.tabs.indexOf(t) });
+  const view = (w, t) => ({ ...t, windowId: w.id, index: w.tabs.indexOf(t), incognito: w.incognito });
   const windowOf = (id) => windows.find((w) => w.id === id);
   const find = (tabId) => {
     for (const w of windows) {
@@ -70,15 +70,17 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
   };
   const activate = (w, t) => w.tabs.forEach((x) => (x.active = x === t));
 
-  function openWindow({ incognito = false } = {}) {
+  function openWindow({ incognito = false, focus = true } = {}) {
     const w = { id: nextId++, incognito, type: 'normal', tabs: [] };
     windows.push(w);
-    focused = w;
+    if (focus) focused = w;
     return w;
   }
 
-  function addTab(w, { url = 'about:blank', title, active = true, pinned = false, index, discarded = false, highlighted = false }) {
-    const t = { id: nextId++, url, title: title ?? url, active: false, pinned, discarded, highlighted };
+  // `fields` are tab properties: url, title, pinned, highlighted, discarded, favIconUrl.
+  function addTab(w, { active = true, index, ...fields }) {
+    const t = { url: 'about:blank', pinned: false, discarded: false, highlighted: false, ...fields, id: nextId++, active: false };
+    t.title ??= t.url;
     w.tabs.splice(index ?? w.tabs.length, 0, t);
     if (active || w.tabs.length === 1) activate(w, t);
     return t;
@@ -116,13 +118,14 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
       },
       async create(options) {
         checkWindowId(options);
-        const { windowId, url } = options;
+        const { windowId, ...fields } = options;
+        const { url } = fields;
         if (!firefox && ('discarded' in options || 'title' in options)) throw new TypeError('Unexpected property: discarded');
         if (android && options.pinned) throw new Error('pinned is not supported');
         if ((firefox ? FIREFOX_REFUSES : REFUSES).test(url)) throw new Error(`Illegal URL: ${url}`);
         const w = windowId === undefined ? focused : windowOf(windowId);
         if (!w) throw new Error(`No window with id: ${windowId}.`);
-        const t = addTab(w, { ...options, url: browser.tabs.commitLater ? 'about:blank' : url });
+        const t = addTab(w, { ...fields, url: browser.tabs.commitLater ? 'about:blank' : url });
         if (browser.tabs.commitLater) browser.tabs.uncommitted.set(t.id, url);
         return view(w, t);
       },
@@ -188,12 +191,13 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
       async getAll({ populate = false } = {}) {
         return windows.map((w) => ({ id: w.id, type: w.type, ...(populate ? { tabs: w.tabs.map((t) => view(w, t)) } : {}) }));
       },
-      async create({ url, incognito = false } = {}) {
-        const w = openWindow({ incognito });
+      async create({ url, incognito = false, focused: focus = true } = {}) {
+        const w = openWindow({ incognito, focus });
         for (const u of url === undefined ? ['about:newtab'] : [url].flat()) addTab(w, { url: u });
         return { id: w.id, incognito, tabs: w.tabs.map((t) => view(w, t)) };
       },
       async update(windowId, { focused: focus }) {
+        checkWindowId({ windowId });
         if (focus) focused = windowOf(windowId);
         return { id: windowId };
       },

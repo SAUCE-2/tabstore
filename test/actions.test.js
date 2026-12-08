@@ -39,6 +39,12 @@ test('saving a window stores its tabs, shows them on a pinned TabStore tab and c
   );
 });
 
+test('Chromium keeps no favicon cache: its /_favicon/ endpoint serves them', async () => {
+  const { windowId } = browser.openWindow([tab('a', { favIconUrl: 'data:image/png;base64,AAAA' })]);
+  await actions.saveWindow(windowId);
+  assert.equal('favicons' in browser.storage.local.data, false);
+});
+
 test('saving a window with nothing to save only opens TabStore', async () => {
   const { windowId } = browser.openWindow([tab('a', { pinned: true })]);
   assert.equal(await actions.saveWindow(windowId), null);
@@ -47,15 +53,16 @@ test('saving a window with nothing to save only opens TabStore', async () => {
 });
 
 test('an open TabStore tab is reused, focused, and reloaded only for a search or a collection', async () => {
-  const { windowId, tabIds: [page] } = browser.openWindow([{ url: `${PAGE}?search=x` }, tab('a', { active: true })]);
+  const { windowId, tabIds: [page, a] } = browser.openWindow([{ url: `${PAGE}?search=x` }, tab('a', { active: true })]);
   browser.openWindow([tab('elsewhere')]);
 
   assert.equal((await actions.openPage(windowId)).id, page);
   assert.deepEqual(tabsIn(windowId).map((t) => [t.url, t.active]), [[`${PAGE}?search=x`, true], [site('a'), false]]);
   assert.equal(browser.windows.focusedId(), windowId);
 
+  await browser.tabs.update(a, { active: true });
   await actions.openPage(windowId, { search: 'apple pie' });
-  assert.equal(tabsIn(windowId)[0].url, `${PAGE}?search=apple+pie`);
+  assert.deepEqual(tabsIn(windowId).map((t) => [t.url, t.active]), [[`${PAGE}?search=apple+pie`, true], [site('a'), false]]);
   await actions.openPage(windowId, { collectionId: 'c1' });
   assert.equal(tabsIn(windowId)[0].url, `${PAGE}#c1`);
   assert.equal(browser.allTabs().length, 3);
@@ -278,6 +285,16 @@ test('a tab that never commits is left alone after 15 seconds', async (t) => {
   assert.equal((await browser.tabs.get(a.id)).discarded, false);
 });
 
+test('a new window restored with "unload restored tabs" on keeps its first tab loaded and in front', async () => {
+  await store.updateSettings(() => ({ discardRestoredTabs: true }));
+  await actions.restoreCollectionInNewWindow((await saved('a', 'b')).id);
+  await flush();
+  assert.deepEqual(browser.allTabs().map((t) => [t.url, t.active, t.discarded]), [
+    [site('a'), true, false],
+    [site('b'), false, true],
+  ]);
+});
+
 test('the default restore target picks this window or a new one', async () => {
   const { windowId } = browser.openWindow([{ url: PAGE, active: true }, tab('x')]);
 
@@ -314,15 +331,18 @@ test('a private window gets the collection’s web pages and the collection keep
   await store.putCollections([collection]);
 
   assert.equal(await actions.privateWindowNeedsPermission(), false);
+  browser.openWindow([tab('x')]);
   assert.equal(await actions.restoreCollectionInPrivateWindow(collection.id), 2);
-  assert.deepEqual(urls(browser.allTabs()), [site('a'), site('b')]);
+  const [, privateWindow] = windowIds();
+  assert.deepEqual(tabsIn(privateWindow).map((t) => [t.url, t.incognito]), [[site('a'), true], [site('b'), true]]);
+  assert.equal(browser.windows.focusedId(), privateWindow);
   assert.deepEqual(await store.getCollection(collection.id), collection);
 
   const local = newCollection([{ url: 'file:///tmp/y', title: 'y' }]);
   await store.putCollections([local]);
   assert.equal(await actions.restoreCollectionInPrivateWindow(local.id), 0);
   assert.equal(await actions.restoreCollectionInPrivateWindow('missing'), null);
-  assert.equal(windowIds().length, 1);
+  assert.equal(windowIds().length, 2);
 });
 
 test('opening one saved tab uses the current tab, a foreground tab or a background tab, as asked', async () => {
