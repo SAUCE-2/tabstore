@@ -1,16 +1,32 @@
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WrongPassphraseError, createMarker, markerKeyId, openRecord, sealRecord, unlockMarker } from '../src/lib/encryption.js';
+import { MissingMarkerError, WrongPassphraseError, createMarker, markerKeyId, openRecord, sealRecord, sealingKey, unlockMarker } from '../src/lib/encryption.js';
 import { encodeRecord } from '../src/lib/sync-plan.js';
 
 const collection = { id: 'abc', name: 'Reading', tabs: [{ id: 't1', url: 'https://example.com/secret', title: 'Secret page' }] };
 
 test('the same passphrase unlocks a marker to the same key, and a wrong one is refused', async () => {
   const { body, key } = await createMarker('correct horse');
-  assert.equal(JSON.parse(body).kdf.iterations, 600_000);
+  const { kdf } = JSON.parse(body);
+  assert.deepEqual({ ...kdf, salt: undefined }, { name: 'PBKDF2', hash: 'SHA-256', iterations: 600_000, salt: undefined });
+  // Sealed records carry the key id: the start of the salt's SHA-256.
+  assert.equal(key.id, createHash('sha256').update(Buffer.from(kdf.salt, 'base64')).digest('hex').slice(0, 16));
   assert.deepEqual(await unlockMarker(body, 'correct horse'), key);
   assert.equal(await markerKeyId(body), key.id);
   await assert.rejects(unlockMarker(body, 'wrong horse'), WrongPassphraseError);
+});
+
+test('records are sealed with this browser’s key only when it unlocks the folder, and never unencrypted once known', async () => {
+  const { body, key } = await createMarker('pass');
+  const { body: other } = await createMarker('pass');
+  assert.equal(await sealingKey(null, null, false), null);
+  assert.equal(await sealingKey(null, undefined, false), null);
+  assert.equal(await sealingKey(key, body, true), key);
+  await assert.rejects(sealingKey(key, null, false), MissingMarkerError);
+  await assert.rejects(sealingKey(null, undefined, true), { message: 'The bucket folder’s encryption settings (encryption.json) are missing. Restore them, or choose another folder.' });
+  await assert.rejects(sealingKey(null, body, false), { message: 'The bucket folder is encrypted. Enter the passphrase in Options.' });
+  await assert.rejects(sealingKey(key, other, true), { message: 'The passphrase was changed in another browser. Enter it again in Options.' });
 });
 
 test('a sealed record hides its contents and opens to the same record', async () => {
@@ -45,6 +61,7 @@ test('an unencrypted record still opens, reported as unencrypted', async () => {
   const { key } = await createMarker('pass');
   assert.deepEqual(await openRecord(key, 'list:abc', encodeRecord(collection)), { record: collection, keyId: null });
   assert.deepEqual(await openRecord(null, 'list:abc', encodeRecord(collection)), { record: collection, keyId: null });
+  await assert.rejects(openRecord(key, 'list:abc', 'null'), /newer version/);
 });
 
 test('a big collection seals and opens', async () => {
@@ -54,11 +71,18 @@ test('a big collection seals and opens', async () => {
   assert.deepEqual((await openRecord(key, 'list:abc', sealed)).record, big);
 });
 
-test('a marker with too few iterations or from a newer version is refused', async () => {
+test('a marker with iterations out of bounds, another KDF, no salt or check, or from a newer version is refused', async () => {
   const { body } = await createMarker('pass');
   const marker = JSON.parse(body);
-  await assert.rejects(unlockMarker(JSON.stringify({ ...marker, kdf: { ...marker.kdf, iterations: 1 } }), 'pass'), /damaged/);
+  const withKdf = (kdf) => JSON.stringify({ ...marker, kdf: { ...marker.kdf, ...kdf } });
+  for (const iterations of [100_000, 10_000_000]) assert.equal(await markerKeyId(withKdf({ iterations })), await markerKeyId(body));
+  for (const kdf of [{ iterations: 99_999 }, { iterations: 10_000_001 }, { name: 'scrypt' }, { hash: 'SHA-1' }, { salt: '' }]) {
+    await assert.rejects(markerKeyId(withKdf(kdf)), { message: 'The encryption settings in the bucket are damaged.' }, JSON.stringify(kdf));
+  }
+  await assert.rejects(markerKeyId(JSON.stringify({ ...marker, check: undefined })), /damaged/);
+  await assert.rejects(unlockMarker(withKdf({ iterations: 1 }), 'pass'), /damaged/);
   await assert.rejects(unlockMarker(JSON.stringify({ ...marker, v: 2 }), 'pass'), /newer version/);
+  await assert.rejects(markerKeyId('null'), /newer version/);
   await assert.rejects(createMarker(''), /Enter a passphrase/);
 });
 

@@ -38,11 +38,10 @@ export async function sign({ method, url, headers = {}, body = '', region, acces
   return { ...send, authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}` };
 }
 
-export class S3Error extends Error {
+class S3Error extends Error {
   constructor(status, code, message) {
     super(message || code || `HTTP ${status}`);
     this.status = status;
-    this.code = code;
   }
 }
 
@@ -72,57 +71,70 @@ export const originPattern = (endpoint) => {
   return `${protocol}//${hostname}/*`;
 };
 
-export function s3Client({ endpoint, region, bucket, accessKeyId, secretAccessKey }, fetchFn = (...args) => fetch(...args)) {
-  const base = `${endpointOrigin(endpoint)}/${encode(bucket.trim())}`;
+// A signed request to the bucket. Resolves to the response when it is OK or 404.
+async function request({ base, credentials, fetchFn }, method, key, { query = {}, headers = {}, body } = {}) {
+  const url = new URL(`${base}/${encodePath(key)}`);
+  url.search = new URLSearchParams(query);
+  const signed = await sign({ method, url: url.href, headers, body, ...credentials });
+  // redirect: 'error', so a redirecting endpoint can never send the request (and the signed
+  // headers) anywhere else.
+  const response = await fetchFn(url.href, { method, headers: signed, body, redirect: 'error', cache: 'no-store' });
+  if (response.ok || response.status === 404) return response;
+  const text = await response.text();
+  throw new S3Error(response.status, tag(text, 'Code'), tag(text, 'Message'));
+}
 
-  async function request(method, key, { query = {}, headers = {}, body = '' } = {}) {
-    const url = new URL(`${base}/${encodePath(key)}`);
-    for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
-    const signed = await sign({ method, url: url.href, headers, body, region: region || 'auto', accessKeyId, secretAccessKey });
-    // redirect: 'error', so a redirecting endpoint can never send the request (and the signed
-    // headers) anywhere else.
-    const response = await fetchFn(url.href, { method, headers: signed, body: method === 'PUT' ? body : undefined, redirect: 'error', cache: 'no-store' });
-    if (response.ok || response.status === 404) return response;
-    const text = await response.text();
-    throw new S3Error(response.status, tag(text, 'Code'), tag(text, 'Message'));
+// One page of a ListObjectsV2 answer: its objects, and the token for the next page (null on the last).
+const listPage = (xml) => ({
+  objects: [...xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map(([, entry]) => ({ key: tag(entry, 'Key'), etag: bareEtag(tag(entry, 'ETag')) })),
+  token: tag(xml, 'IsTruncated') === 'true' ? tag(xml, 'NextContinuationToken') : null,
+});
+
+// Every object under the prefix, as [{ key, etag }].
+async function list(bucket, prefix) {
+  const objects = [];
+  let token = null;
+  do {
+    const response = await request(bucket, 'GET', '', { query: { 'list-type': '2', prefix, ...(token && { 'continuation-token': token }) } });
+    if (response.status === 404) throw new S3Error(404, 'NoSuchBucket', 'The bucket doesn’t exist');
+    const page = listPage(await response.text());
+    objects.push(...page.objects);
+    token = page.token;
+  } while (token);
+  return objects;
+}
+
+// { body, etag }, or null when there is no such object.
+async function get(bucket, key) {
+  const response = await request(bucket, 'GET', key);
+  if (response.status === 404) return null;
+  return { body: await response.text(), etag: bareEtag(response.headers.get('etag')) };
+}
+
+// Writes only if the object still has this ETag, or, with etag null, only if there is no object
+// yet. Resolves to { etag } (the new ETag), or null when someone else wrote first.
+async function put(bucket, key, body, etag) {
+  const headers = { 'content-type': 'application/json', ...(etag ? { 'if-match': `"${etag}"` } : { 'if-none-match': '*' }) };
+  let response;
+  try {
+    response = await request(bucket, 'PUT', key, { headers, body });
+  } catch (error) {
+    if (error.status === 412) return null;
+    throw error;
   }
+  if (response.status !== 404) return { etag: bareEtag(response.headers.get('etag')) };
+  // AWS answers If-Match on a missing object with 404 NoSuchKey; R2 with 412. Both mean someone
+  // else changed it first.
+  const code = tag(await response.text(), 'Code');
+  if (etag && code !== 'NoSuchBucket') return null;
+  throw new S3Error(404, code, 'The bucket doesn’t exist');
+}
 
+export function s3Client({ endpoint, region, bucket, accessKeyId, secretAccessKey }, fetchFn = (...args) => fetch(...args)) {
+  const target = { base: `${endpointOrigin(endpoint)}/${encode(bucket.trim())}`, credentials: { region: region || 'auto', accessKeyId, secretAccessKey }, fetchFn };
   return {
-    // Every object under the prefix, as [{ key, etag }].
-    async list(prefix) {
-      const objects = [];
-      let token;
-      do {
-        const query = { 'list-type': '2', prefix, ...(token && { 'continuation-token': token }) };
-        const response = await request('GET', '', { query });
-        if (response.status === 404) throw new S3Error(404, 'NoSuchBucket', 'The bucket doesn’t exist');
-        const xml = await response.text();
-        for (const [, entry] of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) objects.push({ key: tag(entry, 'Key'), etag: bareEtag(tag(entry, 'ETag')) });
-        token = tag(xml, 'IsTruncated') === 'true' ? tag(xml, 'NextContinuationToken') : null;
-      } while (token);
-      return objects;
-    },
-
-    // { body, etag }, or null when there is no such object.
-    async get(key) {
-      const response = await request('GET', key);
-      if (response.status === 404) return null;
-      return { body: await response.text(), etag: bareEtag(response.headers.get('etag')) };
-    },
-
-    // Writes only if the object still has this ETag, or, with etag null, only if there is no
-    // object yet. Returns the new ETag; throws S3Error with status 412 when someone else wrote first.
-    async put(key, body, etag) {
-      const headers = { 'content-type': 'application/json', ...(etag ? { 'if-match': `"${etag}"` } : { 'if-none-match': '*' }) };
-      const response = await request('PUT', key, { headers, body });
-      if (response.status === 404) {
-        // AWS answers If-Match on a missing object with 404 NoSuchKey; R2 with 412. Both mean
-        // someone else changed it first.
-        const code = tag(await response.text(), 'Code');
-        if (etag && code !== 'NoSuchBucket') throw new S3Error(412, 'PreconditionFailed', 'The object was deleted');
-        throw new S3Error(404, code, 'The bucket doesn’t exist');
-      }
-      return bareEtag(response.headers.get('etag'));
-    },
+    list: (prefix) => list(target, prefix),
+    get: (key) => get(target, key),
+    put: (key, body, etag) => put(target, key, body, etag),
   };
 }

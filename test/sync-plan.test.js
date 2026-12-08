@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -7,11 +8,16 @@ import {
   decodeRecord,
   encodeRecord,
   folderPrefix,
+  hasUnsyncedChange,
   isSynced,
+  localHashes,
   localKey,
   plan,
+  recordHash,
   recordKind,
+  remoteEtags,
   remoteKey,
+  resolution,
   resolve,
 } from '../src/lib/sync-plan.js';
 
@@ -136,17 +142,59 @@ test('plan handles new, unchanged, changed, deleted, missing-remote and paused r
 });
 
 test('resolve picks same, remote, local (edit beats delete) or conflict', () => {
-  assert.equal(resolve({ localChanged: true, localHash: 'h1', remoteHash: 'h1' }), 'same');
-  assert.equal(resolve({ localChanged: true, localHash: DELETED, remoteHash: DELETED }), 'same');
-  assert.equal(resolve({ localChanged: false, localHash: 'h1', remoteHash: 'h2' }), 'remote');
-  assert.equal(resolve({ localChanged: false, localHash: 'h1', remoteHash: DELETED }), 'remote');
-  assert.equal(resolve({ localChanged: true, localHash: 'h1', remoteHash: DELETED }), 'local');
-  assert.equal(resolve({ localChanged: true, localHash: DELETED, remoteHash: 'h2' }), 'remote');
-  assert.equal(resolve({ localChanged: true, localHash: 'h1', remoteHash: 'h2' }), 'conflict');
-  assert.equal(resolve({ localChanged: true, localHash: 'h1', remoteHash: 'h2', syncedHash: 'h0' }), 'conflict');
+  assert.equal(resolve({ localHash: 'h1', remoteHash: 'h1', syncedHash: 'h0' }), 'same');
+  assert.equal(resolve({ localHash: DELETED, remoteHash: DELETED, syncedHash: 'h0' }), 'same');
+  // Unchanged here since the last sync.
+  assert.equal(resolve({ localHash: 'h1', remoteHash: 'h2', syncedHash: 'h1' }), 'remote');
+  assert.equal(resolve({ localHash: 'h1', remoteHash: DELETED, syncedHash: 'h1' }), 'remote');
+  assert.equal(resolve({ localHash: DELETED, remoteHash: 'h2' }), 'remote');
+  // An edit beats a deletion on either side.
+  assert.equal(resolve({ localHash: 'h1', remoteHash: DELETED, syncedHash: 'h0' }), 'local');
+  assert.equal(resolve({ localHash: 'h1', remoteHash: DELETED }), 'local');
+  assert.equal(resolve({ localHash: DELETED, remoteHash: 'h2', syncedHash: 'h0' }), 'remote');
+  assert.equal(resolve({ localHash: 'h1', remoteHash: 'h2', syncedHash: 'h0' }), 'conflict');
+  assert.equal(resolve({ localHash: 'h1', remoteHash: 'h2' }), 'conflict');
   // The bucket copy was rewritten with the contents this browser last synced: not a change.
-  assert.equal(resolve({ localChanged: true, localHash: 'h1', remoteHash: 'h0', syncedHash: 'h0' }), 'local');
-  assert.equal(resolve({ localChanged: true, localHash: DELETED, remoteHash: 'h0', syncedHash: 'h0' }), 'local');
+  assert.equal(resolve({ localHash: 'h1', remoteHash: 'h0', syncedHash: 'h0' }), 'local');
+  assert.equal(resolve({ localHash: DELETED, remoteHash: 'h0', syncedHash: 'h0' }), 'local');
+});
+
+test('resolution writes the copies the user kept of a paused record', () => {
+  const conflict = { key: 'list:c', local: { id: 'c', name: 'Here', tabs: [] }, remote: { id: 'c', name: 'There', tabs: [] } };
+  const current = { id: 'c', name: 'Here again', tabs: [] };
+  assert.deepEqual(resolution('list:c', 'local', conflict, current, 'n', 5), {});
+  assert.deepEqual(resolution('list:c', 'remote', conflict, current, 'n', 5), { 'list:c': conflict.remote });
+  assert.deepEqual(resolution('list:c', 'both', conflict, current, 'n', 5), {
+    'list:c': conflict.remote,
+    'list:n': { id: 'n', name: 'Here again (copy)', tabs: [], updatedAt: 5 },
+  });
+  assert.equal(resolution('list:c', 'both', conflict, undefined, 'n', 5)['list:n'].name, 'Here (copy)');
+  assert.throws(() => resolution('list:c', 'neither', conflict, current, 'n'), /Unknown conflict resolution choice: neither/);
+});
+
+test('hashes are of the canonical JSON, and listings and storage are keyed by storage key', async () => {
+  const record = { b: 1, a: [2] };
+  const hash = createHash('sha256').update('{"a":[2],"b":1}').digest('hex');
+  assert.equal(await recordHash(record), hash);
+  assert.equal(await recordHash(null), DELETED);
+  assert.deepEqual(await localHashes({ 'list:a': record, settings: {}, 'folder:f': { a: [2], b: 1 } }), new Map([['list:a', hash], ['folder:f', hash]]));
+  const listing = [
+    { key: 'tabstore/collections/a.json', etag: 'e1' },
+    { key: 'tabstore/encryption.json', etag: 'e2' },
+    { key: 'tabstore/folders/f.json', etag: 'e3' },
+  ];
+  assert.deepEqual(remoteEtags(listing, 'tabstore/'), new Map([['list:a', 'e1'], ['folder:f', 'e3']]));
+});
+
+test('hasUnsyncedChange ignores what a pass wrote itself and anything not synced', async () => {
+  const record = { id: 'a', name: 'A' };
+  const state = { 'list:a': { hash: await recordHash(record) }, 'list:gone': { hash: DELETED } };
+  assert.equal(await hasUnsyncedChange({ 'list:a': { newValue: { name: 'A', id: 'a' } } }, state), false);
+  assert.equal(await hasUnsyncedChange({ 'list:gone': { oldValue: record } }, state), false);
+  assert.equal(await hasUnsyncedChange({ settings: { newValue: {} }, syncState: { newValue: {} } }, state), false);
+  assert.equal(await hasUnsyncedChange({ settings: { newValue: {} }, 'list:a': { newValue: { ...record, name: 'B' } } }, state), true);
+  assert.equal(await hasUnsyncedChange({ 'list:a': { oldValue: record } }, state), true);
+  assert.equal(await hasUnsyncedChange({ 'folder:new': { newValue: { id: 'new' } } }), true);
 });
 
 test('plan uploads every record again when the encryption key changes', () => {
