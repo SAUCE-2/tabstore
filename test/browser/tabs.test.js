@@ -4,7 +4,7 @@
 import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, kind, launch, openTabStore, retryDetached, startSite, until } from './harness.js';
+import { inExtension, kind, launch, newWindow, openTabStore, retryDetached, startSite, until } from './harness.js';
 
 async function setup(t) {
   const env = await launch();
@@ -18,28 +18,6 @@ async function setup(t) {
   // Close the browser's starting blank tab, so a blank tab always means one still loading.
   for (const page of await env.browser.pages()) if (page !== control) await page.close();
   return { ...env, site, control };
-}
-
-// Opens a window with these pages, pins the given indexes, and waits for every title to load.
-function newWindow(control, urls, pinned = []) {
-  return inExtension(
-    control,
-    async ({ api }, { urls, pinned }) => {
-      const { id } = await api.windows.create({ url: urls });
-      for (;;) {
-        const tabs = await api.tabs.query({ windowId: id });
-        // A new tab can report about:blank as "complete" before it starts loading, so wait for
-        // each tab to reach its own URL.
-        const loaded = tabs.length === urls.length && tabs.every((t, i) => t.url === urls[i] && t.status === 'complete' && t.title && !t.title.startsWith('http'));
-        if (loaded) {
-          for (const i of pinned) await api.tabs.update(tabs[i].id, { pinned: true });
-          return id;
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-    },
-    { urls, pinned },
-  );
 }
 
 // Firefox shows a just-created tab as about:blank until it starts loading, so this waits until

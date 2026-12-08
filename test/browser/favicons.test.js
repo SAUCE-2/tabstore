@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, kind, launch, openTabStore, until } from './harness.js';
+import { inExtension, kind, launch, newWindow, openTabStore, until } from './harness.js';
 
 // 1x1 red PNG and simple 16x16 SVG icon for local test pages.
 const PNG = Buffer.from(
@@ -62,28 +62,24 @@ async function setup(t) {
   return { ...env, site, control };
 }
 
-function openLoadedWindow(control, urls, expectFaviconUrls = []) {
-  return inExtension(
+async function openLoadedWindow(control, urls, expectFaviconUrls = []) {
+  const id = await newWindow(control, urls);
+  await inExtension(
     control,
-    async ({ api }, { urls, expectFaviconUrls }) => {
-      const { id } = await api.windows.create({ url: urls });
+    async ({ api }, { id, expectFaviconUrls }) => {
       for (let i = 0; i < 120; i++) {
         const tabs = await api.tabs.query({ windowId: id });
-        const pagesReady =
-          tabs.length === urls.length &&
-          tabs.every((t, idx) => t.url === urls[idx] && t.status === 'complete' && t.title && !t.title.startsWith('http'));
-        const iconsReady = expectFaviconUrls.every((u) => Boolean(tabs.find((t) => t.url === u)?.favIconUrl));
-        if (pagesReady && iconsReady) {
+        if (expectFaviconUrls.every((u) => Boolean(tabs.find((t) => t.url === u)?.favIconUrl))) {
           // Give the browser a moment to flush the favicon into its local cache.
           await new Promise((r) => setTimeout(r, 150));
-          return id;
+          return;
         }
         await new Promise((r) => setTimeout(r, 50));
       }
-      return id;
     },
-    { urls, expectFaviconUrls },
+    { id, expectFaviconUrls },
   );
+  return id;
 }
 
 async function navigateReady(page, url) {
