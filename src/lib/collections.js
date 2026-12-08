@@ -11,7 +11,7 @@
 
 const randomId = () => crypto.randomUUID();
 
-const toTab = ({ url, title }, id) => ({ id: id(), url, title: title ?? '' });
+const toTab = ({ url, title }, id) => ({ id: id(), url, title: title || '' });
 
 export function newCollection(tabs, { name = '', now = Date.now(), id = randomId } = {}) {
   return { id: id(), name: name.trim(), createdAt: now, updatedAt: now, tabs: tabs.map((t) => toTab(t, id)) };
@@ -347,7 +347,7 @@ const linesByCollection = (collections, line) => byAge(collections).filter((c) =
 // Plain-text formatting for copying or exporting, oldest collection first, a blank line between
 // collections. Unknown formats fall back to "url | title".
 export function formatText(collections, format = 'url-title') {
-  const line = LINE_FORMATS[format] ?? LINE_FORMATS['url-title'];
+  const line = LINE_FORMATS[format] || LINE_FORMATS['url-title'];
   return linesByCollection(collections, line).map((lines) => `${lines.join('\n')}\n`).join('\n');
 }
 
@@ -562,7 +562,7 @@ export function moveTabs(collections, tabIds, targetId, { now = Date.now(), id =
   const moving = pickTabs(sources, tabIds).flatMap((c) => c.tabs);
   if (!moving.length) return toUpdate([]);
   const { changed, deleted } = deleteTabs(sources, tabIds, now);
-  return { changed: [...changed, insertTabs(target ?? newCollection([], { now, id }), moving, null, now)], deleted };
+  return { changed: [...changed, insertTabs(target || newCollection([], { now, id }), moving, null, now)], deleted };
 }
 
 // Folders. Each folder and each collection only records its own parent, so moving something
