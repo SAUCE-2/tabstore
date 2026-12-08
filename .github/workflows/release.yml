@@ -7,6 +7,13 @@ on:
 # Each job asks for what it needs.
 permissions: {}
 
+# One release run at a time. A burst of merges queues only the newest push and drops the
+# ones in between; release-please reads every commit since the last release, so nothing is
+# missed. Never cancel a running release: it may be halfway through publishing.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release-please:
     runs-on: ubuntu-latest
