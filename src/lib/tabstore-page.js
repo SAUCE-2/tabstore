@@ -21,11 +21,13 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', tim
 export const savedAt = (collection) => dateFormat.format(collection.createdAt);
 export const formatLabel = (collection) => collection.name || savedAt(collection);
 
+// Whether `id` is ALL or a saved collection or folder.
+export const isKnown = (id, collections, folders) => id === ALL || [...collections, ...folders].some((item) => item.id === id);
+
 // The item to show: the selected one while it exists, else the first collection, else the first
 // folder, else nothing ('').
 export function shownId(selectedId, collections, folders, tree) {
-  const exists = selectedId === ALL || [...collections, ...folders].some((item) => item.id === selectedId);
-  return exists ? selectedId : (collections[0]?.id ?? tree.folders[0]?.folder.id ?? '');
+  return isKnown(selectedId, collections, folders) ? selectedId : (collections[0]?.id ?? tree.folders[0]?.folder.id ?? '');
 }
 
 const whole = (collection) => ({ collection, tabs: collection.tabs });
@@ -64,6 +66,10 @@ export const samePicked = (a, b) => a.selected.size === b.selected.size && [...a
 
 export const deletedTabsMessage = (before, patch) => `Deleted ${plural(removedTabCount(before, patch), 'tab')}.`;
 
+// Whether every one of the picked tabs (at least one) is already in this collection, so moving
+// them there would change nothing.
+export const holdsAll = (collection, tabIds) => tabIds.size > 0 && [...tabIds].every((id) => collection.tabs.some((t) => t.id === id));
+
 // What moving the picked tabs to collection `targetId` (null for a new one) says it did, or '' when
 // that collection is gone.
 export function movedMessage(collections, tabIds, targetId) {
@@ -71,6 +77,16 @@ export function movedMessage(collections, tabIds, targetId) {
   if (targetId && !target) return '';
   const moved = editableCount(pickTabs(collections.filter((c) => c !== target), tabIds));
   return `Moved ${plural(moved, 'tab')} to ${target ? formatLabel(target) : 'a new collection'}.`;
+}
+
+// What a click on a saved tab's row does, by the part it landed on: 'move' or 'remove' for the
+// row's buttons (null: they handle their own clicks), 'pick' for its checkbox, 'open' for its link,
+// '' elsewhere. 'open' opens the tab; { range, toggle } picks it, as clickSelection takes them.
+export function rowClick(part, { ctrlKey, metaKey, shiftKey }) {
+  if (part === 'move' || part === 'remove') return null;
+  const toggle = ctrlKey || metaKey;
+  if (part === 'open' && !toggle && !shiftKey) return 'open';
+  return { range: shiftKey, toggle: toggle || part === 'pick' };
 }
 
 // 'clear' for Escape and 'all' for Ctrl+A or Cmd+A, which act on the picked tabs; null otherwise.
@@ -97,6 +113,9 @@ export function deletePatch({ collections, folders }, id) {
   return collection && deleteCollection(collection) === null ? { deleted: [id] } : {};
 }
 
+// Whether an updateTree patch deletes this collection or folder.
+export const deletesItem = (patch, id) => Boolean(patch.deleted?.includes(id) || patch.deletedFolders?.includes(id));
+
 // What deletePatch did to the tree it was given, in words.
 export function deletedMessage(before, patch, id) {
   const folder = before.folders.find((f) => f.id === id);
@@ -119,4 +138,19 @@ export function moveChoices(id, collections, folders, tree) {
     current: parentFolderId(id, collections, folders) ?? '',
     options: [{ value: '', text: 'Top level' }, ...options],
   };
+}
+
+// What a click in the item menu, opened for item `menuFor`, does: '' unless it is on an enabled
+// action while the menu applies to the selected item, 'arm' for the first click on Delete, else
+// 'run'. `button` is the clicked [data-action] button's { action, disabled, armedFor }.
+export function menuClick(button, menuFor, { selectedId, actionable }) {
+  if (!button?.action || button.disabled || menuFor !== selectedId || !actionable) return '';
+  return button.action === 'delete' && button.armedFor !== selectedId ? 'arm' : 'run';
+}
+
+// What restoring in a private window (`where`, such as "an incognito window") says once it has
+// opened `opened` tabs; '' when it opened no window.
+export function privateWindowStatus(opened, where) {
+  if (opened === null) return '';
+  return opened ? `Opened ${plural(opened, 'tab')} in ${where}.` : `None of these tabs can open in ${where}.`;
 }

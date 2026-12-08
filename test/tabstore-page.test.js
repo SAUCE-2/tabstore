@@ -6,8 +6,12 @@ import {
   deletedMessage,
   deletedTabsMessage,
   deletePatch,
+  deletesItem,
   editableCount,
   formatLabel,
+  holdsAll,
+  isKnown,
+  menuClick,
   movedMessage,
   moveChoices,
   newFolderParentId,
@@ -15,6 +19,8 @@ import {
   parentFolderId,
   pickingKey,
   plural,
+  privateWindowStatus,
+  rowClick,
   samePicked,
   savedAt,
   shownId,
@@ -197,4 +203,68 @@ test('moveChoices offers the top level and every folder by depth, never a folder
   });
   assert.equal(moveChoices('i', collections, folders, tree).current, 'w');
   assert.equal(moveChoices('top', collections, folders, tree).current, '');
+});
+
+test('isKnown is true for "all" and saved collections and folders only', () => {
+  assert.deepEqual(
+    [ALL, 'top', 'w', 'gone', ''].map((id) => isKnown(id, collections, folders)),
+    [true, true, true, false, false],
+  );
+});
+
+test('deletesItem is whether a patch deletes this collection or folder', () => {
+  assert.equal(deletesItem({ deleted: ['top'] }, 'top'), true);
+  assert.equal(deletesItem({ deletedFolders: ['w'], changed: [] }, 'w'), true);
+  assert.equal(deletesItem({ deleted: ['top'], deletedFolders: [] }, 'w'), false);
+  assert.equal(deletesItem({ changed: [] }, 'top'), false);
+});
+
+test('menuClick runs an enabled action on the selected item, and arms Delete first', () => {
+  const page = { selectedId: 'top', actionable: true };
+  assert.equal(menuClick({ action: 'copy' }, 'top', page), 'run');
+  assert.equal(menuClick({ action: 'delete' }, 'top', page), 'arm');
+  assert.equal(menuClick({ action: 'delete', armedFor: 'work' }, 'top', page), 'arm', 'armed for another item');
+  assert.equal(menuClick({ action: 'delete', armedFor: 'top' }, 'top', page), 'run');
+});
+
+test('menuClick ignores clicks off an action, on a disabled one, or when the menu no longer applies', () => {
+  const page = { selectedId: 'top', actionable: true };
+  assert.equal(menuClick(null, 'top', page), '');
+  assert.equal(menuClick({ action: undefined }, 'top', page), '');
+  assert.equal(menuClick({ action: 'copy', disabled: true }, 'top', page), '');
+  assert.equal(menuClick({ action: 'copy' }, 'work', page), '', 'opened for another item');
+  assert.equal(menuClick({ action: 'copy' }, 'top', { ...page, actionable: false }), '');
+});
+
+test('privateWindowStatus counts the tabs opened, says when none could, and nothing without a window', () => {
+  assert.equal(privateWindowStatus(2, 'a private window'), 'Opened 2 tabs in a private window.');
+  assert.equal(privateWindowStatus(1, 'a private window'), 'Opened 1 tab in a private window.');
+  assert.equal(privateWindowStatus(0, 'an incognito window'), 'None of these tabs can open in an incognito window.');
+  assert.equal(privateWindowStatus(null, 'a private window'), '');
+});
+
+test('rowClick opens a tab from its link and otherwise picks it, leaving the row buttons alone', () => {
+  const keys = (mods = {}) => ({ ctrlKey: false, metaKey: false, shiftKey: false, ...mods });
+  assert.equal(rowClick('move', keys()), null);
+  assert.equal(rowClick('remove', keys({ ctrlKey: true })), null);
+  assert.equal(rowClick('open', keys()), 'open');
+  assert.deepEqual(rowClick('open', keys({ ctrlKey: true })), { range: false, toggle: true });
+  assert.deepEqual(rowClick('open', keys({ metaKey: true })), { range: false, toggle: true });
+  assert.deepEqual(rowClick('open', keys({ shiftKey: true })), { range: true, toggle: false });
+  assert.deepEqual(rowClick('pick', keys()), { range: false, toggle: true });
+  assert.deepEqual(rowClick('pick', keys({ shiftKey: true })), { range: true, toggle: true });
+  assert.deepEqual(rowClick('', keys()), { range: false, toggle: false });
+});
+
+test('holdsAll is whether a collection already has every picked tab', () => {
+  const [top] = collections;
+  assert.equal(holdsAll(top, new Set(['t-apple', 't-pear'])), true);
+  assert.equal(holdsAll(top, new Set(['t-apple'])), true);
+  assert.equal(holdsAll(top, new Set(['t-apple', 't-plum'])), false);
+  assert.equal(holdsAll(top, new Set()), false, 'nothing picked');
+});
+
+test('parentFolderId is the nearest folder above, however deep', () => {
+  const deep = [...folders, { id: 'd', name: 'Deep', parentId: 'i', createdAt: 1 }];
+  assert.equal(parentFolderId('d', collections, deep), 'i');
 });

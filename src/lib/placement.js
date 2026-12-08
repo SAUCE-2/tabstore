@@ -54,6 +54,6 @@ export function placeFolder(folders, id, parentId) {
 // before, null for the end, or undefined when it is already first or last.
 export function reorderBefore(siblings, id, up) {
   const index = siblings.indexOf(id);
-  if (up) return index > 0 ? siblings[index - 1] : undefined;
+  if (up) return siblings[index - 1];
   return index < siblings.length - 1 ? (siblings[index + 2] ?? null) : undefined;
 }
