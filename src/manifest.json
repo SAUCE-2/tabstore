@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TabStore",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Save your open tabs into collections with one click and restore them later. Optional sync through your own S3-compatible bucket.",
   "icons": {
     "16": "icons/icon-16.png",
