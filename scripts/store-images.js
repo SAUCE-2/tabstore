@@ -56,7 +56,7 @@ async function screenshots() {
     await page.reload();
     await page.waitForSelector('html[data-ready]');
     await page.waitForFunction((n) => document.querySelectorAll('#tree .node').length === n, {}, SAMPLE.length);
-    await page.click('#more');
+    await page.click('#tree [aria-selected="true"] .node-menu');
     await page.screenshot({ path: out('screenshot-1-collections.png') });
 
     await page.keyboard.press('Escape');

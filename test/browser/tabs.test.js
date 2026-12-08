@@ -189,7 +189,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
     await focus(control);
     await control.waitForSelector('.collection');
-    await control.click('#restore');
+    await control.click('.collection .collection-restore');
     await until(async () => (await collectionsOf(control)).length === 0);
     // Firefox reports a new tab as about:blank until it starts loading, so wait for the URLs.
     await until(async () => {
@@ -206,7 +206,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
       { url: site.url('b'), title: 'b' },
     ]);
     await control.waitForSelector('.collection');
-    await control.click('#restore');
+    await control.click('.collection .collection-restore');
     await until(async () => (await collectionsOf(control))[0]?.tabs.length === 1);
     assert.deepEqual((await collectionsOf(control))[0].tabs.map((x) => x.title), ['Refused']);
     await until(async () => {
@@ -223,7 +223,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await control.waitForSelector('.collection');
     const tabCount = async () => (await windowState(control, await controlWindow(control))).tabs.length;
     const before = await tabCount();
-    await control.click('#restore');
+    await control.click('.collection .collection-restore');
     await control.click('.collection .open');
     await until(async () => (await tabCount()) === before + 3);
     assert.equal((await collectionsOf(control))[0].tabs.length, 2);
@@ -280,7 +280,8 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     // The page opened before the second save, so the older collection is still the selected one.
     await control.type('#search', 'cherry');
     assert.equal((await tree(control)).length, 2, 'the sidebar always lists every collection');
-    assert.equal(await control.$eval('#restore', (el) => el.disabled), true, 'the selected collection has no match');
+    assert.equal((await shown(control)).length, 1, 'only the matching collection is shown');
+    assert.equal(await control.$('#restore'), null, 'Restore lives on each collection header');
     await control.click('#tree > li:nth-child(2) > .node');
     assert.equal(await control.$eval('#search', (el) => el.value), '', 'picking a collection ends the search');
     assert.equal((await shown(control)).length, 1);
@@ -399,16 +400,24 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await until(async () => (await inExtension(control, ({ api }) => api.tabs.query({}))).some((x) => x.url === optionsUrl));
   });
 
-  test('"Remove duplicates in all collections" keeps the copy in the oldest collection and drops emptied collections', async (t) => {
+  test('"Remove duplicates" in a collection header removes duplicates in that collection and is disabled when locked', async (t) => {
     const { control, site } = await setup(t);
-    await save(control, await newWindow(control, [site.url('a'), site.url('b')]));
-    await save(control, await newWindow(control, [site.url('a')]));
-    await save(control, await newWindow(control, [site.url('b'), site.url('c')]));
+    await save(control, await newWindow(control, [site.url('a'), site.url('b'), site.url('a')]));
     await focus(control);
-    await control.click('#dedupe-all');
-    await until(async () => (await collectionsOf(control)).length === 2);
-    assert.deepEqual(titles(await collectionsOf(control)), [['c'], ['a', 'b']]);
-    await until(async () => (await tree(control)).length === 2);
+    await control.waitForSelector('.collection');
+    assert.equal(await control.$('#dedupe-all'), null, 'there is no global dedupe button');
+    await control.click('.collection .collection-dedupe');
+    await until(async () => (await collectionsOf(control))[0]?.tabs.length === 2);
+    assert.deepEqual(titles(await collectionsOf(control)), [['a', 'b']]);
+
+    await menu(control, 'lock');
+    await until(async () => (await collectionsOf(control))[0]?.locked === true);
+    await until(() =>
+      control.$eval(
+        '.collection .collection-dedupe',
+        (el) => el.disabled || el.getAttribute('aria-disabled') === 'true',
+      ),
+    );
   });
 
   test('import from text skips invalid lines and unsafe URLs, and export as text downloads the same format', async (t) => {
@@ -763,7 +772,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     if (key) await page.keyboard.up(key);
   }
 
-  test('tabs are picked by click, Ctrl/Cmd+click, Shift+click and checkbox, and the selection bar replaces Restore', async (t) => {
+  test('tabs are picked by click, Ctrl/Cmd+click, Shift+click and checkbox, and the selection bar appears', async (t) => {
     const { control } = await setup(t);
     await seed(control, 'https://a.test/ | A\nhttps://b.test/ | B\nhttps://c.test/ | C\nhttps://d.test/ | D\n');
     await control.waitForSelector('.collection');
@@ -772,7 +781,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await clickRow(control, 'B');
     assert.deepEqual(await pickedTitles(control), ['B']);
     assert.equal(await control.$eval('#selection-count', (el) => el.textContent), '1 selected');
-    assert.deepEqual(await control.$$eval('#restore', (els) => els.map((el) => el.checkVisibility())), [false]);
+    assert.equal(await control.$eval('#selection-bar', (el) => el.hidden), false);
 
     await clickRow(control, 'D', 'Shift');
     assert.deepEqual(await pickedTitles(control), ['B', 'C', 'D']);
@@ -785,7 +794,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
 
     await control.keyboard.press('Escape');
     assert.deepEqual(await pickedTitles(control), []);
-    assert.equal(await control.$eval('#restore', (el) => el.checkVisibility()), true);
+    assert.equal(await control.$eval('#selection-bar', (el) => el.hidden), true);
     await control.keyboard.down(modifier);
     await control.keyboard.press('a');
     await control.keyboard.up(modifier);
@@ -950,7 +959,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
 
     const tabCount = async () => (await windowState(control, await controlWindow(control))).tabs.length;
     const open = await tabCount();
-    await control.click('#restore');
+    await control.click('.collection .collection-restore');
     await control.click('.collection .open');
     await until(async () => (await tabCount()) === open + 3);
     assert.equal((await collectionsOf(control))[0].tabs.length, 2, 'restoring and opening keep every tab');
@@ -1052,7 +1061,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await inExtension(control, ({ store }) => store.updateSettings(() => ({ discardRestoredTabs: true })));
     await seed(control, `${site.url('a')} | a\n${site.url('b')} | b\n`);
     await control.waitForSelector('.collection');
-    await control.click('#restore');
+    await control.click('.collection .collection-restore');
     await until(async () => (await collectionsOf(control)).length === 0);
 
     const winId = await controlWindow(control);
@@ -1102,7 +1111,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await inExtension(control, ({ store }) => store.updateSettings(() => ({ restoreTarget: 'new-window' })));
     await seed(control, `${site.url('a')} | a\n`);
     await control.waitForSelector('.collection');
-    await control.click('#restore');
+    await control.click('.collection .collection-restore');
     await until(async () => (await collectionsOf(control)).length === 0);
     await until(
       async () => (await windowsWith()).some((urls) => urls.length === 1 && urls[0] === site.url('a')),
@@ -1115,7 +1124,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await seed(control, `${site.url('b')} | b\n`);
     await control.waitForSelector('.collection');
     const winId = await controlWindow(control);
-    await control.click('#restore');
+    await control.click('.collection .collection-restore');
     await until(async () => (await collectionsOf(control)).length === 0);
     await until(
       async () => (await windowState(control, winId)).tabs.some((x) => x.url === site.url('b')),
@@ -1125,7 +1134,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     // Now that the current window has another tab alongside TabStore, "new-window-unless-only" opens a new window.
     await seed(control, `${site.url('c')} | c\n`);
     await control.waitForSelector('.collection');
-    await control.click('#restore');
+    await control.click('.collection .collection-restore');
     await until(async () => (await collectionsOf(control)).length === 0);
     await until(
       async () => (await windowsWith()).some((urls) => urls.length === 1 && urls[0] === site.url('c')),
@@ -1345,10 +1354,10 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await control.click('.collection li:nth-child(1) .remove');
     await until(async () => (await total()) === '2 tabs');
 
-    await control.click('#restore');
+    await control.click('.collection .collection-restore');
     await until(async () => (await total()) === '1 tab');
 
-    await control.click('#restore');
+    await control.click('.collection .collection-restore');
     await until(async () => (await total()) === '0 tabs');
   });
 });

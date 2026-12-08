@@ -5,7 +5,7 @@
   - One unit test file: `node --test test/collections.test.js`.
   - One browser test file: `node --test test/browser/sync.test.js` (Chromium; Firefox: see README).
 - Pure logic goes in `src/lib/` modules without browser APIs (`collections.js`, `sync-plan.js`, `onboarding.js`) and gets unit tests; anything using browser APIs is covered by `test/browser/`.
-- No bundler and no runtime dependencies in `src/`: the extension must load unpacked from `src/` in both browsers.
+- UI pages live in `src/ui/` (React, `@cloudflare/kumo`, Tailwind CSS v4) and are built by Vite into `dist/extension/`; `src/background.js` and `src/lib/` remain plain ES modules with no runtime dependencies and are copied verbatim into `dist/extension/`.
 - Never edit versions or `CHANGELOG.md` by hand; release-please owns them.
 - User-facing claims (manifest `description`, `store/chrome-web-store.md`, `PRIVACY.md`, README intro, onboarding text) must match what the code does. Change them in the same PR as the behaviour. Sync encrypts collections only when a passphrase is set; without one they are uploaded as plain JSON.
 - Don't name OneTab anywhere (UI, docs, listing); describe the `url | title` format instead.

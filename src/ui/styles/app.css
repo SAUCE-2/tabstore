@@ -1,0 +1,279 @@
+@source "../../../node_modules/@cloudflare/kumo/dist/**/*.{js,jsx,ts,tsx}";
+@import "@cloudflare/kumo/styles/tailwind";
+@import "tailwindcss";
+
+@layer base {
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-mode="light"]) {
+      color-scheme: dark;
+    }
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-kumo-canvas);
+    color: var(--text-color-kumo-default);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Main TabStore shell grid: top bar across, optional sync banner, sidebar left, main pane right. */
+.app-shell {
+  display: grid;
+  grid-template: auto auto 1fr / minmax(13rem, 18.5rem) 1fr;
+  grid-template-areas:
+    "top top"
+    "banner banner"
+    "side main";
+  height: 100vh;
+}
+
+.app-topbar {
+  grid-area: top;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 46rem) minmax(max-content, 1fr);
+  align-items: center;
+  gap: 1rem;
+}
+
+.app-banner {
+  grid-area: banner;
+}
+
+.app-sidebar {
+  grid-area: side;
+}
+
+.app-main {
+  grid-area: main;
+}
+
+@media (max-width: 40rem) {
+  .app-shell {
+    grid-template: auto auto auto 1fr / 1fr;
+    grid-template-areas:
+      "top"
+      "banner"
+      "side"
+      "main";
+  }
+
+  .app-topbar {
+    grid-template-columns: 1fr auto;
+  }
+
+  .app-toolbar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .app-sidebar {
+    max-height: 30vh;
+    border-right: none;
+    border-bottom: 1px solid var(--color-kumo-hairline);
+  }
+}
+
+/* Popover menus in the top layer, styled with Kumo surface & hairline tokens. */
+.kumo-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 14rem;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  padding: 0.3rem;
+  background-color: var(--color-kumo-base);
+  color: var(--text-color-kumo-default);
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 0.625rem;
+  box-shadow: 0 10px 28px var(--color-kumo-shadow-drop), 0 0 0 1px var(--color-kumo-shadow-edge);
+}
+
+.kumo-menu [hidden] {
+  display: none !important;
+}
+
+.kumo-menu button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border: none;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--text-color-kumo-default);
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kumo-menu button:hover:not(:disabled),
+.kumo-menu button:focus-visible:not(:disabled) {
+  background-color: var(--color-kumo-tint);
+  outline: none;
+}
+
+.kumo-menu button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.kumo-menu button.danger {
+  color: var(--text-color-kumo-danger);
+}
+
+.kumo-menu button.danger[data-armed-for] {
+  background-color: var(--color-kumo-danger);
+  color: #fff;
+}
+
+.kumo-menu .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kumo-menu hr {
+  border: none;
+  border-top: 1px solid var(--color-kumo-hairline);
+  margin: 0.3rem 0.2rem;
+}
+
+#move-menu {
+  max-width: min(24rem, calc(100vw - 16px));
+}
+
+/* Native <dialog> elements styled with Kumo tokens. */
+.kumo-dialog {
+  padding: 1.25rem;
+  background-color: var(--color-kumo-base);
+  color: var(--text-color-kumo-default);
+  border: 1px solid var(--color-kumo-line);
+  border-radius: 0.75rem;
+  box-shadow: 0 20px 44px var(--color-kumo-shadow-drop), 0 0 0 1px var(--color-kumo-shadow-edge);
+}
+
+.kumo-dialog::backdrop {
+  background: rgb(0 0 0 / 0.42);
+  backdrop-filter: blur(2px);
+}
+
+/* Drag and drop indicators. */
+.tabs li[draggable="true"] {
+  cursor: grab;
+}
+
+[data-drop-place="before"] {
+  box-shadow: 0 -2px 0 var(--color-kumo-brand);
+}
+
+[data-drop-place="after"] {
+  box-shadow: 0 2px 0 var(--color-kumo-brand);
+}
+
+[data-drop-place="into"] {
+  outline: 2px dashed var(--color-kumo-brand);
+  outline-offset: -2px;
+}
+
+.node[data-drop-place="into"] {
+  background-color: var(--color-kumo-info-tint);
+}
+
+.drop-hint {
+  display: none;
+}
+
+body:is([data-dragging="tab"], [data-dragging="outside"]) .drop-hint {
+  display: flex;
+}
+
+/* Sidebar WAI-ARIA tree styling. */
+#tree,
+#tree [role="group"] {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+[role="treeitem"] {
+  outline: none;
+}
+
+.node {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.5rem 0.32rem calc(0.25rem + var(--depth, 0) * 1.1rem);
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.node:hover {
+  background-color: var(--color-kumo-tint);
+}
+
+[role="treeitem"]:focus-visible > .node {
+  outline: 2px solid var(--color-kumo-focus);
+  outline-offset: -2px;
+}
+
+[aria-selected="true"] > .node {
+  background-color: var(--color-kumo-info-tint);
+  font-weight: 600;
+}
+
+.node .chevron {
+  visibility: hidden;
+  transition: rotate 0.12s ease;
+}
+
+[aria-expanded] > .node .chevron {
+  visibility: visible;
+}
+
+[aria-expanded="true"] > .node .chevron {
+  rotate: 90deg;
+}
+
+.node .node-menu {
+  visibility: hidden;
+}
+
+.node:hover .node-menu,
+[aria-selected="true"] > .node .node-menu,
+[role="treeitem"]:focus-visible > .node .node-menu {
+  visibility: visible;
+}
+
+/* Keep hidden utility resilient against inline-flex buttons. */
+[hidden] {
+  display: none !important;
+}
+
+/* URL display mode "none": push move/delete buttons to the trailing edge. */
+body[data-url-display="none"] .tabs .open {
+  margin-right: auto;
+}
+
+/* Collection cards: lazy paint for large libraries. */
+.collection,
+.folder {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 12rem;
+}
+
+/* Status toast: hide cleanly when empty. */
+#status:empty {
+  display: none;
+}

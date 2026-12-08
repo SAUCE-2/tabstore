@@ -1,4 +1,4 @@
-// Launches Chromium or Firefox with the unpacked extension from src/ through Puppeteer.
+// Launches Chromium or Firefox with the built unpacked extension from dist/extension/ through Puppeteer.
 //   TABSTORE_BROWSER=chrome|firefox (default chrome), FIREFOX_PATH=<firefox binary> for a
 //   specific Firefox build (CI uses the minimum version and stable).
 import assert from 'node:assert/strict';
@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
 
-export const SRC = fileURLToPath(new URL('../../src/', import.meta.url));
+export const SRC = fileURLToPath(new URL('../../dist/extension/', import.meta.url));
 export const kind = process.env.TABSTORE_BROWSER ?? 'chrome';
 const GECKO_ID = 'tabstore@sauce-2.github.io';
 const FIREFOX_UUID = '3b0c3c4e-7d0a-4c4b-9d8e-1a2b3c4d5e6f';

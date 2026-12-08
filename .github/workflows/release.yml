@@ -138,9 +138,10 @@ jobs:
         with:
           name: release
           path: dist
+      - run: npm run build:ext
       # Submit and stop: listed review can take days, and AMO publishes the version once approved.
       - run: >-
-          npx --no-install web-ext sign --source-dir src --channel listed --approval-timeout 0
+          npx --no-install web-ext sign --source-dir dist/extension --channel listed --approval-timeout 0
           --upload-source-code "dist/source-${TAG}.zip"
           --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET"
         env:

@@ -5,58 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TabStore</title>
   <link rel="icon" href="icons/icon-32.png">
-  <link rel="stylesheet" href="tabstore.css">
-  <script type="module" src="popup.js"></script>
 </head>
-<body class="popup">
-  <!-- Icon paths from Lucide (https://lucide.dev), ISC licence; some derive from Feather, MIT licence. Notices: licences/lucide.txt -->
-  <svg hidden>
-    <defs>
-      <symbol id="i-restore" viewBox="0 0 24 24"><path d="M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6M21 3l-9 9M15 3h6v6"/></symbol>
-      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></symbol>
-    </defs>
-  </svg>
-  <header class="popup-head">
-    <h1>TabStore</h1>
-    <button id="open-tabstore" type="button"><svg class="icon" aria-hidden="true"><use href="#i-restore"/></svg>Open TabStore</button>
-  </header>
-
-  <main class="popup-body">
-    <div id="tabs-bar" class="popup-bar">
-      <span id="tab-count" class="popup-count"></span>
-      <div class="popup-bulk">
-        <button id="select-all" type="button">Select all</button>
-        <button id="select-none" type="button">Select none</button>
-      </div>
-    </div>
-    <ul id="tab-list" class="popup-tabs"></ul>
-    <p id="empty" class="popup-empty" hidden>No tabs to save.</p>
-  </main>
-
-  <form id="save-form" class="popup-footer">
-    <select id="destination" aria-label="Collection">
-      <option value="">New collection</option>
-    </select>
-    <input id="collection-name" type="text" placeholder="Collection name" aria-label="Collection name" maxlength="200" autocomplete="off">
-    <label class="popup-option"><input id="close-tabs" class="pick" type="checkbox" checked> Close saved tabs</label>
-    <p id="error" class="popup-error" role="alert" hidden></p>
-    <button id="save" class="primary" type="submit">Save</button>
-  </form>
-
-  <template id="popup-tab-template">
-    <li>
-      <label class="popup-tab">
-        <input class="pick" type="checkbox">
-        <span class="favicon" aria-hidden="true">
-          <img class="favicon-img" width="16" height="16" alt="" decoding="async" draggable="false" hidden>
-          <svg class="icon favicon-fallback"><use href="#i-globe"/></svg>
-        </span>
-        <span class="popup-tab-text">
-          <span class="popup-tab-title"></span>
-          <span class="popup-tab-url"></span>
-        </span>
-      </label>
-    </li>
-  </template>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./ui/entries/popup.jsx"></script>
 </body>
 </html>
