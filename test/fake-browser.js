@@ -44,6 +44,7 @@ function storageArea(name, onChanged) {
   };
 }
 
+const REFUSES = /^javascript:/;
 const FIREFOX_REFUSES = /^(about:(?!blank$)|chrome:|file:|data:|javascript:)/;
 
 // Browsers validate options against a schema, where a windowId must be a number if present.
@@ -118,7 +119,7 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
         const { windowId, url } = options;
         if (!firefox && ('discarded' in options || 'title' in options)) throw new TypeError('Unexpected property: discarded');
         if (android && options.pinned) throw new Error('pinned is not supported');
-        if (firefox && FIREFOX_REFUSES.test(url)) throw new Error(`Illegal URL: ${url}`);
+        if ((firefox ? FIREFOX_REFUSES : REFUSES).test(url)) throw new Error(`Illegal URL: ${url}`);
         const w = windowId === undefined ? focused : windowOf(windowId);
         if (!w) throw new Error(`No window with id: ${windowId}.`);
         const t = addTab(w, { ...options, url: browser.tabs.commitLater ? 'about:blank' : url });
@@ -161,13 +162,20 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
         tabsChanged.onUpdated.emit(tabId, { url: t.url }, view(w, t));
       },
     },
-    // Opens a normal window with these tabs ({ url, title, pinned, highlighted, active }) and
-    // returns their ids.
+    // Opens and focuses a normal window with these tabs ({ url, title, pinned, highlighted, active }).
     openWindow(tabs) {
       const w = openWindow();
-      return tabs.map((t) => addTab(w, { active: false, ...t }).id);
+      return { windowId: w.id, tabIds: tabs.map((t) => addTab(w, { active: false, ...t }).id) };
     },
     allTabs: () => windows.flatMap((w) => w.tabs.map((t) => view(w, t))),
+    // Closes every window and empties storage, for a fresh start in each test.
+    reset() {
+      windows.length = 0;
+      focused = null;
+      for (const area of [browser.storage.local, browser.storage.session]) {
+        for (const key of Object.keys(area.data)) delete area.data[key];
+      }
+    },
   };
   browser.storage.local = storageArea('local', browser.storage.onChanged);
   browser.storage.session = storageArea('session', browser.storage.onChanged);
