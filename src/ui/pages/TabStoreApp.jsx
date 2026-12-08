@@ -392,6 +392,10 @@ export function TabStoreApp() {
       const cur = stateRef.current;
       const nextCols = cols ?? cur.collections;
       const nextFlds = flds ?? cur.folders;
+      if (cols && flds) {
+        setCollections(cols);
+        setFolders(flds);
+      }
       setSelected(id);
       reveal(id, nextCols, nextFlds);
       setFocusedId(id);
@@ -1248,8 +1252,6 @@ export function TabStoreApp() {
     if (!mountedRef.current) return;
     if (searchRef.current) searchRef.current.value = '';
     flushSync(() => {
-      setCollections(next.collections);
-      setFolders(next.folders);
       setQuery('');
       select(folder.id, next.collections, next.folders);
     });
