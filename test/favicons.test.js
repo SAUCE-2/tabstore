@@ -44,6 +44,8 @@ test('isSafeDataFavicon allows small image data URIs and rejects external, non-i
   assert.equal(isSafeDataFavicon(''), false);
   assert.equal(isSafeDataFavicon(null), false);
   assert.equal(isSafeDataFavicon(`data:image/png;base64,${'A'.repeat(100)}`, 64), false, 'oversized icon is rejected');
+  assert.equal(isSafeDataFavicon(PNG, PNG.length), true, 'an icon of exactly the limit is accepted');
+  assert.equal(isSafeDataFavicon(PNG, PNG.length - 1), false);
 });
 
 test('chromiumFaviconUrl builds the local MV3 _favicon endpoint for web URLs only', () => {
@@ -96,6 +98,8 @@ test('faviconSrc resolves local sources without ever returning an external URL',
     }),
     null,
   );
+  // The Firefox popup has no cache: only a live icon shows.
+  assert.equal(faviconSrc('https://example.com/', { isFirefox: true, extensionUrl: 'moz-extension://abc/' }), null);
 });
 
 test('mergeFavicons deduplicates identical icons, ignores unsafe URLs and respects bounds', () => {
@@ -149,6 +153,16 @@ test('mergeFavicons deduplicates identical icons, ignores unsafe URLs and respec
   );
   assert.equal(lookupFavicon(byteBounded, 'https://one.test/'), PNG);
   assert.equal(lookupFavicon(byteBounded, 'https://two.test/'), null);
+  const exactlyFull = mergeFavicons(emptyFaviconCache(), [{ url: 'https://one.test/', favIconUrl: PNG }], { maxTotalBytes: PNG.length });
+  assert.equal(lookupFavicon(exactlyFull, 'https://one.test/'), PNG, 'an icon that exactly fills the cache fits');
+});
+
+test('mergeFavicons changes nothing when the icons are already cached, and starts a cache when there is none', () => {
+  const tabs = [{ url: 'https://a.test/', favIconUrl: PNG }];
+  const cache = mergeFavicons(emptyFaviconCache(), tabs);
+  assert.equal(mergeFavicons(cache, tabs), cache);
+  assert.deepEqual(mergeFavicons(undefined, [{ url: 'about:blank', favIconUrl: PNG }]), emptyFaviconCache());
+  assert.equal(lookupFavicon(mergeFavicons(undefined, tabs), 'https://a.test/'), PNG);
 });
 
 test('pruneFavicons drops deleted URLs and unreferenced icon data', () => {
@@ -172,6 +186,18 @@ test('pruneFavicons drops deleted URLs and unreferenced icon data', () => {
   // Dropping all URLs empties both maps.
   const empty = pruneFavicons(partial, []);
   assert.deepEqual(empty, emptyFaviconCache());
+});
+
+test('pruneFavicons also drops unsafe and unreferenced icons of kept URLs', () => {
+  const cache = {
+    byUrl: { 'https://a.test/': 'ok', 'https://b.test/': 'bad' },
+    icons: { ok: PNG, bad: 'https://evil.test/track.png', orphan: SVG },
+  };
+  const pruned = pruneFavicons(cache, ['https://a.test/', 'https://b.test/']);
+  assert.deepEqual(Object.keys(pruned.byUrl), ['https://a.test/']);
+  assert.deepEqual(Object.values(pruned.icons), [PNG]);
+  const orphaned = { byUrl: { 'https://a.test/': 'ok' }, icons: { ok: PNG, orphan: SVG } };
+  assert.deepEqual(Object.values(pruneFavicons(orphaned, ['https://a.test/']).icons), [PNG]);
 });
 
 test('lookupFavicon guards against prototype keys and corrupt cache entries', () => {
