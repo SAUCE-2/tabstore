@@ -37,6 +37,17 @@ export const DEFAULT_SETTINGS = {
 };
 
 const valuesUnder = (all, prefix) => Object.entries(all).filter(([k]) => k.startsWith(prefix)).map(([, value]) => value);
+const collectionEntry = (c) => [collectionKey(c.id), c];
+const folderEntry = (f) => [folderKey(f.id), f];
+
+// One storage write for every [key, value] entry, so listeners see one change.
+async function putEntries(entries) {
+  if (entries.length) await api.storage.local.set(Object.fromEntries(entries));
+}
+
+async function removeKeys(keys) {
+  if (keys.length) await api.storage.local.remove(keys);
+}
 
 export async function getCollections() {
   return sortCollections(valuesUnder(await api.storage.local.get(null), PREFIX));
@@ -48,21 +59,25 @@ export async function getTree() {
   return { collections: sortCollections(valuesUnder(all, PREFIX)), folders: valuesUnder(all, FOLDER_PREFIX) };
 }
 
-export async function putFolders(folders) {
-  if (folders.length) await api.storage.local.set(Object.fromEntries(folders.map((f) => [folderKey(f.id), f])));
-}
+export const putFolders = (folders) => putEntries(folders.map(folderEntry));
 
 export async function getCollection(id) {
   return (await api.storage.local.get(collectionKey(id)))[collectionKey(id)];
 }
 
-export async function putCollections(collections) {
-  if (collections.length) await api.storage.local.set(Object.fromEntries(collections.map((c) => [collectionKey(c.id), c])));
-}
+export const putCollections = (collections) => putEntries(collections.map(collectionEntry));
 
-export async function deleteCollections(ids) {
-  if (!ids.length) return;
-  await api.storage.local.remove(ids.map(collectionKey));
+export const deleteCollections = (ids) => updateTree(() => ({ deleted: ids }));
+
+// Writes the patch `read` returns under TREE_LOCK, then drops favicons no saved tab uses any more.
+// ponytail: prunes after every write, a full storage read on Firefox once icons are cached; track
+// whether the patch removed tabs if that ever shows up in a profile.
+async function writeTree(read) {
+  await navigator.locks.request(TREE_LOCK, async () => {
+    const { changed = [], deleted = [], changedFolders = [], deletedFolders = [] } = await read();
+    await putEntries([...changedFolders.map(folderEntry), ...changed.map(collectionEntry)]);
+    await removeKeys([...deleted.map(collectionKey), ...deletedFolders.map(folderKey)]);
+  });
   await pruneStoredFavicons();
 }
 
@@ -70,60 +85,36 @@ export async function deleteCollections(ids) {
 // the same one for no change, or null to delete it. An emptied collection is deleted too. Resolves
 // to false when the collection no longer exists.
 export async function updateCollection(id, change) {
-  let removedTabs = false;
-  const found = await navigator.locks.request(TREE_LOCK, async () => {
+  let found;
+  await writeTree(async () => {
     const collection = await getCollection(id);
-    if (!collection) return false;
+    found = Boolean(collection);
+    if (!found) return {};
     const after = change(collection);
-    if (after === collection) return true;
-    if (after?.tabs.length) {
-      await putCollections([after]);
-      removedTabs = after.tabs.length < collection.tabs.length;
-    } else {
-      await api.storage.local.remove(collectionKey(id));
-      removedTabs = true;
-    }
-    return true;
+    if (after === collection) return {};
+    return after?.tabs.length ? { changed: [after] } : { deleted: [id] };
   });
-  if (removedTabs) await pruneStoredFavicons();
   return found;
 }
 
 // Read-modify-write of everything in the tree, serialised under TREE_LOCK. `change` gets
 // { collections, folders } and returns the collections and folders to write and the ids to delete;
 // it can return the collections it changed only, as dedupeAll does.
-export async function updateTree(change) {
-  let mayHaveRemoved = false;
-  await navigator.locks.request(TREE_LOCK, async () => {
-    const { collections, folders } = await getTree();
-    const { changed = [], deleted = [], changedFolders = [], deletedFolders = [] } = change({ collections, folders });
-    const writes = {
-      ...Object.fromEntries(changedFolders.map((f) => [folderKey(f.id), f])),
-      ...Object.fromEntries(changed.map((c) => [collectionKey(c.id), c])),
-    };
-    const removals = [...deleted.map(collectionKey), ...deletedFolders.map(folderKey)];
-    if (Object.keys(writes).length) await api.storage.local.set(writes);
-    if (removals.length) await api.storage.local.remove(removals);
-    mayHaveRemoved = deleted.length > 0 || changed.length > 0;
-  });
-  if (mayHaveRemoved) await pruneStoredFavicons();
-}
+export const updateTree = (change) => writeTree(async () => change(await getTree()));
 
-// Local-only favicon cache (used on Firefox where Chromium's /_favicon/ endpoint does not exist).
+// Local-only favicon cache, kept on Firefox only: Chromium has its /_favicon/ endpoint.
 // Never synced: sync-plan.js only syncs "list:" keys.
 export async function getFavicons() {
-  const { [FAVICONS_KEY]: favicons } = await api.storage.local.get(FAVICONS_KEY);
-  return favicons ?? emptyFaviconCache();
+  const { [FAVICONS_KEY]: favicons = emptyFaviconCache() } = await api.storage.local.get(FAVICONS_KEY);
+  return favicons;
 }
 
-export function cacheFavicons(tabs) {
-  if (!tabs?.length) return Promise.resolve();
-  return navigator.locks.request(FAVICONS_LOCK, async () => {
+export async function cacheFavicons(tabs) {
+  if (!isFirefox) return;
+  await navigator.locks.request(FAVICONS_LOCK, async () => {
     const { [FAVICONS_KEY]: current } = await api.storage.local.get(FAVICONS_KEY);
     const next = mergeFavicons(current, tabs);
-    if (next !== (current ?? null) && Object.keys(next.byUrl).length) {
-      await api.storage.local.set({ [FAVICONS_KEY]: next });
-    }
+    if (next !== current && Object.keys(next.byUrl).length) await api.storage.local.set({ [FAVICONS_KEY]: next });
   });
 }
 
@@ -131,7 +122,7 @@ export function cacheFavicons(tabs) {
 export function pruneStoredFavicons() {
   return navigator.locks.request(FAVICONS_LOCK, async () => {
     const { [FAVICONS_KEY]: current } = await api.storage.local.get(FAVICONS_KEY);
-    if (!current || !Object.keys(current.byUrl ?? {}).length) return;
+    if (!current || !Object.keys(current.byUrl).length) return;
     const collections = await getCollections();
     const keptUrls = new Set(collections.flatMap((c) => c.tabs.map((t) => t.url)));
     const next = pruneFavicons(current, keptUrls);
@@ -149,17 +140,11 @@ export async function getSettings() {
 }
 
 // Read-modify-write of the settings, serialised like updateCollection. `change` gets the current
-// settings and returns the fields to change.
+// settings and returns the fields to change. Writing them drops a legacy `useActionPopup`.
 export function updateSettings(change) {
   return navigator.locks.request('tabstore-settings', async () => {
     const settings = await getSettings();
-    const patch = change(settings);
-    const merged = { ...settings, ...patch };
-    if (patch && 'useActionPopup' in patch && !('toolbarAction' in patch)) {
-      merged.toolbarAction = patch.useActionPopup ? 'popup' : merged.toolbarAction === 'popup' ? 'window' : merged.toolbarAction;
-    }
-    delete merged.useActionPopup;
-    await api.storage.local.set({ settings: merged });
+    await api.storage.local.set({ settings: { ...settings, ...change(settings) } });
   });
 }
 
