@@ -665,6 +665,9 @@ test('the banner offers Retry after a failed sync, and a conflict being resolved
   await inExtension(pageA, () => globalThis.releaseSync());
   await until(async () => (await banner()).hidden, 'conflict resolved');
   assert.equal(await pageA.$eval('#conflict-dialog', (el) => el.open), false);
+  // The banner hides once the conflict clears from storage, before resolveConflict's own upload
+  // finishes; wait for its sync lock to release so the bucket holds A's copy.
+  await inExtension(pageA, () => navigator.locks.request('tabstore-sync', () => {}));
   assert.equal((await runSync(pageB)).ok, true);
   assert.equal((await getCollections(pageB))[0].name, 'From A');
 });
