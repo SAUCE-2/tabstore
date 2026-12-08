@@ -21,5 +21,6 @@ export const saveChosenMessage = ({ windowId, selected, destination, name, close
   closeTabs,
 });
 
-// `result` is the background script's answer to saveChosenMessage, if any; '' means it saved.
+// `result` is the background script's answer to saveChosenMessage, if any, or { error } when sending
+// it failed; '' means it saved.
 export const saveError = (result) => (result?.ok ? '' : result?.error || 'Could not save tabs.');
