@@ -4,7 +4,7 @@
 import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, kind, launch, openTabStore, startSite, until } from './harness.js';
+import { inExtension, kind, launch, openTabStore, retryDetached, startSite, until } from './harness.js';
 
 async function setup(t) {
   const env = await launch();
@@ -750,9 +750,11 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
   const pickedTitles = async (page) => (await picks(page)).filter(([, on]) => on).map(([title]) => title);
   const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
   async function clickRow(page, title, key) {
-    const row = await page.evaluateHandle((title) => [...document.querySelectorAll('.tabs li')].find((li) => li.querySelector('.open').textContent === title), title);
     if (key) await page.keyboard.down(key);
-    await (await row.$('.url')).click();
+    await retryDetached(async () => {
+      const row = await page.evaluateHandle((title) => [...document.querySelectorAll('.tabs li')].find((li) => li.querySelector('.open').textContent === title), title);
+      await (await row.$('.url')).click();
+    });
     if (key) await page.keyboard.up(key);
   }
 

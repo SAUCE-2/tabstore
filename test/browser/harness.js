@@ -71,6 +71,8 @@ export async function openTabStore(browser, pageUrl) {
     page.goto(pageUrl).catch(() => {});
     try {
       await page.waitForSelector('html[data-ready]', { timeout: 10_000 });
+      const click = page.click.bind(page);
+      page.click = (selector, options) => retryDetached(() => click(selector, options));
       return page;
     } catch (error) {
       if (attempt === 5) throw error;
@@ -91,6 +93,20 @@ export async function until(check, what = check.toString()) {
     await new Promise((r) => setTimeout(r, 50));
   }
   assert.fail(`timed out waiting for ${what}`);
+}
+
+// TabStore re-renders on storage changes, which can replace an element between Puppeteer finding
+// it and clicking it. Puppeteer then throws before any input, so `action` can safely run again and
+// find the new element.
+export async function retryDetached(action) {
+  for (let i = 0; ; i++) {
+    try {
+      return await action();
+    } catch (error) {
+      if (i >= 20 || error.message !== 'Node is detached from document') throw error;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
 }
 
 // Runs code with the extension API (as `api`) and the extension's own modules, from inside a
