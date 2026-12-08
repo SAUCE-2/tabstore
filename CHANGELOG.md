@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.0.0](https://github.com/SAUCE-2/tabstore/compare/v0.1.1...v1.0.0) (2026-12-07)
+
+
+### Features
+
+* add browser keyboard shortcuts and / to focus search ([#49](https://github.com/SAUCE-2/tabstore/issues/49)) ([1d01480](https://github.com/SAUCE-2/tabstore/commit/1d01480babe52cfc11c4cdd04abef83a3c98e1fe))
+* add configurable copy-to-clipboard formats ([#50](https://github.com/SAUCE-2/tabstore/issues/50)) ([ed41797](https://github.com/SAUCE-2/tabstore/commit/ed4179760bdce58df2e59e2786e885f3c0a233a5))
+* add lossless JSON backup/restore and validate URLs on import ([#56](https://github.com/SAUCE-2/tabstore/issues/56)) ([697ae19](https://github.com/SAUCE-2/tabstore/commit/697ae191cc8bdbd9501e323d5424e3eac816161e))
+* add optional toolbar action popup ([#47](https://github.com/SAUCE-2/tabstore/issues/47)) ([761f2ac](https://github.com/SAUCE-2/tabstore/commit/761f2ace952668ff6af3d2350a326de02e95b61e))
+* add privacy-first favicons for saved and popup tabs ([#54](https://github.com/SAUCE-2/tabstore/issues/54)) ([bb8161f](https://github.com/SAUCE-2/tabstore/commit/bb8161f0fe33d043df2ce16a7bfd70fdb8a3303e))
+* add restore behaviour options ([#46](https://github.com/SAUCE-2/tabstore/issues/46)) ([48003e2](https://github.com/SAUCE-2/tabstore/commit/48003e2d21f7d5a534d06a7fec5ebeb89090abf5))
+* add saving options for toolbar action, duplicates and pinned tabs ([#51](https://github.com/SAUCE-2/tabstore/issues/51)) ([25bf202](https://github.com/SAUCE-2/tabstore/commit/25bf202bab4e0a1ac0de8e1e3e35350e6b1f82fe))
+* add Undo toast for destructive actions on the TabStore page ([#53](https://github.com/SAUCE-2/tabstore/issues/53)) ([56be55b](https://github.com/SAUCE-2/tabstore/commit/56be55bd33715d12b0a8eb0c9648eaa565f05ca4))
+* add URL display density option for saved tabs ([#48](https://github.com/SAUCE-2/tabstore/issues/48)) ([6d2f80a](https://github.com/SAUCE-2/tabstore/commit/6d2f80afb8cbd6877b6a0453c8758506ad33c38b))
+* save links dropped onto the TabStore page instead of an Open tabs panel ([#45](https://github.com/SAUCE-2/tabstore/issues/45)) ([208b4ea](https://github.com/SAUCE-2/tabstore/commit/208b4ead2469077af4df47e07052f2b590a67f89))
+* search collection and folder names and show total saved tab count ([#58](https://github.com/SAUCE-2/tabstore/issues/58)) ([3f09b2c](https://github.com/SAUCE-2/tabstore/commit/3f09b2c63a957d5f1c8e445ea056949f11219be6))
+* show the tabs of every collection in an open folder ([#36](https://github.com/SAUCE-2/tabstore/issues/36)) ([09a585a](https://github.com/SAUCE-2/tabstore/commit/09a585ab444195846c2a52f0ab19cbb10b8fc2b4))
+* **sync:** encrypt synced collections end to end with an optional passphrase ([#44](https://github.com/SAUCE-2/tabstore/issues/44)) ([bae3afd](https://github.com/SAUCE-2/tabstore/commit/bae3afd66b43d0ae1238fd68718e18dbcda908f5))
+* **sync:** sync nested folders alongside collections ([#57](https://github.com/SAUCE-2/tabstore/issues/57)) ([d6493de](https://github.com/SAUCE-2/tabstore/commit/d6493deb0f53083d206347ba76d9b580bb1dfe05))
+* unify toolbar button options, add popup keep-open and per-window save-all ([#59](https://github.com/SAUCE-2/tabstore/issues/59)) ([0c8b511](https://github.com/SAUCE-2/tabstore/commit/0c8b511355005505b194e289cf1cb0cf306ad9cd))
+
+
+### Bug Fixes
+
+* declare optional Firefox data collection and guard Android APIs ([#55](https://github.com/SAUCE-2/tabstore/issues/55)) ([559d0e9](https://github.com/SAUCE-2/tabstore/commit/559d0e90266e9ed082ed4382f3a755e71a0e5c6e))
+* match S3 provider presets on the endpoint hostname, not anywhere in the URL ([#41](https://github.com/SAUCE-2/tabstore/issues/41)) ([96dc991](https://github.com/SAUCE-2/tabstore/commit/96dc9913c86fb1304ddf372a5a19245de1739046))
+* say sync uploads collections unencrypted, and let Firefox grant bucket access ([#37](https://github.com/SAUCE-2/tabstore/issues/37)) ([d122398](https://github.com/SAUCE-2/tabstore/commit/d12239883a51cdfc5046bd976ba7a7f8eb5748b9))
+* show TabStore's menu when right-clicking a tab in the tab strip ([#38](https://github.com/SAUCE-2/tabstore/issues/38)) ([7065138](https://github.com/SAUCE-2/tabstore/commit/70651386f2eab3ab37135fe69b77d383fa43b669))
+* **sync:** wait for edits in progress and stop restarting the sync alarm on every wake ([#39](https://github.com/SAUCE-2/tabstore/issues/39)) ([7f80ab3](https://github.com/SAUCE-2/tabstore/commit/7f80ab37fbee7c42dc97652701c88d8fb084210a))
+* **test:** escape the request path in the browser tests' local site ([#43](https://github.com/SAUCE-2/tabstore/issues/43)) ([8b7e23e](https://github.com/SAUCE-2/tabstore/commit/8b7e23e23234ca9c5995f44174ab4d1df5dbda61))
+
+
+### Miscellaneous Chores
+
+* release 1.0.0 now that TabStore is on the Chrome Web Store ([#61](https://github.com/SAUCE-2/tabstore/issues/61)) ([02d8267](https://github.com/SAUCE-2/tabstore/commit/02d8267929d3d54dce47bf8c1250939bbe803b1f))
+
 ## [0.1.1](https://github.com/SAUCE-2/tabstore/compare/v0.1.0...v0.1.1) (2026-12-06)
 
 
