@@ -82,6 +82,33 @@ export async function openTabStore(browser, pageUrl) {
   }
 }
 
+// Opens a window with these pages, pins the given indexes, and waits for every title to load.
+// A new tab can report about:blank as "complete" before it starts loading, so this waits for each
+// tab to reach its own URL. Under load, Firefox sometimes never loads a background tab of a new
+// window and leaves it on about:blank, so a tab still blank every 5 seconds is sent to its page again.
+export function newWindow(page, urls, pinned = []) {
+  return inExtension(
+    page,
+    async ({ api }, { urls, pinned }) => {
+      const { id } = await api.windows.create({ url: urls });
+      let tabs;
+      for (let i = 1; i <= 600; i++) {
+        tabs = await api.tabs.query({ windowId: id });
+        if (tabs.length === urls.length && tabs.every((t, i) => t.url === urls[i] && t.status === 'complete' && t.title && !t.title.startsWith('http'))) {
+          for (const i of pinned) await api.tabs.update(tabs[i].id, { pinned: true });
+          return id;
+        }
+        if (i % 100 === 0 && tabs.length === urls.length) {
+          for (const [j, t] of tabs.entries()) if (t.url === 'about:blank') await api.tabs.update(t.id, { url: urls[j] });
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error(`the new window's tabs never loaded: ${JSON.stringify(tabs.map((t) => [t.url, t.status, t.title]))}`);
+    },
+    { urls, pinned },
+  );
+}
+
 // The open tabs as the extension sees them. Use it for tabs the extension opens itself: Firefox
 // reports those as about:blank to Puppeteer.
 export const tabsSeenByExtension = (page) => inExtension(page, ({ api }) => api.tabs.query({}));

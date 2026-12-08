@@ -2,7 +2,7 @@
 import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, launch, openTabStore, startSite } from './harness.js';
+import { inExtension, launch, newWindow, openTabStore, startSite } from './harness.js';
 
 async function setup(t) {
   const env = await launch();
@@ -14,27 +14,6 @@ async function setup(t) {
   const control = await openTabStore(env.browser, env.pageUrl);
   for (const page of await env.browser.pages()) if (page !== control) await page.close();
   return { ...env, site, control };
-}
-
-function newWindow(control, urls, pinned = []) {
-  return inExtension(
-    control,
-    async ({ api }, { urls, pinned }) => {
-      const { id } = await api.windows.create({ url: urls });
-      for (;;) {
-        const tabs = await api.tabs.query({ windowId: id });
-        const loaded =
-          tabs.length === urls.length &&
-          tabs.every((t, i) => t.url === urls[i] && t.status === 'complete' && t.title && !t.title.startsWith('http'));
-        if (loaded) {
-          for (const i of pinned) await api.tabs.update(tabs[i].id, { pinned: true });
-          return id;
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-    },
-    { urls, pinned },
-  );
 }
 
 const windowState = (control, windowId) =>

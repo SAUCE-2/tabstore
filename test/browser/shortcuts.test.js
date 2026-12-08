@@ -4,7 +4,7 @@ import { availableParallelism } from 'node:os';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COMMANDS } from '../../src/lib/shortcuts.js';
-import { inExtension, kind, launch, openTabStore, startSite, until } from './harness.js';
+import { inExtension, kind, launch, newWindow, openTabStore, startSite, until } from './harness.js';
 
 async function setup(t) {
   const env = await launch();
@@ -16,22 +16,6 @@ async function setup(t) {
   const control = await openTabStore(env.browser, env.pageUrl);
   for (const page of await env.browser.pages()) if (page !== control) await page.close();
   return { ...env, site, control };
-}
-
-function newWindow(control, urls) {
-  return inExtension(
-    control,
-    async ({ api }, urls) => {
-      const { id } = await api.windows.create({ url: urls });
-      for (;;) {
-        const tabs = await api.tabs.query({ windowId: id });
-        const loaded = tabs.length === urls.length && tabs.every((t, i) => t.url === urls[i] && t.status === 'complete' && t.title && !t.title.startsWith('http'));
-        if (loaded) return id;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-    },
-    urls,
-  );
 }
 
 const seed = (page, text) =>
