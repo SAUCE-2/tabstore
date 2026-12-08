@@ -1,21 +1,18 @@
 // Browser tests for keyboard commands, "/" search focus on the TabStore page,
 // and the keyboard shortcuts hint on the options page.
-import { availableParallelism } from 'node:os';
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COMMANDS } from '../../src/lib/shortcuts.js';
-import { inExtension, kind, launch, newWindow, openTabStore, startSite, until } from './harness.js';
+import { createBrowserPool, inExtension, kind, newWindow, openTabStore, startSite, until } from './harness.js';
+
+const pool = createBrowserPool(1);
+after(() => pool.close());
 
 async function setup(t) {
-  const env = await launch();
+  const env = await pool.acquire(t);
   const site = await startSite();
-  t.after(async () => {
-    await env.browser.close();
-    site.close();
-  });
-  const control = await openTabStore(env.browser, env.pageUrl);
-  for (const page of await env.browser.pages()) if (page !== control) await page.close();
-  return { ...env, site, control };
+  t.after(() => site.close());
+  return { ...env, site };
 }
 
 const seed = (page, text) =>
@@ -23,7 +20,7 @@ const seed = (page, text) =>
 
 const focus = (page) => inExtension(page, async ({ api }) => api.tabs.update((await api.tabs.getCurrent()).id, { active: true }));
 
-describe('Keyboard shortcuts', { concurrency: Math.min(4, availableParallelism()) }, () => {
+describe('Keyboard shortcuts', () => {
   test('browser registers every command declared in the manifest', async (t) => {
     const { control } = await setup(t);
     const registered = await inExtension(control, ({ api }) => api.commands.getAll());

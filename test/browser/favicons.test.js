@@ -1,10 +1,9 @@
 // Privacy-first favicons on the TabStore page and action popup: local-only rendering, zero
 // network requests, SVG fallback for non-web/missing/broken icons and Firefox cache pruning.
 import { createServer } from 'node:http';
-import { availableParallelism } from 'node:os';
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, kind, launch, newWindow, openTabStore, until } from './harness.js';
+import { createBrowserPool, inExtension, kind, navigateReady, newWindow, openTabStore, until } from './harness.js';
 
 // 1x1 red PNG and simple 16x16 SVG icon for local test pages.
 const PNG = Buffer.from(
@@ -50,16 +49,14 @@ async function startIconSite() {
   return { url: (path) => `${base}/${path}`, requests, close: () => server.close() };
 }
 
+const pool = createBrowserPool(1);
+after(() => pool.close());
+
 async function setup(t) {
-  const env = await launch();
+  const env = await pool.acquire(t);
   const site = await startIconSite();
-  t.after(async () => {
-    await env.browser.close();
-    site.close();
-  });
-  const control = await openTabStore(env.browser, env.pageUrl);
-  for (const page of await env.browser.pages()) if (page !== control) await page.close();
-  return { ...env, site, control };
+  t.after(() => site.close());
+  return { ...env, site };
 }
 
 async function openLoadedWindow(control, urls, expectFaviconUrls = []) {
@@ -82,20 +79,7 @@ async function openLoadedWindow(control, urls, expectFaviconUrls = []) {
   return id;
 }
 
-async function navigateReady(page, url) {
-  for (let attempt = 1; ; attempt++) {
-    page.goto(url).catch(() => {});
-    try {
-      await page.waitForSelector('html[data-ready]', { timeout: 10_000 });
-      return page;
-    } catch (error) {
-      if (attempt === 5) throw error;
-      await new Promise((r) => setTimeout(r, 100 * attempt));
-    }
-  }
-}
-
-describe('Favicons', { concurrency: Math.min(3, availableParallelism()) }, () => {
+describe('Favicons', () => {
   test('saved tabs render local favicons with zero network requests and never store icons inside collection records', async (t) => {
     const { browser, pageUrl, control, site } = await setup(t);
     const urls = [site.url('with-icon'), site.url('with-svg'), site.url('no-icon')];

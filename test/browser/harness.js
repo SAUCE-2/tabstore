@@ -38,10 +38,137 @@ export async function launch() {
   return {
     browser,
     id,
+    origin,
     pageUrl: `${origin}/tabstore.html`,
     optionsUrl: `${origin}/options.html`,
     popupUrl: `${origin}/popup.html`,
     onboardingUrl,
+  };
+}
+
+// Resets a reused browser between tests: drains in-flight locks, wipes extension storage, alarms,
+// toolbar popup and origin local/session storage, opens a fresh TabStore page and closes every
+// other tab and window.
+export async function resetBrowser(env, { openPage = true } = {}) {
+  if (env.used) {
+    let cleaner = env.control;
+    const cleanerOrigin = cleaner && !cleaner.isClosed() ? await cleaner.evaluate(() => location.origin).catch(() => '') : '';
+    if (cleanerOrigin !== env.origin) {
+      cleaner = await openTabStore(env.browser, env.pageUrl);
+    }
+    await inExtension(cleaner, async ({ api }) => {
+      const clearAll = async () => {
+        await api.storage.local.clear();
+        await api.storage.session?.clear?.();
+        await api.alarms?.clearAll?.();
+        await api.action?.setPopup?.({ popup: '' });
+        localStorage.clear();
+        sessionStorage.clear();
+      };
+      await clearAll();
+      // Wait for any in-flight sync or storage write to finish, then wipe again in case it wrote
+      // status or metadata right before releasing its lock.
+      await Promise.all(
+        ['tabstore-sync', 'tabstore-tree', 'tabstore-settings', 'tabstore-favicons'].map((name) =>
+          navigator.locks.request(name, () => {}),
+        ),
+      );
+      await clearAll();
+    });
+  }
+
+  const control = openPage ? await openTabStore(env.browser, env.pageUrl) : null;
+  if (control) {
+    // Close other tabs through Puppeteer first so Firefox WebDriver BiDi cleanly drops their
+    // browsing-context handles, then sweep any remaining extension-opened tabs via tabs.remove.
+    for (const page of await env.browser.pages()) {
+      if (page !== control && !page.isClosed()) await page.close().catch(() => {});
+    }
+    await inExtension(control, async ({ api }) => {
+      const current = await api.tabs.getCurrent();
+      const others = (await api.tabs.query({})).filter((t) => t.id !== current.id).map((t) => t.id);
+      if (others.length) await api.tabs.remove(others);
+      if (!current.active || current.pinned) await api.tabs.update(current.id, { active: true, pinned: false });
+    });
+  }
+  env.control = control;
+  env.used = true;
+  return control;
+}
+
+// Pool of long-lived browser instances shared across tests in a file. Each test checks out a
+// browser, resets its state cleanly via resetBrowser(), and checks it back in on t.after().
+export function createBrowserPool(size = 1) {
+  const idle = [];
+  const all = [];
+  const waiters = [];
+  let created = 0;
+
+  async function launchFresh() {
+    created++;
+    try {
+      const env = await launch();
+      all.push(env);
+      return env;
+    } catch (error) {
+      created--;
+      throw error;
+    }
+  }
+
+  async function checkout() {
+    while (idle.length) {
+      const env = idle.pop();
+      if (env.browser.connected) return env;
+      const idx = all.indexOf(env);
+      if (idx !== -1) all.splice(idx, 1);
+      created--;
+    }
+    if (created < size) return launchFresh();
+    return new Promise((resolve) => waiters.push(resolve));
+  }
+
+  function checkin(env) {
+    if (!env.browser.connected) {
+      const idx = all.indexOf(env);
+      if (idx !== -1) all.splice(idx, 1);
+      created--;
+      if (waiters.length) {
+        const next = waiters.shift();
+        launchFresh().then(next, (error) => next(Promise.reject(error)));
+      }
+      return;
+    }
+    const next = waiters.shift();
+    if (next) next(env);
+    else idle.push(env);
+  }
+
+  return {
+    async acquire(t, options) {
+      const env = await checkout();
+      let control;
+      try {
+        control = await resetBrowser(env, options);
+      } catch (error) {
+        const idx = all.indexOf(env);
+        if (idx !== -1) all.splice(idx, 1);
+        created--;
+        await env.browser.close().catch(() => {});
+        if (waiters.length) {
+          const next = waiters.shift();
+          launchFresh().then(next, (err) => next(Promise.reject(err)));
+        }
+        throw error;
+      }
+      t.after(() => checkin(env));
+      return { ...env, control };
+    },
+    async close() {
+      await Promise.all(all.map((env) => env.browser.close().catch(() => {})));
+      all.length = 0;
+      idle.length = 0;
+    },
   };
 }
 
@@ -61,18 +188,22 @@ export async function startSite() {
   return { url: (name) => `${base}/${name}`, close: () => server.close() };
 }
 
-// Opens a TabStore page in a new tab and waits until it has rendered. Firefox never reports the
+// Navigates `page` to an extension page and waits until it has rendered. Firefox never reports the
 // navigation to a moz-extension:// page as finished over WebDriver BiDi, although the page loads
 // and runs, so this waits for the page's own ready marker instead of the navigation.
-// Firefox 161 sometimes drops that first navigation, so it is retried.
-export async function openTabStore(browser, pageUrl) {
-  const page = await browser.newPage();
+// Firefox 161 sometimes drops that first navigation, so it is retried only if the page did not
+// reach `url` (re-issuing goto on an already-loaded page would reload it mid-test).
+export async function navigateReady(page, url) {
+  const targetBase = url.split(/[?#]/)[0];
+  const onTarget = () =>
+    page.evaluate((base) => location.href.split(/[?#]/)[0] === base, targetBase).catch(() => false);
   for (let attempt = 1; ; attempt++) {
-    page.goto(pageUrl).catch(() => {});
+    if (attempt === 1 || !(await onTarget())) {
+      page.goto(url).catch(() => {});
+    }
     try {
       await page.waitForSelector('html[data-ready]', { timeout: 10_000 });
-      const click = page.click.bind(page);
-      page.click = (selector, options) => retryDetached(() => click(selector, options));
+      if (!(await onTarget())) throw new Error(`page ready at unexpected URL instead of ${url}`);
       return page;
     } catch (error) {
       if (attempt === 5) throw error;
@@ -80,6 +211,14 @@ export async function openTabStore(browser, pageUrl) {
       await new Promise((r) => setTimeout(r, 100 * attempt));
     }
   }
+}
+
+// Opens an extension page in a new tab and waits until it has rendered.
+export async function openTabStore(browser, pageUrl) {
+  const page = await navigateReady(await browser.newPage(), pageUrl);
+  const click = page.click.bind(page);
+  page.click = (selector, options) => retryDetached(() => click(selector, options));
+  return page;
 }
 
 // Opens a window with these pages, pins the given indexes, and waits for every title to load.

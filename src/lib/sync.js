@@ -452,17 +452,26 @@ let debounceTimer = null;
 
 // Syncs once local edits pause for DEBOUNCE_MS, but not for the writes a sync pass applied itself.
 async function onStorageChanged(changes, area) {
-  if (area !== 'local' || !Object.keys(changes).some(isSynced)) return;
+  if (area !== 'local') return;
+  if (changes[SYNC_CONFIG_KEY] && !isOn(changes[SYNC_CONFIG_KEY].newValue ?? {})) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+  if (!Object.keys(changes).some(isSynced)) return;
   const { [SYNC_STATE_KEY]: state } = await api.storage.local.get(SYNC_STATE_KEY);
   if (!(await hasUnsyncedChange(changes, state)) || !isOn(await getSyncConfig())) return;
   clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(() => syncNow(), DEBOUNCE_MS);
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    syncNow();
+  }, DEBOUNCE_MS);
 }
 
 // Firefox: revoking the data collection permission in about:addons turns sync off.
 async function onPermissionsRemoved(removed) {
   if (!removed.data_collection?.includes(SYNC_DATA_COLLECTION)) return;
   clearTimeout(debounceTimer);
+  debounceTimer = null;
   if ((await getSyncConfig()).enabled) await saveSyncConfig({ enabled: false });
 }
 

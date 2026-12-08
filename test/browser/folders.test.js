@@ -1,15 +1,15 @@
 // Folders in the TabStore page: creating, renaming, moving and deleting them, and the sidebar tree
-// with its keyboard use. Each test starts its own browser, so no state leaks between tests.
-import { test } from 'node:test';
+// with its keyboard use.
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, launch, openTabStore, until } from './harness.js';
+import { createBrowserPool, inExtension, openTabStore, retryDetached, until } from './harness.js';
+
+const pool = createBrowserPool(1);
+after(() => pool.close());
 
 async function setup(t) {
-  const env = await launch();
-  t.after(() => env.browser.close());
-  const page = await openTabStore(env.browser, env.pageUrl);
-  for (const other of await env.browser.pages()) if (other !== page) await other.close();
-  return { ...env, page };
+  const env = await pool.acquire(t);
+  return { ...env, page: env.control };
 }
 
 // Collections from import text, put straight into storage, optionally inside a folder.
@@ -46,8 +46,20 @@ const focusedLabel = (page) => page.evaluate(() => document.activeElement.closes
 const treeItem = (page, name) =>
   page.evaluateHandle((name) => [...document.querySelectorAll('#tree [role="treeitem"]')].find((li) => li.querySelector(':scope > .node .label').textContent === name), name);
 async function clickItem(page, name, part = '.label') {
-  const item = await treeItem(page, name);
-  await (await item.$(`:scope > .node ${part}`)).click();
+  await until(
+    () =>
+      page.evaluate(
+        (name) => [...document.querySelectorAll('#tree [role="treeitem"] > .node .label')].some((el) => el.textContent === name),
+        name,
+      ),
+    `tree item "${name}"`,
+  );
+  await retryDetached(async () => {
+    const item = await treeItem(page, name);
+    const target = await item.$(`:scope > .node ${part}`);
+    if (!target) throw new Error('Node is detached from document');
+    await target.click();
+  });
 }
 async function menu(page, action) {
   await page.click('#tree [aria-selected="true"] > .node .node-menu');

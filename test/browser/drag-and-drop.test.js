@@ -1,19 +1,16 @@
 // Drag and drop, drops from outside the page, keyboard reordering and the Move-to menu in a real browser.
-// Each test starts its own browser, so no state leaks between tests.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inExtension, kind, launch, openTabStore, startSite, until } from './harness.js';
+import { createBrowserPool, inExtension, kind, openTabStore, startSite, until } from './harness.js';
+
+const pool = createBrowserPool(1);
+after(() => pool.close());
 
 async function setup(t) {
-  const env = await launch();
+  const env = await pool.acquire(t);
   const site = await startSite();
-  t.after(async () => {
-    await env.browser.close();
-    site.close();
-  });
-  const control = await openTabStore(env.browser, env.pageUrl);
-  for (const page of await env.browser.pages()) if (page !== control) await page.close();
-  return { ...env, site, control };
+  t.after(() => site.close());
+  return { ...env, site };
 }
 
 const seed = (page, text) =>
