@@ -58,6 +58,7 @@ import {
 } from '../../lib/collections.js';
 import { emptyFaviconCache, faviconSrc } from '../../lib/favicons.js';
 import { shouldFocusSearch } from '../../lib/shortcuts.js';
+import { findNode, isTypeaheadKey, reveal, setOpen, tabStop, treeKey, typeahead, visibleRows } from '../../lib/sidebar.js';
 import {
   FAVICONS_KEY,
   api,
@@ -105,39 +106,6 @@ function saveExpanded(set) {
   }
 }
 
-function revealInSet(prev, id, collections, folders) {
-  const collection = collections.find((c) => c.id === id);
-  const folderId = collection ? collection.folderId : id;
-  if (!folderId || !folders.some((f) => f.id === folderId)) return prev;
-  const toOpen = [...folderPath(folders, folderId), ...(collection ? [folderId] : [])];
-  if (toOpen.every((ancestor) => prev.has(ancestor))) return prev;
-  const next = new Set(prev);
-  for (const ancestor of toOpen) next.add(ancestor);
-  saveExpanded(next);
-  return next;
-}
-
-function findNode(id, level) {
-  if (!id) return level;
-  for (const child of level.folders) {
-    const found = child.folder.id === id ? child : findNode(id, child);
-    if (found) return found;
-  }
-  return null;
-}
-
-function visibleTreeIds(level, expanded) {
-  const ids = [];
-  for (const node of level.folders) {
-    ids.push(node.folder.id);
-    if (node.folders.length + node.collections.length > 0 && expanded.has(node.folder.id)) {
-      ids.push(...visibleTreeIds(node, expanded));
-    }
-  }
-  for (const c of level.collections) ids.push(c.id);
-  return ids;
-}
-
 function placePopover(popover, button, { align = 'right' } = {}) {
   const box = button.getBoundingClientRect();
   const below = window.innerHeight - box.bottom > 200 || box.top < window.innerHeight - box.bottom;
@@ -161,6 +129,7 @@ const sectionId = (el) => el.closest('section[data-id]').dataset.id;
 const idOf = (li) => li?.dataset.id ?? null;
 const nextId = (el) => idOf(el.closest('li').nextElementSibling);
 const treeItemId = (el) => el.closest('[role="treeitem"]').dataset.id;
+const treeItemIn = (tree, id) => (id ? tree?.querySelector(`[role="treeitem"][data-id="${CSS.escape(id)}"]`) : null);
 const halfOf = (el, event) => {
   const { top, height } = el.getBoundingClientRect();
   return event.clientY < top + height / 2 ? 'before' : 'after';
@@ -295,12 +264,8 @@ export function TabStoreApp() {
       ? !trimmedQuery
       : shown.some(({ collection }) => collection.id === effectiveSelectedId);
 
-  const visibleIds = useMemo(() => visibleTreeIds(tree, expanded), [tree, expanded]);
-  const tabStopId = visibleIds.includes(focusedId)
-    ? focusedId
-    : visibleIds.includes(effectiveSelectedId)
-      ? effectiveSelectedId
-      : (visibleIds[0] ?? '');
+  const rows = useMemo(() => visibleRows(tree, expanded, formatLabel), [tree, expanded]);
+  const tabStopId = tabStop(rows, focusedId, effectiveSelectedId);
 
   const stateRef = useRef(null);
   stateRef.current = {
@@ -312,6 +277,7 @@ export function TabStoreApp() {
     isFolderSelected,
     actionable,
     expanded,
+    rows,
     shownTabIds,
     effectivePicked,
     pickedGroups,
@@ -372,20 +338,14 @@ export function TabStoreApp() {
   }, []);
 
   const setExpanded = useCallback((id, open) => {
-    setExpandedState((prev) => {
-      const has = prev.has(id);
-      if (open === has) return prev;
-      const next = new Set(prev);
-      if (open) next.add(id);
-      else next.delete(id);
-      saveExpanded(next);
-      return next;
-    });
+    setExpandedState((prev) => setOpen(prev, id, open));
   }, []);
 
-  const reveal = useCallback((id, cols, flds) => {
-    setExpandedState((prev) => revealInSet(prev, id, cols, flds));
+  const revealItem = useCallback((id, cols, flds) => {
+    setExpandedState((prev) => reveal(prev, id, cols, flds));
   }, []);
+
+  useEffect(() => saveExpanded(expanded), [expanded]);
 
   const select = useCallback(
     (id, cols, flds) => {
@@ -397,10 +357,10 @@ export function TabStoreApp() {
         setFolders(flds);
       }
       setSelected(id);
-      reveal(id, nextCols, nextFlds);
+      revealItem(id, nextCols, nextFlds);
       setFocusedId(id);
     },
-    [reveal, setSelected],
+    [revealItem, setSelected],
   );
 
   const openItem = useCallback(
@@ -488,7 +448,7 @@ export function TabStoreApp() {
         }
         setFavicons(favData);
         setSelectedIdState(nextSelected);
-        setExpandedState((prev) => revealInSet(prev, nextSelected, nextCollections, nextFolders));
+        revealItem(nextSelected, nextCollections, nextFolders);
         setInitialised(true);
       })
       .catch(() => {
@@ -512,7 +472,7 @@ export function TabStoreApp() {
       clearTimeout(statusTimerRef.current);
       clearTimeout(typeahead.timer);
     };
-  }, [loadFavicons, loadSettings, loadTree]);
+  }, [loadFavicons, loadSettings, loadTree, revealItem]);
 
   // Mark document ready ONLY after initial data is loaded and React has committed initial DOM.
   useEffect(() => {
@@ -527,9 +487,9 @@ export function TabStoreApp() {
     if (!initialised) return;
     if (!showAll && !rawSelected && selectedId !== fallbackId) {
       setSelected(fallbackId);
-      reveal(fallbackId, collections, folders);
+      revealItem(fallbackId, collections, folders);
     }
-  }, [initialised, showAll, rawSelected, selectedId, fallbackId, setSelected, reveal, collections, folders]);
+  }, [initialised, showAll, rawSelected, selectedId, fallbackId, setSelected, revealItem, collections, folders]);
 
   // Keep picked limited to shown tabs when shownTabIds shrinks.
   useEffect(() => {
@@ -573,19 +533,15 @@ export function TabStoreApp() {
           return;
         }
       } else if (pending.kind === 'tree') {
-        const li = treeRef.current?.querySelector(`[role="treeitem"][data-id="${CSS.escape(pending.id)}"]`);
+        const li = treeItemIn(treeRef.current, pending.id);
         if (li) {
           li.focus();
           return;
         }
       }
     }
-    if (
-      treeFocusedRef.current &&
-      tabStopId &&
-      document.activeElement === document.body
-    ) {
-      treeRef.current?.querySelector(`[role="treeitem"][data-id="${CSS.escape(tabStopId)}"]`)?.focus();
+    if (treeFocusedRef.current && document.activeElement === document.body) {
+      treeItemIn(treeRef.current, tabStopId)?.focus();
     }
   }, [tree, effectiveSelectedId, expanded, trimmedQuery, tabStopId]);
 
@@ -734,10 +690,7 @@ export function TabStoreApp() {
     let marked = null;
 
     const isLocked = (id) => Boolean(stateRef.current.collections.find((c) => c.id === id)?.locked);
-    const isTopLevel = (item) => {
-      const li = treeRef.current?.querySelector(`[role="treeitem"][data-id="${CSS.escape(item.id)}"]`);
-      return !li?.parentElement.closest('[role="treeitem"]');
-    };
+    const isTopLevel = (item) => !treeItemIn(treeRef.current, item.id)?.parentElement.closest('[role="treeitem"]');
 
     const dropTargets = {
       tab: {
@@ -978,8 +931,7 @@ export function TabStoreApp() {
     const onItemToggle = (event) => {
       if (event.newState === 'closed') {
         if (menuAnchorRef.current && menuEl.contains(document.activeElement)) {
-          const id = stateRef.current.selectedId;
-          treeRef.current?.querySelector(`[role="treeitem"][data-id="${CSS.escape(id)}"]`)?.focus();
+          treeItemIn(treeRef.current, stateRef.current.selectedId)?.focus();
         }
         menuAnchorRef.current = null;
       }
@@ -1014,9 +966,7 @@ export function TabStoreApp() {
         openItem(id);
         setArmedFor(null);
       });
-      const node = treeRef.current?.querySelector(
-        `[role="treeitem"][data-id="${CSS.escape(id)}"] > .node`,
-      );
+      const node = treeItemIn(treeRef.current, id)?.querySelector(':scope > .node');
       if (!stateRef.current.actionable || !node) return;
       const box = placeOn(node);
       const show = () => {
@@ -1314,65 +1264,32 @@ export function TabStoreApp() {
     (event) => {
       const item = event.target.closest('[role="treeitem"]');
       if (!item || event.altKey || event.ctrlKey || event.metaKey) return;
+      const { id } = item.dataset;
       if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
         event.preventDefault();
-        showItemMenu(item.dataset.id, (node) => node.getBoundingClientRect(), { focusFirst: true });
+        showItemMenu(id, (node) => node.getBoundingClientRect(), { focusFirst: true });
         return;
       }
-      const items = [...(treeRef.current?.querySelectorAll('[role="treeitem"]') ?? [])];
-      const index = items.indexOf(item);
-      const { id } = item.dataset;
-      const isOpen = item.getAttribute('aria-expanded') === 'true';
-
-      const move = (to) => {
-        if (!to) return;
-        setFocusedId(to.dataset.id);
-        for (const li of items) li.tabIndex = li === to ? 0 : -1;
-        to.focus();
-      };
-
-      const keys = {
-        ArrowDown: () => move(items[index + 1]),
-        ArrowUp: () => move(items[index - 1]),
-        Home: () => move(items[0]),
-        End: () => move(items.at(-1)),
-        ArrowRight: () => {
-          if (item.getAttribute('aria-expanded') === 'false') {
-            setExpanded(id, true);
-            setFocusedId(id);
-          } else if (isOpen) {
-            move(items[index + 1]);
-          }
-        },
-        ArrowLeft: () => {
-          if (isOpen) {
-            setExpanded(id, false);
-            setFocusedId(id);
-          } else {
-            move(item.parentElement.closest('[role="treeitem"]'));
-          }
-        },
-        Enter: () => openItem(id),
-        ' ': () => openItem(id),
-      };
-
-      if (keys[event.key]) {
+      const { rows } = stateRef.current;
+      const action = treeKey(rows, id, event.key);
+      if (action) {
         event.preventDefault();
-        keys[event.key]();
-      } else if (event.key.length === 1 && event.key.trim() && event.key !== '/') {
+        if ('expand' in action) {
+          setExpanded(id, action.expand);
+          setFocusedId(id);
+        } else if (action.choose) {
+          openItem(id);
+        } else {
+          treeItemIn(treeRef.current, action.focus)?.focus();
+        }
+      } else if (isTypeaheadKey(event.key)) {
         const ta = typeaheadRef.current;
         clearTimeout(ta.timer);
         ta.text += event.key.toLowerCase();
         ta.timer = setTimeout(() => {
           ta.text = '';
         }, 600);
-        const start = ta.text.length === 1 ? index + 1 : index;
-        const ordered = [...items.slice(start), ...items.slice(0, start)];
-        move(
-          ordered.find((li) =>
-            li.querySelector(':scope > .node .label').textContent.toLowerCase().startsWith(ta.text),
-          ),
-        );
+        treeItemIn(treeRef.current, typeahead(rows, id, ta.text))?.focus();
       }
     },
     [openItem, setExpanded, showItemMenu],

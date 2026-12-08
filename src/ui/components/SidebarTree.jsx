@@ -10,6 +10,7 @@ import {
   Plus,
   Star,
 } from '@phosphor-icons/react';
+import { openState } from '../../lib/sidebar.js';
 
 function TreeLevel({
   level,
@@ -23,8 +24,7 @@ function TreeLevel({
     <>
       {level.folders.map((node) => {
         const { id, name } = node.folder;
-        const hasChildren = node.folders.length + node.collections.length > 0;
-        const isOpen = expanded.has(id);
+        const open = openState(node, expanded);
 
         return (
           <li
@@ -35,7 +35,7 @@ function TreeLevel({
             tabIndex={id === tabStopId ? 0 : -1}
             aria-labelledby={`label-${id}`}
             aria-selected={id === selectedId ? 'true' : undefined}
-            aria-expanded={hasChildren ? String(isOpen) : undefined}
+            aria-expanded={open?.toString()}
             className="is-folder"
           >
             <div className="node" draggable data-drag="folder" data-drop="folder">
@@ -79,7 +79,7 @@ function TreeLevel({
                 <DotsThree size={16} weight="bold" aria-hidden="true" />
               </button>
             </div>
-            {hasChildren && isOpen ? (
+            {open ? (
               <ul role="group">
                 <TreeLevel
                   level={node}
