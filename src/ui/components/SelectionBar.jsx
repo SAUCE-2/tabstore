@@ -1,11 +1,14 @@
+import { useRef } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { ArrowBendUpRight, ArrowSquareOut, CaretDown, Copy, Trash, X } from '@phosphor-icons/react';
-import { formatLabel } from '../../lib/tabstore-page.js';
+import { usePlacedPopover } from '../hooks/usePlacedPopover.js';
 import { BulkMoveMenu } from './ItemMenu.jsx';
 
 // What to do with the picked tabs, from usePicking.
-export function SelectionBar({ picking, collections, moveMenuRef, moveButtonRef }) {
+export function SelectionBar({ picking, collections, moveMenuRef }) {
   const { count, editable, armed } = picking;
+  const moveButtonRef = useRef(null);
+  usePlacedPopover(moveMenuRef, moveButtonRef);
   return (
     <div
       id="selection-bar"
@@ -64,7 +67,6 @@ export function SelectionBar({ picking, collections, moveMenuRef, moveButtonRef 
         menuRef={moveMenuRef}
         collections={collections}
         pickedSet={picking.selected}
-        formatLabel={formatLabel}
         onPickTarget={picking.moveTo}
       />
     </div>

@@ -2,24 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentWindowId, openTabs } from '../../lib/actions.js';
 import { clickSelection, deleteTabs, limitSelection, moveTabs, pickTabs, singleTabDisposition } from '../../lib/collections.js';
 import { getSettings, updateTree } from '../../lib/store.js';
-import { deletedTabsMessage, editableCount, movedMessage, pickingKey, samePicked } from '../../lib/tabstore-page.js';
+import { deletedTabsMessage, editableCount, movedMessage, pickingKey, rowClick, samePicked } from '../../lib/tabstore-page.js';
 import { hidePopoverSafe } from '../dom.js';
 
 const nothing = () => ({ selected: new Set(), anchor: null });
 
+const rowPart = (target) => ['move', 'remove', 'pick', 'open'].find((part) => target?.classList.contains(part)) ?? '';
+
 // A click on a saved tab's row: its link opens it, and anywhere else, its checkbox, or the link with
 // Ctrl/Cmd or Shift, picks it. The row's Move and Delete buttons handle their own clicks.
 async function clickRow(event, collection, tab, { shown, order }, pick) {
-  const target = event.target.closest('a, button, input');
-  if (target?.matches('.move, .remove')) return;
-  const toggle = event.ctrlKey || event.metaKey;
-  const checkbox = Boolean(target?.matches('.pick'));
-  if (!checkbox) event.preventDefault();
-  if (target?.matches('.open') && !toggle && !event.shiftKey) {
+  const part = rowPart(event.target.closest('a, button, input'));
+  const click = rowClick(part, event);
+  if (!click) return;
+  if (part !== 'pick') event.preventDefault();
+  if (click === 'open') {
     await openTabs(collection.id, new Set([tab.id]), await currentWindowId(), singleTabDisposition(await getSettings()));
-    return;
+  } else {
+    pick(clickSelection(shown, order, tab.id, click));
   }
-  pick(clickSelection(shown, order, tab.id, { range: event.shiftKey, toggle: toggle || checkbox }));
 }
 
 // Escape unpicks every tab unless a menu or the move dialogue takes it; Ctrl/Cmd+A picks every
@@ -73,6 +74,10 @@ export function usePicking(order, collections, { moveMenuRef, moveDialogRef, cop
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [clear, pick, moveDialogRef]);
+
+  useEffect(() => {
+    if (!shown.selected.size) hidePopoverSafe(moveMenuRef.current);
+  }, [shown.selected.size, moveMenuRef]);
 
   const clickTab = useCallback((collection, tab, event) => clickRow(event, collection, tab, latest.current, pick), [pick]);
 

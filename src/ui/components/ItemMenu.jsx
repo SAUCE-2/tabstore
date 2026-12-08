@@ -11,6 +11,7 @@ import {
   Star,
   Trash,
 } from '@phosphor-icons/react';
+import { formatLabel, holdsAll } from '../../lib/tabstore-page.js';
 
 export function ItemMenu({
   menuRef,
@@ -24,7 +25,8 @@ export function ItemMenu({
 }) {
   const isLocked = Boolean(selectedItem?.locked);
   const isStarred = Boolean(selectedItem?.starred);
-  const isArmed = Boolean(armedFor && armedFor === selectedId);
+  const isArmed = armedFor === selectedId;
+  const noWindows = isFolderSelected || !hasWindowsApi;
 
   return (
     <div
@@ -42,7 +44,7 @@ export function ItemMenu({
       <button
         type="button"
         data-action="restore-new-window"
-        hidden={isFolderSelected || !hasWindowsApi}
+        hidden={noWindows}
       >
         <AppWindow size={15} className="icon flex-none" aria-hidden="true" />
         Restore in a new window
@@ -50,7 +52,7 @@ export function ItemMenu({
       <button
         type="button"
         data-action="restore-private-window"
-        hidden={isFolderSelected || !hasWindowsApi}
+        hidden={noWindows}
       >
         <AppWindow size={15} className="icon flex-none" aria-hidden="true" />
         <span className="label">{`Restore in a new ${privateWindowLabel}`}</span>
@@ -103,7 +105,7 @@ export function ItemMenu({
   );
 }
 
-export function MoveItemMenu({ menuRef, collections, sourceCollectionId, formatLabel, onPickTarget }) {
+export function MoveItemMenu({ menuRef, collections, sourceCollectionId, onPickTarget }) {
   const targets = sourceCollectionId ? collections.filter((c) => c.id !== sourceCollectionId) : [];
 
   return (
@@ -137,7 +139,7 @@ export function MoveItemMenu({ menuRef, collections, sourceCollectionId, formatL
   );
 }
 
-export function BulkMoveMenu({ menuRef, collections, pickedSet, formatLabel, onPickTarget }) {
+export function BulkMoveMenu({ menuRef, collections, pickedSet, onPickTarget }) {
   return (
     <div
       id="move-menu"
@@ -156,19 +158,16 @@ export function BulkMoveMenu({ menuRef, collections, pickedSet, formatLabel, onP
         <span className="label">New collection</span>
       </button>
       <hr />
-      {collections.map((c) => {
-        const alreadyHasAll = pickedSet.size > 0 && [...pickedSet].every((id) => c.tabs.some((t) => t.id === id));
-        return (
-          <button key={c.id} type="button" data-target={c.id} disabled={Boolean(c.locked) || alreadyHasAll}>
-            {c.locked ? (
-              <LockSimple size={15} className="icon flex-none" aria-hidden="true" />
-            ) : (
-              <ArrowBendUpRight size={15} className="icon flex-none" aria-hidden="true" />
-            )}
-            <span className="label">{formatLabel(c)}</span>
-          </button>
-        );
-      })}
+      {collections.map((c) => (
+        <button key={c.id} type="button" data-target={c.id} disabled={Boolean(c.locked) || holdsAll(c, pickedSet)}>
+          {c.locked ? (
+            <LockSimple size={15} className="icon flex-none" aria-hidden="true" />
+          ) : (
+            <ArrowBendUpRight size={15} className="icon flex-none" aria-hidden="true" />
+          )}
+          <span className="label">{formatLabel(c)}</span>
+        </button>
+      ))}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   Star,
 } from '@phosphor-icons/react';
 import { openState } from '../../lib/sidebar.js';
+import { formatLabel, plural } from '../../lib/tabstore-page.js';
 
 function TreeLevel({
   level,
@@ -18,7 +19,6 @@ function TreeLevel({
   selectedId,
   tabStopId,
   expanded,
-  formatLabel,
 }) {
   return (
     <>
@@ -87,7 +87,6 @@ function TreeLevel({
                   selectedId={selectedId}
                   tabStopId={tabStopId}
                   expanded={expanded}
-                  formatLabel={formatLabel}
                 />
               </ul>
             ) : null}
@@ -159,11 +158,9 @@ export function SidebarTree({
   tree,
   treeRef,
   showAll,
-  totalTabsText,
   selectedId,
   tabStopId,
   expanded,
-  formatLabel,
   onShowAll,
   onNewFolder,
   onTreeClick,
@@ -198,7 +195,7 @@ export function SidebarTree({
           </h2>
           <span id="total-tabs" className="count inline-flex items-center">
             <Badge variant="secondary" className="tabular-nums">
-              {totalTabsText}
+              {plural(tree.tabCount, 'tab')}
             </Badge>
           </span>
           <Button
@@ -230,7 +227,6 @@ export function SidebarTree({
             selectedId={selectedId}
             tabStopId={tabStopId}
             expanded={expanded}
-            formatLabel={formatLabel}
           />
         </ul>
         <p className="drop-hint my-2 items-center gap-1.5 rounded-lg border border-dashed border-kumo-line px-2.5 py-1.5 text-xs text-kumo-subtle">

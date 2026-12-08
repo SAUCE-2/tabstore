@@ -8,6 +8,17 @@ import { FAVICONS_KEY, getFavicons, getSettings, getTree, onStorageChanged, touc
 const loadFavicons = () => (isFirefox ? getFavicons() : Promise.resolve(emptyFaviconCache()));
 const sorted = ({ collections, folders }) => ({ collections: starredFirst(collections), folders });
 
+// Re-reads what a storage change touched.
+async function follow(changes, { setUrlDisplay, setFavicons, loadTree }) {
+  try {
+    if ('settings' in changes) setUrlDisplay((await getSettings()).urlDisplay);
+    if (isFirefox && FAVICONS_KEY in changes) setFavicons(await getFavicons());
+    if (touchesTree(changes)) await loadTree();
+  } catch {
+    // Ignore transient storage failures on teardown.
+  }
+}
+
 // The saved collections and folders, the URL display setting and cached favicons, kept up to date
 // as storage changes. `onLoad` (stable) gets the first { collections, folders } in the render that
 // sets `initialised`, and html[data-ready] marks that render for the browser tests.
@@ -42,15 +53,7 @@ export function useTabStoreData(onLoad) {
       .catch(() => {
         if (live) setInitialised(true);
       });
-    const unsubscribe = onStorageChanged(async (changes) => {
-      try {
-        if ('settings' in changes) setUrlDisplay((await getSettings()).urlDisplay);
-        if (isFirefox && FAVICONS_KEY in changes) setFavicons(await getFavicons());
-        if (touchesTree(changes)) await loadTree();
-      } catch {
-        // Ignore transient storage failures on teardown.
-      }
-    });
+    const unsubscribe = onStorageChanged((changes) => follow(changes, { setUrlDisplay, setFavicons, loadTree }));
     return () => {
       live = false;
       unsubscribe();
