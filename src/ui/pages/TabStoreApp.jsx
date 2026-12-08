@@ -41,9 +41,8 @@ import {
   setLocked,
   setStarred,
   singleTabDisposition,
-  starredFirst,
 } from '../../lib/collections.js';
-import { emptyFaviconCache, faviconSrc } from '../../lib/favicons.js';
+import { faviconSrc } from '../../lib/favicons.js';
 import { shouldFocusSearch } from '../../lib/shortcuts.js';
 import { isTypeaheadKey, reveal, setOpen, tabStop, treeKey, typeahead, visibleRows } from '../../lib/sidebar.js';
 import {
@@ -59,17 +58,7 @@ import {
   savedAt,
   shownId,
 } from '../../lib/tabstore-page.js';
-import {
-  FAVICONS_KEY,
-  api,
-  getFavicons,
-  getSettings,
-  getTree,
-  onStorageChanged,
-  touchesTree,
-  updateCollection,
-  updateTree,
-} from '../../lib/store.js';
+import { api, getSettings, updateCollection, updateTree } from '../../lib/store.js';
 import { applyUndo, captureUndo, removedTabCount } from '../../lib/undo.js';
 import { CollectionCard } from '../components/CollectionCard.jsx';
 import { FolderCard } from '../components/FolderCard.jsx';
@@ -81,6 +70,7 @@ import { SyncUi } from '../components/SyncUi.jsx';
 import { treeItemIn } from '../dom.js';
 import { moveFolderTo, moveTabTo, useDragAndDrop, useReorderKeys } from '../hooks/useMoves.js';
 import { useStatus } from '../hooks/useStatus.js';
+import { useTabStoreData } from '../hooks/useTabStoreData.js';
 
 const extensionUrl = api.runtime.getURL('');
 const [aPrivateWindow, privateWindow] = isFirefox
@@ -133,11 +123,6 @@ export function TabStoreApp() {
     return '';
   });
 
-  const [initialised, setInitialised] = useState(false);
-  const [collections, setCollections] = useState([]);
-  const [folders, setFolders] = useState([]);
-  const [favicons, setFavicons] = useState(() => emptyFaviconCache());
-  const [urlDisplay, setUrlDisplay] = useState('full');
   const [query, setQuery] = useState(initialSearch);
   const [selectedId, setSelectedIdState] = useState(() => location.hash.slice(1));
   const [focusedId, setFocusedId] = useState('');
@@ -172,11 +157,34 @@ export function TabStoreApp() {
   const moveButtonRef = useRef(null);
   const pendingFocusRef = useRef(null);
   const typeaheadRef = useRef({ text: '', timer: 0 });
-  const readyMarkedRef = useRef(false);
-  const mountedRef = useRef(true);
-  const treeSeqRef = useRef(0);
   const moveDialogOpenIdRef = useRef(0);
   const treeFocusedRef = useRef(false);
+
+  const setSelected = useCallback((id) => {
+    setSelectedIdState(id);
+    history.replaceState(null, '', id ? `#${id}` : location.pathname);
+  }, []);
+
+  const setExpanded = useCallback((id, open) => {
+    setExpandedState((prev) => setOpen(prev, id, open));
+  }, []);
+
+  const revealItem = useCallback((id, cols, flds) => {
+    setExpandedState((prev) => reveal(prev, id, cols, flds));
+  }, []);
+
+  useEffect(() => saveExpanded(expanded), [expanded]);
+
+  const { initialised, collections, folders, setSaved, favicons, urlDisplay, loadTree } = useTabStoreData(
+    useCallback(
+      ({ collections: cols, folders: flds }) => {
+        const id = shownId(location.hash.slice(1), cols, flds, buildTree(flds, cols));
+        setSelected(id);
+        revealItem(id, cols, flds);
+      },
+      [setSelected, revealItem],
+    ),
+  );
 
   const tree = useMemo(() => buildTree(folders, collections), [folders, collections]);
   const effectiveSelectedId = initialised ? shownId(selectedId, collections, folders, tree) : selectedId;
@@ -228,35 +236,17 @@ export function TabStoreApp() {
     tabStopId,
   };
 
-  const setSelected = useCallback((id) => {
-    setSelectedIdState(id);
-    history.replaceState(null, '', id ? `#${id}` : location.pathname);
-  }, []);
-
-  const setExpanded = useCallback((id, open) => {
-    setExpandedState((prev) => setOpen(prev, id, open));
-  }, []);
-
-  const revealItem = useCallback((id, cols, flds) => {
-    setExpandedState((prev) => reveal(prev, id, cols, flds));
-  }, []);
-
-  useEffect(() => saveExpanded(expanded), [expanded]);
-
+  // Selects an item, with the tree just read when the item may be new: that tree has to render
+  // with the selection, or the selection falls back for want of the item.
   const select = useCallback(
-    (id, cols, flds) => {
-      const cur = stateRef.current;
-      const nextCols = cols ?? cur.collections;
-      const nextFlds = flds ?? cur.folders;
-      if (cols && flds) {
-        setCollections(cols);
-        setFolders(flds);
-      }
+    (id, fresh) => {
+      if (fresh) setSaved(fresh);
+      const { collections: cols, folders: flds } = fresh ?? stateRef.current;
       setSelected(id);
-      revealItem(id, nextCols, nextFlds);
+      revealItem(id, cols, flds);
       setFocusedId(id);
     },
-    [revealItem, setSelected],
+    [revealItem, setSaved, setSelected],
   );
 
   const openItem = useCallback(
@@ -281,93 +271,6 @@ export function TabStoreApp() {
   const clearPicked = useCallback(() => {
     pick({ selected: new Set(), anchor: null });
   }, [pick]);
-
-  const loadSettings = useCallback(async () => {
-    const settings = await getSettings();
-    if (mountedRef.current) setUrlDisplay(settings.urlDisplay);
-  }, []);
-
-  const loadFavicons = useCallback(async () => {
-    const data = isFirefox ? await getFavicons() : emptyFaviconCache();
-    if (mountedRef.current) setFavicons(data);
-  }, []);
-
-  const loadTree = useCallback(async () => {
-    const seq = ++treeSeqRef.current;
-    const data = await getTree();
-    const nextCollections = starredFirst(data.collections);
-    const nextFolders = data.folders;
-    if (mountedRef.current && seq === treeSeqRef.current) {
-      setCollections(nextCollections);
-      setFolders(nextFolders);
-    }
-    return { collections: nextCollections, folders: nextFolders };
-  }, []);
-
-  // Sync body[data-url-display]
-  useEffect(() => {
-    document.body.dataset.urlDisplay = urlDisplay;
-  }, [urlDisplay]);
-
-  // Initial load + storage subscription
-  useEffect(() => {
-    mountedRef.current = true;
-    const typeahead = typeaheadRef.current;
-    const initSeq = ++treeSeqRef.current;
-
-    Promise.all([
-      getSettings(),
-      getTree(),
-      isFirefox ? getFavicons() : Promise.resolve(emptyFaviconCache()),
-    ])
-      .then(([settings, treeData, favData]) => {
-        if (!mountedRef.current) return;
-        const nextCollections = starredFirst(treeData.collections);
-        const nextFolders = treeData.folders;
-        const hash = location.hash.slice(1);
-        const nextSelected = shownId(hash, nextCollections, nextFolders, buildTree(nextFolders, nextCollections));
-        if (nextSelected !== hash) history.replaceState(null, '', nextSelected ? `#${nextSelected}` : location.pathname);
-
-        document.body.dataset.urlDisplay = settings.urlDisplay;
-        setUrlDisplay(settings.urlDisplay);
-        if (initSeq === treeSeqRef.current) {
-          setCollections(nextCollections);
-          setFolders(nextFolders);
-        }
-        setFavicons(favData);
-        setSelectedIdState(nextSelected);
-        revealItem(nextSelected, nextCollections, nextFolders);
-        setInitialised(true);
-      })
-      .catch(() => {
-        if (mountedRef.current) setInitialised(true);
-      });
-
-    const unsubscribe = onStorageChanged(async (changes) => {
-      if (!mountedRef.current) return;
-      try {
-        if ('settings' in changes) await loadSettings();
-        if (isFirefox && FAVICONS_KEY in changes) await loadFavicons();
-        if (touchesTree(changes)) await loadTree();
-      } catch {
-        // Ignore transient storage failures on teardown.
-      }
-    });
-
-    return () => {
-      mountedRef.current = false;
-      unsubscribe();
-      clearTimeout(typeahead.timer);
-    };
-  }, [loadFavicons, loadSettings, loadTree, revealItem]);
-
-  // Mark document ready ONLY after initial data is loaded and React has committed initial DOM.
-  useEffect(() => {
-    if (initialised && !readyMarkedRef.current) {
-      readyMarkedRef.current = true;
-      document.documentElement.dataset.ready = 'true';
-    }
-  }, [initialised]);
 
   // Keep selectedId fallback synced when the selected item disappears.
   useLayoutEffect(() => {
@@ -424,7 +327,7 @@ export function TabStoreApp() {
           next.collections.some((c) => c.id === restoreSelectedId) ||
           next.folders.some((f) => f.id === restoreSelectedId)
         ) {
-          select(restoreSelectedId, next.collections, next.folders);
+          select(restoreSelectedId, next);
         }
       }
     },
@@ -556,7 +459,7 @@ export function TabStoreApp() {
       ) {
         const next = await loadTree();
         if (location.hash.slice(1) !== id) return;
-        select(id, next.collections, next.folders);
+        select(id, next);
         return;
       }
       select(id);
@@ -680,7 +583,7 @@ export function TabStoreApp() {
     }
     const next = await loadTree();
     if (stateRef.current.selectedId === id) {
-      select(id, next.collections, next.folders);
+      select(id, next);
     }
   }, [loadTree, select]);
 
@@ -781,11 +684,10 @@ export function TabStoreApp() {
     const folder = newFolder('New folder', newFolderParentId(cur.selectedId, cur.collections, cur.folders));
     await updateTree(() => ({ changedFolders: [folder] }));
     const next = await loadTree();
-    if (!mountedRef.current) return;
     if (searchRef.current) searchRef.current.value = '';
     flushSync(() => {
       setQuery('');
-      select(folder.id, next.collections, next.folders);
+      select(folder.id, next);
     });
     const input = document.querySelector(`#collections .folder[data-id="${CSS.escape(folder.id)}"] .name`);
     input?.focus();
