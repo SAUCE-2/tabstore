@@ -1,5 +1,5 @@
 import { copyFile, cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, resolve, sep } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -12,13 +12,13 @@ const outDir = resolve(rootDir, 'dist/extension');
 const LICENSE_FILE = /^(licen[cs]e|copying|notice)(\.(txt|md))?$/i;
 
 function packageDirFromModuleId(moduleId) {
-  const clean = moduleId.split('?')[0].replace(/^\0/, '');
-  const marker = `${sep}node_modules${sep}`;
+  const clean = moduleId.split('?')[0].replace(/^\0/, '').replaceAll('\\', '/');
+  const marker = '/node_modules/';
   const idx = clean.lastIndexOf(marker);
   if (idx === -1) return null;
   const rest = clean.slice(idx + marker.length);
-  const parts = rest.split(sep);
-  const pkgPath = parts[0]?.startsWith('@') ? parts.slice(0, 2).join(sep) : parts[0];
+  const parts = rest.split('/');
+  const pkgPath = parts[0]?.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
   return pkgPath ? resolve(clean.slice(0, idx + marker.length), pkgPath) : null;
 }
 
