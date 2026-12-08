@@ -1,0 +1,71 @@
+// What the TabStore page shows for the selected item and the search, and the words it uses.
+// Pure functions over the collections, folders and buildTree's tree, no browser APIs.
+import { flattenFolders, folderPath, searchCollections, treeCollections } from './collections.js';
+import { findNode } from './sidebar.js';
+
+// The selected id that shows every collection, as in tabstore.html#all.
+export const ALL = 'all';
+
+export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+export const savedAt = (collection) => dateFormat.format(collection.createdAt);
+export const formatLabel = (collection) => collection.name || savedAt(collection);
+
+// The item to show: the selected one while it exists, else the first collection, else the first
+// folder, else nothing ('').
+export function shownId(selectedId, collections, folders, tree) {
+  const exists = selectedId === ALL || [...collections, ...folders].some((item) => item.id === selectedId);
+  return exists ? selectedId : (collections[0]?.id ?? tree.folders[0]?.folder.id ?? '');
+}
+
+const whole = (collection) => ({ collection, tabs: collection.tabs });
+
+// The collections in the main pane, each { collection, tabs } with the tabs to show: the search
+// results while there is a search, else every collection, a folder's own collections or one.
+function shownCollections(collections, folders, tree, id, query, folderNode) {
+  if (query) return searchCollections(collections, folders, query);
+  if (id === ALL) return treeCollections(tree).map(whole);
+  return (folderNode?.collections ?? collections.filter((c) => c.id === id)).map(whole);
+}
+
+// The page for item `id` and the search text. `folderNode` is the open folder's tree node, shown
+// above its collections unless there is a search; `actionable` is whether the item menu applies,
+// so a search that hides the open collection or folder hides its menu.
+export function pageView(collections, folders, tree, id, query) {
+  query = query.trim();
+  const folderNode = findNode(id, tree);
+  const shown = shownCollections(collections, folders, tree, id, query, folderNode);
+  return {
+    query,
+    folderNode,
+    selectedItem: folderNode?.folder ?? collections.find((c) => c.id === id),
+    shown,
+    actionable: id !== ALL && (folderNode ? !query : shown.some(({ collection }) => collection.id === id)),
+  };
+}
+
+// The folder that holds this folder or collection, or null at the top level or when it is gone.
+export function parentFolderId(id, collections, folders) {
+  const parentId = folders.some((f) => f.id === id) ? folderPath(folders, id).at(-1) : collections.find((c) => c.id === id)?.folderId;
+  return folders.some((f) => f.id === parentId) ? parentId : null;
+}
+
+// Where "New folder" puts it: inside the open folder, or beside the open collection.
+export const newFolderParentId = (id, collections, folders) =>
+  folders.some((f) => f.id === id) ? id : parentFolderId(id, collections, folders);
+
+// The "Move to" dialogue for a folder or collection, { title, current, options }: the top level and
+// every folder, indented by depth, except a folder itself and the folders inside it.
+export function moveChoices(id, collections, folders, tree) {
+  const folder = folders.find((f) => f.id === id);
+  const inside = (f) => f.id === id || folderPath(folders, f.id).includes(id);
+  const options = flattenFolders(tree)
+    .filter(({ folder }) => !inside(folder))
+    .map(({ folder, depth }) => ({ value: folder.id, text: `${'\u00a0\u00a0\u00a0'.repeat(depth + 1)}${folder.name}` }));
+  return {
+    title: folder ? folder.name : formatLabel(collections.find((c) => c.id === id)),
+    current: parentFolderId(id, collections, folders) ?? '',
+    options: [{ value: '', text: 'Top level' }, ...options],
+  };
+}

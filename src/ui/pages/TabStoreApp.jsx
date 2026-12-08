@@ -34,7 +34,6 @@ import {
   deleteFolder,
   deleteTabs,
   droppedLinks,
-  flattenFolders,
   folderPath,
   formatCopy,
   limitSelection,
@@ -49,16 +48,24 @@ import {
   renameCollection,
   renameFolder,
   reorderCollection,
-  searchCollections,
   setLocked,
   setStarred,
   singleTabDisposition,
   starredFirst,
-  treeCollections,
 } from '../../lib/collections.js';
 import { emptyFaviconCache, faviconSrc } from '../../lib/favicons.js';
 import { shouldFocusSearch } from '../../lib/shortcuts.js';
-import { findNode, isTypeaheadKey, reveal, setOpen, tabStop, treeKey, typeahead, visibleRows } from '../../lib/sidebar.js';
+import { isTypeaheadKey, reveal, setOpen, tabStop, treeKey, typeahead, visibleRows } from '../../lib/sidebar.js';
+import {
+  ALL,
+  formatLabel,
+  moveChoices,
+  newFolderParentId,
+  pageView,
+  plural,
+  savedAt,
+  shownId,
+} from '../../lib/tabstore-page.js';
 import {
   FAVICONS_KEY,
   api,
@@ -79,12 +86,8 @@ import { SidebarTree } from '../components/SidebarTree.jsx';
 import { StatusToast } from '../components/StatusToast.jsx';
 import { SyncUi } from '../components/SyncUi.jsx';
 
-const ALL = 'all';
 const STATUS_MS = 4000;
 const UNDO_STATUS_MS = 9000;
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const formatLabel = (collection) => collection.name || dateFormat.format(collection.createdAt);
 const extensionUrl = api.runtime.getURL('');
 const [aPrivateWindow, privateWindow] = isFirefox
   ? ['a private window', 'private window']
@@ -209,36 +212,13 @@ export function TabStoreApp() {
   const treeFocusedRef = useRef(false);
 
   const tree = useMemo(() => buildTree(folders, collections), [folders, collections]);
-  const showAll = selectedId === ALL;
-  const rawSelected = useMemo(
-    () => collections.find((c) => c.id === selectedId) ?? folders.find((f) => f.id === selectedId),
-    [collections, folders, selectedId],
+  const effectiveSelectedId = initialised ? shownId(selectedId, collections, folders, tree) : selectedId;
+  const showAll = effectiveSelectedId === ALL;
+  const { query: trimmedQuery, folderNode, selectedItem, shown, actionable } = useMemo(
+    () => pageView(collections, folders, tree, effectiveSelectedId, query),
+    [collections, folders, tree, effectiveSelectedId, query],
   );
-  const fallbackId = collections[0]?.id ?? tree.folders[0]?.folder.id ?? '';
-  const effectiveSelectedId = !initialised || showAll || rawSelected ? selectedId : fallbackId;
-  const selectedItem = useMemo(
-    () =>
-      collections.find((c) => c.id === effectiveSelectedId) ??
-      folders.find((f) => f.id === effectiveSelectedId),
-    [collections, folders, effectiveSelectedId],
-  );
-  const isFolderSelected = useMemo(
-    () => folders.some((f) => f.id === effectiveSelectedId),
-    [folders, effectiveSelectedId],
-  );
-  const folderNode = useMemo(
-    () => (isFolderSelected ? findNode(effectiveSelectedId, tree) : null),
-    [isFolderSelected, effectiveSelectedId, tree],
-  );
-
-  const trimmedQuery = query.trim();
-  const shown = useMemo(() => {
-    const whole = (collection) => ({ collection, tabs: collection.tabs });
-    if (trimmedQuery) return searchCollections(collections, folders, trimmedQuery);
-    if (showAll) return treeCollections(tree).map(whole);
-    if (folderNode) return folderNode.collections.map(whole);
-    return collections.filter((c) => c.id === effectiveSelectedId).map(whole);
-  }, [trimmedQuery, showAll, folderNode, collections, folders, tree, effectiveSelectedId]);
+  const isFolderSelected = Boolean(folderNode);
 
   const shownTabIds = useMemo(
     () => shown.flatMap(({ tabs }) => tabs.map((t) => t.id)),
@@ -258,11 +238,6 @@ export function TabStoreApp() {
     [pickedGroups],
   );
   const effectiveDeleteArmed = deleteArmed && editableCount > 0;
-  const actionable = showAll
-    ? false
-    : folderNode
-      ? !trimmedQuery
-      : shown.some(({ collection }) => collection.id === effectiveSelectedId);
 
   const rows = useMemo(() => visibleRows(tree, expanded, formatLabel), [tree, expanded]);
   const tabStopId = tabStop(rows, focusedId, effectiveSelectedId);
@@ -428,17 +403,9 @@ export function TabStoreApp() {
         if (!mountedRef.current) return;
         const nextCollections = starredFirst(treeData.collections);
         const nextFolders = treeData.folders;
-        const nextTree = buildTree(nextFolders, nextCollections);
-        const initialHash = location.hash.slice(1);
-        let nextSelected = initialHash;
-        if (
-          nextSelected !== ALL &&
-          !nextCollections.some((c) => c.id === nextSelected) &&
-          !nextFolders.some((f) => f.id === nextSelected)
-        ) {
-          nextSelected = nextCollections[0]?.id ?? nextTree.folders[0]?.folder.id ?? '';
-          history.replaceState(null, '', nextSelected ? `#${nextSelected}` : location.pathname);
-        }
+        const hash = location.hash.slice(1);
+        const nextSelected = shownId(hash, nextCollections, nextFolders, buildTree(nextFolders, nextCollections));
+        if (nextSelected !== hash) history.replaceState(null, '', nextSelected ? `#${nextSelected}` : location.pathname);
 
         document.body.dataset.urlDisplay = settings.urlDisplay;
         setUrlDisplay(settings.urlDisplay);
@@ -484,12 +451,10 @@ export function TabStoreApp() {
 
   // Keep selectedId fallback synced when the selected item disappears.
   useLayoutEffect(() => {
-    if (!initialised) return;
-    if (!showAll && !rawSelected && selectedId !== fallbackId) {
-      setSelected(fallbackId);
-      revealItem(fallbackId, collections, folders);
-    }
-  }, [initialised, showAll, rawSelected, selectedId, fallbackId, setSelected, revealItem, collections, folders]);
+    if (selectedId === effectiveSelectedId) return;
+    setSelected(effectiveSelectedId);
+    revealItem(effectiveSelectedId, collections, folders);
+  }, [selectedId, effectiveSelectedId, setSelected, revealItem, collections, folders]);
 
   // Keep picked limited to shown tabs when shownTabIds shrinks.
   useEffect(() => {
@@ -996,29 +961,10 @@ export function TabStoreApp() {
 
   // Move dialogue
   const openMoveDialog = useCallback((id) => {
-    const cur = stateRef.current;
-    const folder = cur.folders.find((f) => f.id === id);
-    const collection = cur.collections.find((c) => c.id === id);
-    const collectionFolder = collection?.folderId;
-    const current = folder
-      ? (folderPath(cur.folders, id).at(-1) ?? '')
-      : collectionFolder && cur.folders.some((f) => f.id === collectionFolder)
-        ? collectionFolder
-        : '';
-    const inside = (f) => f.id === id || folderPath(cur.folders, f.id).includes(id);
-    const options = [
-      { value: '', text: 'Top level' },
-      ...flattenFolders(cur.tree)
-        .filter(({ folder: f }) => !folder || !inside(f))
-        .map(({ folder: f, depth }) => ({
-          value: f.id,
-          text: `${'\u00a0\u00a0\u00a0'.repeat(depth + 1)}${f.name}`,
-        })),
-    ];
-    const title = folder ? folder.name : collection ? formatLabel(collection) : '';
+    const { collections: cols, folders: flds, tree: currentTree } = stateRef.current;
     const openId = ++moveDialogOpenIdRef.current;
     flushSync(() => {
-      setMoveDialogState({ id, title, current, options, openId });
+      setMoveDialogState({ id, ...moveChoices(id, cols, flds, currentTree), openId });
     });
     const dialog = moveDialogRef.current;
     if (!dialog) return;
@@ -1189,14 +1135,7 @@ export function TabStoreApp() {
   // Sidebar tree handlers
   const handleNewFolder = useCallback(async () => {
     const cur = stateRef.current;
-    const isSelFolder = cur.folders.some((f) => f.id === cur.selectedId);
-    const folderId = cur.selectedItem?.folderId;
-    const parentId = isSelFolder
-      ? cur.selectedId
-      : folderId && cur.folders.some((f) => f.id === folderId)
-        ? folderId
-        : null;
-    const folder = newFolder('New folder', parentId);
+    const folder = newFolder('New folder', newFolderParentId(cur.selectedId, cur.collections, cur.folders));
     await updateTree(() => ({ changedFolders: [folder] }));
     const next = await loadTree();
     if (!mountedRef.current) return;
@@ -1591,7 +1530,7 @@ export function TabStoreApp() {
             key={collection.id}
             collection={collection}
             tabs={tabs}
-            placeholder={dateFormat.format(collection.createdAt)}
+            placeholder={savedAt(collection)}
             countText={plural(collection.tabs.length, 'tab')}
             pickedSet={effectivePicked.selected}
             hasSelection={pickedCount > 0}

@@ -1,0 +1,119 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildTree } from '../src/lib/collections.js';
+import { ALL, formatLabel, moveChoices, newFolderParentId, pageView, parentFolderId, plural, savedAt, shownId } from '../src/lib/tabstore-page.js';
+
+// Work holds Inner (which holds "in") and "work"; Play is empty; "top" is at the top level.
+const folders = [
+  { id: 'w', name: 'Work', parentId: null, createdAt: 1 },
+  { id: 'i', name: 'Inner', parentId: 'w', createdAt: 1 },
+  { id: 'p', name: 'Play', parentId: null, createdAt: 1 },
+];
+const tabs = (...titles) => titles.map((title) => ({ id: `t-${title}`, url: `https://${title}.test/`, title }));
+const collections = [
+  { id: 'top', name: 'Top', folderId: null, tabs: tabs('apple', 'pear'), createdAt: 3 },
+  { id: 'work', name: 'Desk', folderId: 'w', tabs: tabs('plum'), createdAt: 2 },
+  { id: 'in', name: '', folderId: 'i', tabs: tabs('fig'), createdAt: 1 },
+];
+const tree = buildTree(folders, collections);
+const view = (id, query = '') => pageView(collections, folders, tree, id, query);
+const shownTitles = (v) => v.shown.map(({ collection, tabs }) => `${collection.id}:${tabs.map((t) => t.title)}`);
+
+test('plural adds an s to anything but one', () => {
+  assert.equal(plural(0, 'tab'), '0 tabs');
+  assert.equal(plural(1, 'tab'), '1 tab');
+  assert.equal(plural(2, 'link'), '2 links');
+});
+
+test('formatLabel is the name, or when it was saved for a collection without one', () => {
+  assert.equal(formatLabel(collections[0]), 'Top');
+  assert.equal(formatLabel(collections[2]), savedAt(collections[2]));
+  assert.equal(savedAt({ createdAt: 0 }), new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(0));
+});
+
+test('shownId keeps a selection that exists and otherwise falls back to the first collection, then folder', () => {
+  assert.equal(shownId('work', collections, folders, tree), 'work');
+  assert.equal(shownId('i', collections, folders, tree), 'i');
+  assert.equal(shownId(ALL, collections, folders, tree), ALL);
+  assert.equal(shownId('gone', collections, folders, tree), 'top');
+  assert.equal(shownId('', collections, folders, tree), 'top');
+  assert.equal(shownId('gone', [], folders, buildTree(folders, [])), 'p', 'Play sorts before Work');
+  assert.equal(shownId('gone', [], [], buildTree([], [])), '');
+});
+
+test('pageView shows one collection, with its menu', () => {
+  const v = view('work');
+  assert.deepEqual(shownTitles(v), ['work:plum']);
+  assert.equal(v.folderNode, null);
+  assert.equal(v.selectedItem, collections[1]);
+  assert.equal(v.actionable, true);
+});
+
+test('pageView shows a folder with its own collections, and the folder as the selected item', () => {
+  const v = view('w');
+  assert.equal(v.folderNode.folder.name, 'Work');
+  assert.equal(v.selectedItem, folders[0]);
+  assert.deepEqual(shownTitles(v), ['work:plum'], 'not the collections in Inner');
+  assert.equal(v.actionable, true);
+  assert.deepEqual(shownTitles(view('p')), [], 'an empty folder shows no collections');
+});
+
+test('pageView shows every collection in sidebar order for "all", with no item menu', () => {
+  const v = view(ALL);
+  assert.deepEqual(shownTitles(v), ['in:fig', 'work:plum', 'top:apple,pear']);
+  assert.equal(v.folderNode, null);
+  assert.equal(v.selectedItem, undefined);
+  assert.equal(v.actionable, false);
+});
+
+test('pageView shows search results instead, trimmed, and the menu only while they show the open item', () => {
+  const open = view('top', '  pear ');
+  assert.equal(open.query, 'pear');
+  assert.deepEqual(shownTitles(open), ['top:pear']);
+  assert.equal(open.actionable, true);
+  const hidden = view('work', 'pear');
+  assert.deepEqual(shownTitles(hidden), ['top:pear']);
+  assert.equal(hidden.actionable, false, 'the open collection is not among the results');
+  const folder = view('w', 'plum');
+  assert.equal(folder.folderNode.folder.id, 'w');
+  assert.deepEqual(shownTitles(folder), ['work:plum']);
+  assert.equal(folder.actionable, false, 'a search hides the open folder');
+  assert.equal(view('top', '   ').query, '', 'spaces are no search');
+});
+
+test('parentFolderId is the folder holding a folder or collection, or null', () => {
+  assert.equal(parentFolderId('i', collections, folders), 'w');
+  assert.equal(parentFolderId('in', collections, folders), 'i');
+  assert.equal(parentFolderId('w', collections, folders), null);
+  assert.equal(parentFolderId('top', collections, folders), null);
+  assert.equal(parentFolderId('gone', collections, folders), null);
+  assert.equal(parentFolderId('lost', [{ id: 'lost', folderId: 'deleted-elsewhere' }], folders), null);
+});
+
+test('newFolderParentId puts a new folder inside the open folder or beside the open collection', () => {
+  assert.equal(newFolderParentId('w', collections, folders), 'w');
+  assert.equal(newFolderParentId('in', collections, folders), 'i');
+  assert.equal(newFolderParentId('top', collections, folders), null);
+  assert.equal(newFolderParentId(ALL, collections, folders), null);
+});
+
+test('moveChoices offers the top level and every folder by depth, never a folder into itself', () => {
+  const pad = (depth) => '\u00a0\u00a0\u00a0'.repeat(depth);
+  assert.deepEqual(moveChoices('in', collections, folders, tree), {
+    title: savedAt(collections[2]),
+    current: 'i',
+    options: [
+      { value: '', text: 'Top level' },
+      { value: 'p', text: `${pad(1)}Play` },
+      { value: 'w', text: `${pad(1)}Work` },
+      { value: 'i', text: `${pad(2)}Inner` },
+    ],
+  });
+  assert.deepEqual(moveChoices('w', collections, folders, tree), {
+    title: 'Work',
+    current: '',
+    options: [{ value: '', text: 'Top level' }, { value: 'p', text: `${pad(1)}Play` }],
+  });
+  assert.equal(moveChoices('i', collections, folders, tree).current, 'w');
+  assert.equal(moveChoices('top', collections, folders, tree).current, '');
+});
