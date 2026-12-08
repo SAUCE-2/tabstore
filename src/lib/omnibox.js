@@ -35,5 +35,5 @@ export async function enter(text, disposition) {
   if (!current) return;
   const found = findTabByUrl(await getCollections(), text.trim());
   if (found) await openTab(found.collection.id, found.tab.id, current.windowId, disposition);
-  else await openPage(current.windowId, text.trim());
+  else await openPage(current.windowId, { search: text.trim() });
 }

@@ -1317,7 +1317,15 @@ addEventListener('resize', () => {
 
 $('#show-all').addEventListener('click', () => open(ALL));
 
-addEventListener('hashchange', () => select(location.hash.slice(1)));
+// A save points an open page at its new collection, which may arrive before the storage change.
+addEventListener('hashchange', async () => {
+  const id = location.hash.slice(1);
+  if (id && id !== ALL && !collections.some((c) => c.id === id) && !isFolder(id)) {
+    await loadTree();
+    if (location.hash.slice(1) !== id) return;
+  }
+  select(id);
+});
 
 onStorageChanged(async (changes) => {
   let needsRender = false;

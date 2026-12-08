@@ -38,11 +38,14 @@ export async function currentWindowId() {
 }
 
 // Switch to this window's TabStore tab, or open a new pinned one. Each window gets its own.
-// With `search`, the page (re)loads with that text in its search box.
-export async function openPage(windowId, search) {
+// With `search`, the page (re)loads with that text in its search box. With `collectionId`, the page
+// shows that collection; an open page only changes its URL hash, so it does not reload.
+export async function openPage(windowId, { search, collectionId } = {}) {
   // Filtered here: extension URLs aren't valid match patterns for tabs.query in Chromium.
   const existing = (await api.tabs.query(windowQuery(windowId))).find((t) => t.url?.startsWith(pageUrl()));
-  const url = search === undefined ? pageUrl() : `${pageUrl()}?${new URLSearchParams({ search })}`;
+  const query = search === undefined ? '' : `?${new URLSearchParams({ search })}`;
+  const hash = collectionId ? `#${collectionId}` : '';
+  const url = `${pageUrl()}${query}${hash}`;
   let page = existing;
   if (!page) {
     try {
@@ -52,13 +55,14 @@ export async function openPage(windowId, search) {
       page = await api.tabs.create({ ...windowQuery(windowId), url, active: false });
     }
   }
-  await api.tabs.update(page.id, existing && search !== undefined ? { active: true, url } : { active: true });
+  const navigate = existing && (query || hash);
+  await api.tabs.update(page.id, navigate ? { active: true, url } : { active: true });
   if (api.windows && windowId != null) await api.windows.update(windowId, { focused: true });
   return page;
 }
 
-// The page opens first, so the window still has a tab once the saved ones close.
-// When `skipDuplicates` is on, tabs whose URL is already saved (or repeated in this batch) are
+// The page opens before the saved tabs close, so the window still has a tab, and shows the new
+// collection. When `skipDuplicates` is on, tabs whose URL is already saved (or repeated in this batch) are
 // not added to the new collection, but those browser tabs still close because their URLs are
 // already stored. Excluded sites, unsaveable pinned tabs and pages TabStore couldn't reopen
 // (canReopen) stay open.
@@ -68,8 +72,10 @@ async function saveAndClose(windowId, tabs) {
     savePinnedTabs: settings.savePinnedTabs,
     isFirefox,
   });
-  await openPage(windowId);
-  if (!eligible.length) return null;
+  if (!eligible.length) {
+    await openPage(windowId);
+    return null;
+  }
   const toSave = settings.skipDuplicates ? skipSavedDuplicates(eligible, await getCollections()) : eligible;
   let collection = null;
   if (toSave.length) {
@@ -77,6 +83,7 @@ async function saveAndClose(windowId, tabs) {
     await putCollections([collection]);
     if (isFirefox) await cacheFavicons(toSave);
   }
+  await openPage(windowId, { collectionId: collection?.id });
   await api.tabs.remove(eligible.map((t) => t.id));
   return collection;
 }
@@ -93,7 +100,8 @@ export async function runToolbarAction(tab) {
 }
 
 // Saves every normal window that has eligible tabs into its own collection. Opens TabStore in
-// `windowId` first so the browser does not exit when closing tabs across windows.
+// `windowId`, showing the first new collection, before closing tabs across windows so the browser
+// does not exit.
 export async function saveAllWindows(windowId) {
   const [settings, windows] = await Promise.all([
     getSettings(),
@@ -101,7 +109,6 @@ export async function saveAllWindows(windowId) {
       ? api.windows.getAll({ populate: true, windowTypes: ['normal'] })
       : api.tabs.query(windowQuery(windowId)).then((tabs) => [{ tabs }]),
   ]);
-  await openPage(windowId);
   const existing = settings.skipDuplicates ? await getCollections() : [];
   const { collections, savedTabs, tabIds } = planWindowCollections(
     windows.map((w) => w.tabs ?? []),
@@ -114,11 +121,15 @@ export async function saveAllWindows(windowId) {
       existing,
     },
   );
-  if (!tabIds.length) return [];
+  if (!tabIds.length) {
+    await openPage(windowId);
+    return [];
+  }
   if (collections.length) {
     await putCollections(collections);
     if (isFirefox) await cacheFavicons(savedTabs);
   }
+  await openPage(windowId, { collectionId: collections[0]?.id });
   await api.tabs.remove(tabIds);
   return collections;
 }
@@ -143,8 +154,8 @@ export async function runCommand(command, tab) {
 }
 
 // Saves the chosen open tabs in `windowId` into a new collection (optionally named) or appends
-// them to an existing unlocked collection. When `closeTabs` is true, opens TabStore and closes
-// the chosen tabs; when `skipDuplicates` is on, already-saved URLs are not saved again (and still
+// them to an existing unlocked collection. When `closeTabs` is true, opens TabStore on that
+// collection and closes the chosen tabs; when `skipDuplicates` is on, already-saved URLs are not saved again (and still
 // close if `closeTabs` is true).
 export async function saveChosenTabs(windowId, tabIds, { collectionId = null, name = '', closeTabs = true } = {}) {
   const settings = await getSettings();
@@ -178,7 +189,7 @@ export async function saveChosenTabs(windowId, tabIds, { collectionId = null, na
   }
   if (isFirefox && toSave.length) await cacheFavicons(toSave);
   if (closeTabs) {
-    await openPage(windowId);
+    await openPage(windowId, { collectionId: collection?.id });
     await api.tabs.remove(eligible.map((t) => t.id));
   }
   return { ok: true, collection };
