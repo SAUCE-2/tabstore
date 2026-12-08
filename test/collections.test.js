@@ -1082,9 +1082,10 @@ test('locking and starring set the field and bump updatedAt, and setting it agai
   assert.equal(collection.locked, undefined, 'collections are not mutated');
 });
 
-test('a locked collection can\'t be renamed, deleted or lose tabs until it is unlocked', () => {
+test('a locked collection can\'t be renamed, deleted or have tabs added, moved or removed until it is unlocked', () => {
   const collection = newCollection([tab('https://a.test/'), tab('https://a.test/')], { now: 1, id: ids });
   const locked = setLocked(collection, true, 2);
+  assert.equal(addTabs(locked, [tab('https://b.test/')], null, { now: 3, id: ids }), locked);
   assert.equal(removeTab(locked, locked.tabs[0].id, 3), locked, 'restoring or deleting a tab keeps it');
   assert.equal(renameCollection(locked, 'Reading', 3), locked);
   assert.equal(dedupeCollection(locked, 3), locked);
