@@ -119,6 +119,34 @@ test('"Move to" puts a collection in a folder, and the folder shows its folders 
   await until(async () => (await stored(page)).collections[0].folderId === null);
 });
 
+test('the Collections heading shows every collection, in folders too, and stays shown after a reload', async (t) => {
+  const { browser, pageUrl, page } = await setup(t);
+  await seedFolders(page, [['f1', 'Work'], ['f2', 'Inner', 'f1']]);
+  await seed(page, 'https://top.test/ | Top\n');
+  await seed(page, 'https://work.test/ | Work tab\n', 'f1');
+  await seed(page, 'https://inner.test/ | Inner tab\n', 'f2');
+  await until(async () => (await page.$eval('#total-tabs', (el) => el.textContent)) === '3 tabs');
+  await page.type('#search', 'top');
+  await until(async () => (await page.$$('.collection')).length === 1);
+
+  await page.click('#show-all');
+  assert.equal(await page.$eval('#search', (el) => el.value), '', 'it clears the search');
+  const shownTabs = (p) => p.$$eval('.collection .open', (els) => els.map((el) => el.textContent));
+  assert.deepEqual(await shownTabs(page), ['Inner tab', 'Work tab', 'Top'], 'in sidebar order');
+  assert.equal(await page.$eval('#show-all', (el) => el.getAttribute('aria-current')), 'true');
+  assert.equal(await page.$('#tree [aria-selected="true"]'), null, 'no tree item is selected');
+  assert.equal(await page.$eval('#restore', (el) => el.disabled), true, 'Restore acts on one item, so has nothing to act on');
+  const hash = await page.evaluate(() => location.hash);
+  assert.equal(hash, '#all');
+
+  // A new tab at the same address, as reloading never finishes in Firefox over WebDriver BiDi.
+  const reopened = await openTabStore(browser, pageUrl + hash);
+  assert.deepEqual(await shownTabs(reopened), ['Inner tab', 'Work tab', 'Top']);
+
+  await clickItem(reopened, 'Work');
+  assert.equal(await reopened.$('#show-all[aria-current]'), null, 'opening a folder leaves the view of everything');
+});
+
 test('a folder moves into another folder but never into itself or a folder inside it', async (t) => {
   const { page } = await setup(t);
   await seedFolders(page, [['a', 'A'], ['b', 'B', 'a'], ['c', 'C']]);

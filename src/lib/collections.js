@@ -722,6 +722,12 @@ export function buildTree(folders, collections) {
   return root;
 }
 
+// Every collection in tree order, as the sidebar lists them: each folder's contents before the
+// collections beside it.
+export function treeCollections(level) {
+  return [...level.folders.flatMap(treeCollections), ...level.collections];
+}
+
 // Every folder in tree order with its depth (0 for the top level), for a "Move to" list.
 export function flattenFolders(level, depth = 0) {
   return level.folders.flatMap((node) => [{ folder: node.folder, depth }, ...flattenFolders(node, depth + 1)]);

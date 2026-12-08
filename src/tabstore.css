@@ -133,6 +133,9 @@ textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 13px; }
 }
 .sidebar-head { display: flex; align-items: center; gap: 0.4rem; margin: 0 0 0 0.5rem; }
 #sidebar h2 { margin: 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+#show-all { padding: 0.15rem 0.4rem; margin-left: -0.4rem; border: none; border-radius: 6px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; }
+#show-all:hover { background: color-mix(in srgb, var(--selected) 60%, transparent); color: var(--text); }
+#show-all[aria-current="true"] { background: var(--selected); color: var(--text); font-weight: 600; }
 .sidebar-head .count {
   padding: 0.05rem 0.45rem;
   border: 1px solid var(--border);
