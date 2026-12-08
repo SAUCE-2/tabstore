@@ -39,6 +39,7 @@ import {
   setStarred,
   singleTabDisposition,
   starredFirst,
+  treeCollections,
 } from './lib/collections.js';
 import { emptyFaviconCache, faviconSrc } from './lib/favicons.js';
 import { shouldFocusSearch } from './lib/shortcuts.js';
@@ -79,8 +80,10 @@ let folders = [];
 let tree = buildTree([], []);
 let favicons = emptyFaviconCache();
 let urlDisplay = 'full';
-// The collection or folder shown in the main pane, and the one Restore and the item menu act on. Kept in
-// the URL hash, so a reload shows the same one.
+// The collection or folder shown in the main pane, and the one Restore and the item menu act on,
+// or ALL for every collection (the sidebar's Collections heading). Kept in the URL hash, so a
+// reload shows the same one.
+const ALL = 'all';
 let selectedId = location.hash.slice(1);
 // The tree item that takes Tab focus (roving tabindex), and the folders that are open.
 let focusedId = '';
@@ -343,22 +346,28 @@ function render() {
   const treeFocused = $('#tree').contains(document.activeElement);
   const focusedTab = document.activeElement?.matches('.collection .open') && document.activeElement.closest('li').dataset.id;
 
+  const showAll = selectedId === ALL;
   // A fallback selection is revealed, so its sidebar item (and the menu on it) is on screen.
-  if (!selected()) {
+  if (!showAll && !selected()) {
     setSelected(collections[0]?.id ?? tree.folders[0]?.folder.id ?? '');
     reveal(selectedId);
   }
   const folderNode = isFolder(selectedId) && findNode(selectedId);
+  const whole = (collection) => ({ collection, tabs: collection.tabs });
 
-  // While searching, every collection with a match is shown; otherwise the selected collection, or
-  // every collection in the selected folder.
+  // While searching, every collection with a match is shown; otherwise the selected collection,
+  // every collection in the selected folder, or every collection there is.
   const shown = query
     ? searchCollections(collections, folders, query)
-    : folderNode
-      ? folderNode.collections.map((collection) => ({ collection, tabs: collection.tabs }))
-      : collections.filter((c) => c.id === selectedId).map((collection) => ({ collection, tabs: collection.tabs }));
+    : showAll
+      ? treeCollections(tree).map(whole)
+      : folderNode
+        ? folderNode.collections.map(whole)
+        : collections.filter((c) => c.id === selectedId).map(whole);
 
   $('#total-tabs').textContent = plural(tree.tabCount, 'tab');
+  if (showAll) $('#show-all').setAttribute('aria-current', 'true');
+  else $('#show-all').removeAttribute('aria-current');
   $('#tree').replaceChildren(...treeItems(tree));
   // One item takes Tab focus: the last one focused if it is still visible, else the selected one.
   const tabStop = itemOf(focusedId) ?? itemOf(selectedId) ?? visibleItems()[0];
@@ -373,9 +382,10 @@ function render() {
     ...shown.map(({ collection, tabs }) => collectionSection(collection, tabs)),
   );
 
-  $('#empty').hidden = collections.length + folders.length > 0;
-  // While a search hides the selected item, there is nothing on screen to act on.
-  actionable = folderNode ? !query : shown.some(({ collection }) => collection.id === selectedId);
+  $('#empty').hidden = collections.length + (showAll ? 0 : folders.length) > 0;
+  // While a search hides the selected item, there is nothing on screen to act on. Restore acts on
+  // one item, so the view of every collection has none.
+  actionable = showAll ? false : folderNode ? !query : shown.some(({ collection }) => collection.id === selectedId);
   $('#restore').disabled = !actionable || Boolean(folderNode);
   if (!actionable || menu.dataset.target !== selectedId) menu.hidePopover();
   updateMenu();
@@ -1292,6 +1302,8 @@ addEventListener('resize', () => {
   moveMenu.hidePopover();
   moveItemMenu.hidePopover();
 });
+
+$('#show-all').addEventListener('click', () => open(ALL));
 
 addEventListener('hashchange', () => select(location.hash.slice(1)));
 

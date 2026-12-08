@@ -42,6 +42,7 @@ import {
   folderPath,
   buildTree,
   flattenFolders,
+  treeCollections,
   matchesQuery,
   searchCollections,
   findTabs,
@@ -764,6 +765,7 @@ test('the tree nests folders and collections, folders first by name, then collec
   assert.equal(tree.tabCount, 4);
   assert.equal(tree.folders[0].tabCount, 2, 'a folder counts the tabs in the folders inside it');
   assert.deepEqual(flattenFolders(tree).map(({ folder, depth }) => [folder.id, depth]), [['a', 0], ['c', 1], ['b', 0]]);
+  assert.deepEqual(treeCollections(tree).map((c) => c.id), ['inC', 'inA', 'top2', 'top1'], 'every collection, in sidebar order');
 });
 
 test('a collection or folder whose parent is gone shows at the top level', () => {
