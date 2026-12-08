@@ -2,13 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@cloudflare/kumo/components/badge';
 import { Button } from '@cloudflare/kumo/components/button';
 import { ArrowSquareOut, CopySimple, LockSimple } from '@phosphor-icons/react';
+import { plural, savedAt } from '../../lib/tabstore-page.js';
 import { TabRow } from './TabRow.jsx';
 
 export function CollectionCard({
   collection,
   tabs,
-  placeholder,
-  countText,
   pickedSet,
   hasSelection,
   urlDisplay,
@@ -66,7 +65,7 @@ export function CollectionCard({
           aria-label="Collection name"
           maxLength={200}
           readOnly={Boolean(collection.locked)}
-          placeholder={placeholder}
+          placeholder={savedAt(collection)}
           value={name}
           onChange={(event) => {
             dirtyRef.current = true;
@@ -84,7 +83,7 @@ export function CollectionCard({
             Locked
           </Badge>
         </span>
-        <span className="count flex-none text-xs tabular-nums text-kumo-subtle">{countText}</span>
+        <span className="count flex-none text-xs tabular-nums text-kumo-subtle">{plural(collection.tabs.length, 'tab')}</span>
         <div className="ml-auto flex flex-none items-center gap-1.5" hidden={hasSelection}>
           <Button
             className="collection-dedupe"

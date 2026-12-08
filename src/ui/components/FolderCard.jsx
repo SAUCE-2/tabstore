@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Folder } from '@phosphor-icons/react';
+import { plural } from '../../lib/tabstore-page.js';
 
-export function FolderCard({ node, countText, plural, onRename, onOpenFolder }) {
+export function FolderCard({ node, onRename, onOpenFolder }) {
   const { folder } = node;
   const [name, setName] = useState(folder.name);
   const inputRef = useRef(null);
@@ -55,7 +56,7 @@ export function FolderCard({ node, countText, plural, onRename, onOpenFolder }) 
             event.currentTarget.blur();
           }}
         />
-        <span className="count flex-none text-xs tabular-nums text-kumo-subtle">{countText}</span>
+        <span className="count flex-none text-xs tabular-nums text-kumo-subtle">{`${plural(node.folders.length + node.collections.length, 'item')}, ${plural(node.tabCount, 'tab')}`}</span>
       </div>
       <ul
         className="contents mt-2 block! list-none space-y-0.5 p-0"
