@@ -1675,6 +1675,7 @@ export function TabStoreApp() {
             placeholder={dateFormat.format(collection.createdAt)}
             countText={plural(collection.tabs.length, 'tab')}
             pickedSet={effectivePicked.selected}
+            hasSelection={pickedCount > 0}
             urlDisplay={urlDisplay}
             getFaviconUrl={getFaviconUrl}
             onRename={handleRenameCollection}

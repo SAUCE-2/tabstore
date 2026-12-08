@@ -122,7 +122,6 @@ export function OptionsApp() {
   const [importMessage, setImportMessage] = useState({ text: '', isError: false });
 
   const importTextRef = useRef(null);
-  const importFileRef = useRef(null);
   const passphraseRef = useRef(null);
   const confirmRef = useRef(null);
   const encryptionReqRef = useRef(0);
@@ -229,18 +228,14 @@ export function OptionsApp() {
     return true;
   }, []);
 
-  // Native change listener so synthetic non-bubbling `new Event('change')` dispatches are handled.
-  useEffect(() => {
-    const input = importFileRef.current;
-    if (!input) return undefined;
-    const onFileChange = async (event) => {
+  const handleImportFile = useCallback(
+    async (event) => {
       const [file] = event.target.files ?? [];
       if (file) await importFrom(await file.text(), { format: isJsonFile(file) ? 'json' : 'auto' });
       event.target.value = '';
-    };
-    input.addEventListener('change', onFileChange);
-    return () => input.removeEventListener('change', onFileChange);
-  }, [importFrom]);
+    },
+    [importFrom],
+  );
 
   const patchSettings = useCallback((patch) => {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -796,10 +791,10 @@ export function OptionsApp() {
                 <FileText size={16} aria-hidden="true" />
                 <span>Import file</span>
                 <input
-                  ref={importFileRef}
                   id="import-file"
                   type="file"
                   accept=".json,.txt,application/json,text/plain"
+                  onChange={handleImportFile}
                   className="sr-only"
                 />
               </label>

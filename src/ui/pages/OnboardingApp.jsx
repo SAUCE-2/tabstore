@@ -71,7 +71,6 @@ export function OnboardingApp() {
   const [syncBusy, setSyncBusy] = useState(false);
 
   const importTextRef = useRef(null);
-  const importFileRef = useRef(null);
 
   const showStep = useCallback((step) => {
     setCurrentStep(STEPS.includes(step) ? step : STEPS[0]);
@@ -147,21 +146,13 @@ export function OnboardingApp() {
     }
   }, [loaded]);
 
-  // Attach a native change listener directly on the file input so synthetic non-bubbling
-  // `new Event('change')` dispatches (used in browser tests) work alongside real file picks.
-  useEffect(() => {
-    const input = importFileRef.current;
-    if (!input) return;
-    const handleFileChange = async () => {
-      const [file] = input.files ?? [];
-      if (file) {
-        await importFrom(await file.text(), { format: isJsonFile(file) ? 'json' : 'auto' });
-      }
-      input.value = '';
-    };
-    input.addEventListener('change', handleFileChange);
-    return () => input.removeEventListener('change', handleFileChange);
-  }, [importFrom]);
+  async function handleImportFile(event) {
+    const [file] = event.target.files ?? [];
+    if (file) {
+      await importFrom(await file.text(), { format: isJsonFile(file) ? 'json' : 'auto' });
+    }
+    event.target.value = '';
+  }
 
   function selectProvider(id, { updateRegion = true } = {}) {
     const previous = providerById(selectedProvider);
@@ -365,9 +356,9 @@ export function OnboardingApp() {
                   <span>Import file</span>
                   <input
                     id="onb-import-file"
-                    ref={importFileRef}
                     type="file"
                     accept=".json,.txt,application/json,text/plain"
+                    onChange={handleImportFile}
                     className="sr-only"
                   />
                 </label>

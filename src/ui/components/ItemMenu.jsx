@@ -35,14 +35,13 @@ export function ItemMenu({
       aria-label="Item actions"
       onClick={onActionClick}
     >
-      <button type="button" data-action="restore-here" data-for="collection" hidden={isFolderSelected}>
+      <button type="button" data-action="restore-here" hidden={isFolderSelected}>
         <ArrowSquareOut size={15} className="icon flex-none" aria-hidden="true" />
         Restore in this window
       </button>
       <button
         type="button"
         data-action="restore-new-window"
-        data-for="collection"
         hidden={isFolderSelected || !hasWindowsApi}
       >
         <AppWindow size={15} className="icon flex-none" aria-hidden="true" />
@@ -51,22 +50,21 @@ export function ItemMenu({
       <button
         type="button"
         data-action="restore-private-window"
-        data-for="collection"
         hidden={isFolderSelected || !hasWindowsApi}
       >
         <AppWindow size={15} className="icon flex-none" aria-hidden="true" />
         <span className="label">{`Restore in a new ${privateWindowLabel}`}</span>
       </button>
-      <button type="button" data-action="copy" data-for="collection" hidden={isFolderSelected}>
+      <button type="button" data-action="copy" hidden={isFolderSelected}>
         <Copy size={15} className="icon flex-none" aria-hidden="true" />
         Copy links
       </button>
-      <hr data-for="collection" hidden={isFolderSelected} />
-      <button type="button" data-action="star" data-for="collection" hidden={isFolderSelected}>
+      <hr hidden={isFolderSelected} />
+      <button type="button" data-action="star" hidden={isFolderSelected}>
         <Star size={15} className="icon flex-none" aria-hidden="true" />
         <span className="label">{isStarred ? 'Unstar' : 'Star'}</span>
       </button>
-      <button type="button" data-action="lock" data-for="collection" hidden={isFolderSelected}>
+      <button type="button" data-action="lock" hidden={isFolderSelected}>
         {isLocked ? (
           <LockSimpleOpen size={15} className="icon flex-none" aria-hidden="true" />
         ) : (
@@ -85,7 +83,6 @@ export function ItemMenu({
       <button
         type="button"
         data-action="dedupe"
-        data-for="collection"
         hidden={isFolderSelected}
         disabled={isLocked}
       >

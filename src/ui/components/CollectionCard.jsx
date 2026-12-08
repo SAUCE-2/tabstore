@@ -10,6 +10,7 @@ export function CollectionCard({
   placeholder,
   countText,
   pickedSet,
+  hasSelection,
   urlDisplay,
   getFaviconUrl,
   onRename,
@@ -84,7 +85,7 @@ export function CollectionCard({
           </Badge>
         </span>
         <span className="count flex-none text-xs tabular-nums text-kumo-subtle">{countText}</span>
-        <div className="ml-auto flex flex-none items-center gap-1.5">
+        <div className="ml-auto flex flex-none items-center gap-1.5" hidden={hasSelection}>
           <Button
             className="collection-dedupe"
             variant="secondary"

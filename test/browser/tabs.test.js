@@ -501,7 +501,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
       const dt = new DataTransfer();
       dt.items.add(new File(['{"v": 99, "collections": []}'], 'future.json', { type: 'application/json' }));
       input.files = dt.files;
-      input.dispatchEvent(new Event('change'));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await until(async () => (await options.$eval('#import-result', (el) => el.textContent)).includes('newer version of TabStore'));
 
@@ -511,7 +511,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
       const dt = new DataTransfer();
       dt.items.add(new File([content], 'backup.json', { type: 'application/json' }));
       input.files = dt.files;
-      input.dispatchEvent(new Event('change'));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
     }, backup);
     await until(
       async () => (await options.$eval('#import-result', (el) => el.textContent)) === 'Imported 3 tabs in 2 collections and 2 folders.',
@@ -782,6 +782,10 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     assert.deepEqual(await pickedTitles(control), ['B']);
     assert.equal(await control.$eval('#selection-count', (el) => el.textContent), '1 selected');
     assert.equal(await control.$eval('#selection-bar', (el) => el.hidden), false);
+    assert.deepEqual(
+      await control.$$eval('.collection .collection-restore', (els) => els.map((el) => el.checkVisibility())),
+      [false],
+    );
 
     await clickRow(control, 'D', 'Shift');
     assert.deepEqual(await pickedTitles(control), ['B', 'C', 'D']);
@@ -795,6 +799,7 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     await control.keyboard.press('Escape');
     assert.deepEqual(await pickedTitles(control), []);
     assert.equal(await control.$eval('#selection-bar', (el) => el.hidden), true);
+    assert.equal(await control.$eval('.collection .collection-restore', (el) => el.checkVisibility()), true);
     await control.keyboard.down(modifier);
     await control.keyboard.press('a');
     await control.keyboard.up(modifier);

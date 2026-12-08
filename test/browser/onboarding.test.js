@@ -113,7 +113,7 @@ test('onboarding imports a JSON backup file with folders and metadata and summar
     const dt = new DataTransfer();
     dt.items.add(new File([content], 'backup.json', { type: 'application/json' }));
     input.files = dt.files;
-    input.dispatchEvent(new Event('change'));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
   }, backup);
 
   await until(
