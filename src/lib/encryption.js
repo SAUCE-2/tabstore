@@ -89,8 +89,8 @@ export async function createMarker(passphrase) {
   return { body: JSON.stringify(marker), key: storedKey(id, raw) };
 }
 
-const soundKdf = ({ name, hash, iterations, salt }) =>
-  name === 'PBKDF2' && hash === 'SHA-256' && iterations >= MIN_ITERATIONS && iterations <= MAX_ITERATIONS && Boolean(salt);
+const soundKdf = (kdf) =>
+  kdf?.name === 'PBKDF2' && kdf.hash === 'SHA-256' && kdf.iterations >= MIN_ITERATIONS && kdf.iterations <= MAX_ITERATIONS && Boolean(kdf.salt);
 
 function parseMarker(body) {
   const marker = JSON.parse(body);

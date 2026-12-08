@@ -38,6 +38,9 @@ test('a paused collection shows its tabs, and where it is only when the copies a
   const together = conflictSides({ key: 'list:c', local: here, remote: { ...there, folderId: 'p' } }, folders);
   assert.equal(together.local.location, null);
   assert.equal(together.remote.location, null);
+  const bothTopLevel = conflictSides({ key: 'list:c', local: { ...here, folderId: null }, remote: there }, folders);
+  assert.equal(bothTopLevel.local.location, null);
+  assert.equal(bothTopLevel.remote.location, null);
   // Whatever else another writer left in the bucket still shows.
   assert.deepEqual(conflictSides({ key: 'list:c', local: here, remote: 'damaged' }, folders).remote, { title: 'Deleted · 0 tabs', location: 'Top level', tabs: [] });
 });

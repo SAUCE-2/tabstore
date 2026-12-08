@@ -1,5 +1,6 @@
 // The sync engine (sync.js) in Node, against in-memory browser storage and the S3 mock. The other
 // browser is played by writing to the bucket directly. test/browser/sync.test.js runs real browsers.
+import { execFileSync } from 'node:child_process';
 import { after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { md5, startS3Mock } from './s3-mock.js';
@@ -460,6 +461,39 @@ test('preparing the endpoint checks the settings and asks for permission', async
   await local.set({ 'list:a': collection('a') });
   assert.equal((await sync.syncNow()).ok, true);
   assert.deepEqual(await sync.testSyncConnection(s3.config), { count: 1 });
+});
+
+test('on Firefox, preparing the endpoint falls back only when data_collection is unsupported', () => {
+  const syncUrl = new URL('../src/lib/sync.js', import.meta.url).href;
+  const script = `
+    const calls = [];
+    let err = null;
+    globalThis.browser = {
+      runtime: { getBrowserInfo: async () => ({ name: 'Firefox' }) },
+      permissions: {
+        request: async (perms) => {
+          calls.push(perms);
+          if (err && perms.data_collection) throw err;
+          return true;
+        },
+      },
+    };
+    const { prepareSyncEndpoint } = await import(${JSON.stringify(syncUrl)});
+    const cfg = { endpoint: 'https://s3.example.com', bucket: 'b', accessKeyId: 'k', secretAccessKey: 's' };
+    err = new TypeError('Property "data_collection" is unsupported');
+    const fallback = await prepareSyncEndpoint(cfg);
+    err = new Error('The prompt was dismissed.');
+    const other = await prepareSyncEndpoint(cfg);
+    console.log(JSON.stringify({ fallback, other, calls }));
+  `;
+  const result = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' }));
+  assert.deepEqual(result.fallback, { ok: true });
+  assert.deepEqual(result.other, { ok: false, error: 'The prompt was dismissed.' });
+  assert.deepEqual(result.calls, [
+    { origins: ['https://s3.example.com/*'], data_collection: ['browsingActivity'] },
+    { origins: ['https://s3.example.com/*'] },
+    { origins: ['https://s3.example.com/*'], data_collection: ['browsingActivity'] },
+  ]);
 });
 
 test('saving the settings keeps the interval sane, and a new bucket folder starts afresh', async () => {

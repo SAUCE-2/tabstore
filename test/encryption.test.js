@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MissingMarkerError, WrongPassphraseError, createMarker, markerKeyId, openRecord, sealRecord, sealingKey, unlockMarker } from '../src/lib/encryption.js';
+import { MARKER_NAME, MissingMarkerError, WrongPassphraseError, createMarker, markerKeyId, openRecord, sealRecord, sealingKey, unlockMarker } from '../src/lib/encryption.js';
 import { encodeRecord } from '../src/lib/sync-plan.js';
 
 const collection = { id: 'abc', name: 'Reading', tabs: [{ id: 't1', url: 'https://example.com/secret', title: 'Secret page' }] };
@@ -15,6 +15,8 @@ test('the same passphrase unlocks a marker to the same key, and a wrong one is r
   assert.deepEqual(await unlockMarker(body, 'correct horse'), key);
   assert.equal(await markerKeyId(body), key.id);
   await assert.rejects(unlockMarker(body, 'wrong horse'), WrongPassphraseError);
+  const wrongCheck = JSON.parse(await sealRecord(key, MARKER_NAME, 'wrong-check'));
+  await assert.rejects(unlockMarker(JSON.stringify({ ...JSON.parse(body), check: { iv: wrongCheck.iv, data: wrongCheck.data } }), 'correct horse'), WrongPassphraseError);
 });
 
 test('records are sealed with this browser’s key only when it unlocks the folder, and never unencrypted once known', async () => {
@@ -79,6 +81,7 @@ test('a marker with iterations out of bounds, another KDF, no salt or check, or 
   for (const kdf of [{ iterations: 99_999 }, { iterations: 10_000_001 }, { name: 'scrypt' }, { hash: 'SHA-1' }, { salt: '' }]) {
     await assert.rejects(markerKeyId(withKdf(kdf)), { message: 'The encryption settings in the bucket are damaged.' }, JSON.stringify(kdf));
   }
+  await assert.rejects(markerKeyId(JSON.stringify({ ...marker, kdf: undefined })), /damaged/);
   await assert.rejects(markerKeyId(JSON.stringify({ ...marker, check: undefined })), /damaged/);
   await assert.rejects(unlockMarker(withKdf({ iterations: 1 }), 'pass'), /damaged/);
   await assert.rejects(unlockMarker(JSON.stringify({ ...marker, v: 2 }), 'pass'), /newer version/);
