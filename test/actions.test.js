@@ -81,6 +81,11 @@ test('with skip duplicates on, saved and repeated URLs close without being saved
   assert.equal(await actions.saveWindow(second.windowId), null);
   assert.deepEqual(urls(tabsIn(second.windowId)), [PAGE]);
   assert.equal((await store.getCollections()).length, 2);
+
+  const third = browser.openWindow([tab('a'), tab('c')]);
+  const [all] = await actions.saveAllWindows(third.windowId);
+  assert.deepEqual(urls(all.tabs), [site('c')]);
+  assert.deepEqual(urls(tabsIn(third.windowId)), [`${PAGE}#${all.id}`]);
 });
 
 test('the toolbar button saves the clicked tab, the highlighted tabs or the window, as set', async () => {
