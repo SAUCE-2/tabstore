@@ -123,7 +123,7 @@ test('background startup and tab actions work on Firefox for Android without con
       winId,
       privateHint,
       onboardingOpened: createdTabs.some((t) => t.url.endsWith('/onboarding.html')),
-      tabstoreOpenedWithoutPinned: createdTabs.some((t) => t.url.endsWith('/tabstore.html') && !t.pinned),
+      tabstoreOpenedWithoutPinned: createdTabs.some((t) => t.url.includes('/tabstore.html') && !t.pinned),
       savedCount: saved.tabs.length,
       removedTabs,
       restoredPrivate,

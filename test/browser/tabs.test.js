@@ -112,6 +112,33 @@ describe('TabStore', { concurrency: Math.min(4, availableParallelism()) }, () =>
     assert.equal(tabs.filter((x) => x.page).length, 1);
   });
 
+  test('saving shows the new collection on the window\'s TabStore page, a new one or one already open', async (t) => {
+    const { control, site, browser, pageUrl } = await setup(t);
+    // Starred, so it sorts first and the page would fall back to it.
+    await seedTabs(control, [{ url: site.url('old'), title: 'old' }]);
+    const [old] = await collectionsOf(control);
+    await inExtension(control, ({ store }, id) => store.updateCollection(id, (c) => ({ ...c, starred: true })), old.id);
+
+    const win = await newWindow(control, [site.url('a')]);
+    await save(control, win);
+    // Firefox's Puppeteer can keep reporting a page opened with a hash as about:blank, so ask the page.
+    const href = (p) => p.evaluate(() => location.href).catch(() => '');
+    let page;
+    await until(async () => {
+      for (const p of await browser.pages()) if (p !== control && (await href(p)).startsWith(pageUrl)) page = p;
+      return page;
+    });
+    const first = (await collectionsOf(control)).find((c) => c.tabs[0].title === 'a');
+    await until(async () => (await href(page)).endsWith(`#${first.id}`) && JSON.stringify(await shown(page)) === '[["a"]]');
+
+    await inExtension(control, ({ api }, { windowId, url }) => api.tabs.create({ windowId, url }), { windowId: win, url: site.url('b') });
+    await until(async () => (await inExtension(control, ({ api }, win) => api.tabs.query({ windowId: win }), win)).some((x) => x.title === 'b' && x.status === 'complete'));
+    await save(control, win);
+    const second = (await collectionsOf(control)).find((c) => c.tabs[0].title === 'b');
+    await until(async () => (await href(page)).endsWith(`#${second.id}`) && JSON.stringify(await shown(page)) === '[["b"]]');
+    assert.equal((await windowState(control, win)).tabs.filter((x) => x.page).length, 1, 'the open page is reused');
+  });
+
   test('"Open TabStore" opens a pinned TabStore tab in a window without saving anything', async (t) => {
     const { control, site } = await setup(t);
     const win = await newWindow(control, [site.url('a')]);
