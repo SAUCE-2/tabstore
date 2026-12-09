@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '@cloudflare/kumo/components/button';
 import { Empty } from '@cloudflare/kumo/components/empty';
@@ -18,6 +18,7 @@ import { SelectionBar } from '../components/SelectionBar.jsx';
 import { SidebarTree } from '../components/SidebarTree.jsx';
 import { StatusToast } from '../components/StatusToast.jsx';
 import { SyncUi } from '../components/SyncUi.jsx';
+import { OptionsContent } from './OptionsApp.jsx';
 import { editName, hidePopoverSafe } from '../dom.js';
 import { copyCollections, dedupe, useItemActions } from '../hooks/useItemActions.js';
 import { useItemMenu } from '../hooks/useItemMenu.js';
@@ -60,6 +61,7 @@ async function addFolder({ selectedId, collections, folders, loadTree, openItem 
 }
 
 export function TabStoreApp() {
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const search = useSearch();
   const page = useSelectedItem();
   const { initialised, collections, folders, tree, selectedId, favicons, urlDisplay, loadTree, select } = page;
@@ -80,6 +82,7 @@ export function TabStoreApp() {
   const { clear: clearSearch } = search;
   const openItem = useCallback(
     (id, fresh) => {
+      setOptionsOpen(false);
       clearSearch();
       select(id, fresh);
     },
@@ -90,6 +93,7 @@ export function TabStoreApp() {
   const copy = useCallback((groups) => copyCollections(groups, showStatus), [showStatus]);
   const moveDialog = useMoveDialog({ collections, folders, tree, selectedId, loadTree, select });
   const picking = usePicking(shownTabIds, collections, {
+    disabled: optionsOpen,
     moveMenuRef,
     moveDialogRef: moveDialog.dialogRef,
     copy,
@@ -122,6 +126,18 @@ export function TabStoreApp() {
     return () => window.removeEventListener('resize', closeMenus);
   }, []);
 
+  useEffect(() => {
+    if (!optionsOpen) return;
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return;
+      if (event.target.matches?.('input, textarea, select')) return;
+      if (document.querySelector(':popover-open') || document.querySelector('dialog[open]')) return;
+      setOptionsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [optionsOpen]);
+
   const handleNewFolder = () => addFolder({ ...page, openItem });
   const handleRestoreCollection = async (id) => restoreCollectionDefault(id, await currentWindowId());
   const getFaviconUrl = useCallback((url) => faviconSrc(url, { isFirefox, extensionUrl, cache: favicons }), [favicons]);
@@ -150,31 +166,37 @@ export function TabStoreApp() {
               aria-keyshortcuts="/"
               autoComplete="off"
               defaultValue={search.initial}
-              onInput={(event) => search.setQuery(event.currentTarget.value)}
+              onInput={(event) => {
+                setOptionsOpen(false);
+                search.setQuery(event.currentTarget.value);
+              }}
               className="w-full min-w-0 pl-8"
             />
           </label>
 
-          <SelectionBar
-            picking={picking}
-            collections={collections}
-            moveMenuRef={moveMenuRef}
-          />
+          {!optionsOpen && (
+            <SelectionBar
+              picking={picking}
+              collections={collections}
+              moveMenuRef={moveMenuRef}
+            />
+          )}
         </div>
 
         <Button
           id="options"
-          variant="ghost"
+          variant={optionsOpen ? 'secondary' : 'ghost'}
           shape="square"
           title="Options"
           aria-label="Options"
+          aria-pressed={optionsOpen}
           icon={<SlidersHorizontal size={17} aria-hidden="true" />}
-          onClick={() => api.runtime.openOptionsPage()}
+          onClick={() => setOptionsOpen((open) => !open)}
           className="justify-self-end"
         />
       </header>
 
-      <SyncUi />
+      <SyncUi onOpenOptions={() => setOptionsOpen(true)} />
 
       <SidebarTree
         tree={tree}
@@ -193,6 +215,7 @@ export function TabStoreApp() {
         className="app-main overflow-y-auto px-6 pt-4 pb-16"
         aria-live="polite"
         data-drop="new"
+        hidden={optionsOpen}
       >
         {folderNode && !query ? (
           <FolderCard
@@ -221,28 +244,40 @@ export function TabStoreApp() {
         ))}
       </main>
 
-      <div
-        id="empty"
-        className="app-main flex flex-col items-center justify-center p-8"
-        hidden={!initialised || hasContent}
-        data-drop="new"
-      >
-        <Empty
-          size="base"
-          className="max-w-md border-dashed bg-kumo-base/70"
-          icon={<Tray size={40} weight="light" className="text-kumo-subtle" aria-hidden="true" />}
-          title="No saved tabs."
-          contents={
-            <a
-              id="open-onboarding"
-              href="onboarding.html"
-              className="text-sm font-medium text-kumo-link no-underline hover:underline"
-            >
-              Setup guide
-            </a>
-          }
-        />
-      </div>
+      {optionsOpen ? (
+        <section
+          id="options-panel"
+          aria-label="Options"
+          className="app-main overflow-y-auto px-6 pt-4 pb-16"
+        >
+          <div className="mx-auto max-w-[48rem]">
+            <OptionsContent onClose={() => setOptionsOpen(false)} />
+          </div>
+        </section>
+      ) : (
+        <div
+          id="empty"
+          className="app-main flex flex-col items-center justify-center p-8"
+          hidden={!initialised || hasContent}
+          data-drop="new"
+        >
+          <Empty
+            size="base"
+            className="max-w-md border-dashed bg-kumo-base/70"
+            icon={<Tray size={40} weight="light" className="text-kumo-subtle" aria-hidden="true" />}
+            title="No saved tabs."
+            contents={
+              <a
+                id="open-onboarding"
+                href="onboarding.html"
+                className="text-sm font-medium text-kumo-link no-underline hover:underline"
+              >
+                Setup guide
+              </a>
+            }
+          />
+        </div>
+      )}
 
       <StatusToast
         status={status}

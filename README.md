@@ -41,7 +41,7 @@ To reproduce a release build from the source archive (for example, for AMO revie
 | `src/manifest.json` | One manifest for both browsers. Chromium reads `background.service_worker`, Firefox reads `background.scripts`. |
 | `src/background.js` | Toolbar button, right-click menus, keyboard commands and the `ts` address bar keyword. |
 | `src/tabstore.html`, `src/ui/pages/TabStoreApp.jsx` | The TabStore page: a sidebar of collections, the open collection, search, Restore, sync banner/conflict dialogue and item menus, built with React, `@cloudflare/kumo` and Tailwind CSS v4. |
-| `src/options.html`, `src/ui/pages/OptionsApp.jsx` | The options page (settings, never-saved sites, S3 sync, import and export), opened by the Options button or the browser's extension options. |
+| `src/options.html`, `src/ui/pages/OptionsApp.jsx` | Options (settings, never-saved sites, S3 sync, import and export), shown in-page on TabStore or via the browser's extension options (`options.html`). |
 | `src/popup.html`, `src/ui/pages/PopupApp.jsx` | The optional toolbar popup for choosing open tabs and a destination collection before saving. |
 | `src/onboarding.html`, `src/ui/pages/OnboardingApp.jsx` | The guided setup page opened on first install (and re-openable from Options or the empty TabStore page). |
 | `src/ui/components/`, `src/ui/styles/app.css` | Shared React + Kumo components (`SyncUi`, `SidebarTree`, `CollectionCard`, `FolderCard`, `TabRow`, `ItemMenu`, `MoveDialog`, `StatusToast`, `Favicon`, `Controls`) and Tailwind v4 + Kumo styles. |

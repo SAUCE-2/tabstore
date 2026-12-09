@@ -403,10 +403,29 @@ describe('TabStore', { concurrency: POOL_SIZE }, () => {
     assert.equal(await control.$eval('body', (el) => el.dataset.copied), 'https://a.test/ | A\nhttps://b.test/ | B\n');
   });
 
-  test('the options button opens the options page', async (t) => {
+  test('the options button opens options in-page and closes back to collections', async (t) => {
     const { control, optionsUrl } = await setup(t);
+    await seed(control, 'https://a.test/ | A\n');
+    await control.waitForSelector('.collection');
+
     await control.click('#options');
-    await until(async () => (await inExtension(control, ({ api }) => api.tabs.query({}))).some((x) => x.url === optionsUrl));
+    await control.waitForSelector('#options-panel #keep-after-restore');
+    assert.equal(await control.$eval('#options', (el) => el.getAttribute('aria-pressed')), 'true');
+    assert.equal(await control.$eval('#collections', (el) => el.hidden), true);
+    assert.equal((await inExtension(control, ({ api }) => api.tabs.query({}))).some((x) => x.url === optionsUrl), false);
+
+    await control.click('#keep-after-restore');
+    await until(async () => (await inExtension(control, ({ store }) => store.getSettings())).keepAfterRestore === true);
+
+    await control.click('#close-options');
+    await until(async () => (await control.$('#options-panel')) === null);
+    assert.equal(await control.$eval('#options', (el) => el.getAttribute('aria-pressed')), 'false');
+    assert.equal(await control.$eval('#collections', (el) => el.hidden), false);
+
+    await control.click('#options');
+    await control.waitForSelector('#options-panel #close-options');
+    await control.click('#tree .node');
+    await until(async () => (await control.$('#options-panel')) === null);
   });
 
   test('"Remove duplicates" in a collection header removes duplicates in that collection and is disabled when locked', async (t) => {

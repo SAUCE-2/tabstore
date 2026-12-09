@@ -25,8 +25,8 @@ async function clickRow(event, collection, tab, { shown, order }, pick) {
 
 // Escape unpicks every tab unless a menu or the move dialogue takes it; Ctrl/Cmd+A picks every
 // tab shown. Neither applies while typing, except on a tab's own checkbox.
-function shortcut(event, { shown, order }, { clear, pick, dialogOpen }) {
-  if (event.target.matches?.('input:not(.pick), textarea')) return;
+function shortcut(event, { shown, order, disabled }, { clear, pick, dialogOpen }) {
+  if (disabled || event.target.matches?.('input:not(.pick), textarea')) return;
   const key = pickingKey(event);
   if (key === 'clear' && shown.selected.size && !document.querySelector(':popover-open') && !dialogOpen()) {
     clear();
@@ -44,14 +44,14 @@ async function openGroups(groups, clear) {
 
 // The saved tabs picked on the page, limited to those shown (`order`, top to bottom), and what the
 // selection bar does with them. Delete takes two clicks; picking other tabs disarms it.
-export function usePicking(order, collections, { moveMenuRef, moveDialogRef, copy, applyDestructive, showStatus }) {
+export function usePicking(order, collections, { disabled = false, moveMenuRef, moveDialogRef, copy, applyDestructive, showStatus }) {
   const [picked, setPicked] = useState(nothing);
   const [armed, setArmed] = useState(false);
   const shown = useMemo(() => limitSelection(picked, order), [picked, order]);
   const groups = useMemo(() => pickTabs(collections, shown.selected), [collections, shown.selected]);
   const editable = editableCount(groups);
   const latest = useRef(null);
-  latest.current = { shown, order, groups, armed: armed && editable > 0 };
+  latest.current = { shown, order, groups, disabled, armed: armed && editable > 0 };
 
   // A tab a search hides stays unpicked when the search clears.
   useEffect(() => {

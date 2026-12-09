@@ -93,7 +93,7 @@ function Card({ title, children }) {
   );
 }
 
-export function OptionsApp() {
+export function OptionsContent({ onClose }) {
   const [settings, setSettings] = useStored(getSettings, SETTINGS_KEYS);
   const [needsPrivatePerm] = useStored(privateWindowNeedsPermission, NO_KEYS);
   const [syncConfig, setSyncConfig] = useStored(getSyncConfig, SYNC_CONFIG_KEYS);
@@ -101,27 +101,41 @@ export function OptionsApp() {
   const loaded = [settings, needsPrivatePerm, syncConfig, syncMessage].every((value) => value !== undefined);
 
   useEffect(() => {
-    if (loaded) document.documentElement.dataset.ready = 'true';
-  }, [loaded]);
+    if (!onClose && loaded) document.documentElement.dataset.ready = 'true';
+  }, [onClose, loaded]);
 
   if (!loaded) return null;
   const syncReady = syncConfig.enabled && isConfigured(syncConfig);
 
   return (
-    <main className="mx-auto max-w-[48rem] px-4 pt-6 pb-16">
+    <>
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <Text variant="heading" size="lg" as="h1">
-          TabStore options
+        <Text variant="heading" size="lg" as={onClose ? 'h2' : 'h1'}>
+          {onClose ? 'Options' : 'TabStore options'}
         </Text>
-        <Button
-          id="open-onboarding"
-          variant="secondary"
-          type="button"
-          className="text-sm"
-          onClick={() => api.tabs.create({ url: api.runtime.getURL('onboarding.html') })}
-        >
-          Setup guide
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            id="open-onboarding"
+            variant="secondary"
+            type="button"
+            className="text-sm"
+            onClick={() => api.tabs.create({ url: api.runtime.getURL('onboarding.html') })}
+          >
+            Setup guide
+          </Button>
+          {onClose ? (
+            <Button
+              id="close-options"
+              variant="ghost"
+              shape="square"
+              type="button"
+              title="Close options"
+              aria-label="Close options"
+              icon={<X size={17} aria-hidden="true" />}
+              onClick={onClose}
+            />
+          ) : null}
+        </div>
       </header>
 
       <div className="flex flex-col gap-4">
@@ -161,6 +175,14 @@ export function OptionsApp() {
           <ImportForm />
         </Card>
       </div>
+    </>
+  );
+}
+
+export function OptionsApp() {
+  return (
+    <main className="mx-auto max-w-[48rem] px-4 pt-6 pb-16">
+      <OptionsContent />
     </main>
   );
 }
