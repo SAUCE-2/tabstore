@@ -57,6 +57,31 @@ test('walking through onboarding saves preferences, imports tabs, switches S3 pr
   await page.click('#onb-sync-test');
   assert.match(await page.$eval('#onb-sync-status', (el) => el.textContent), /Enter an endpoint/);
 
+  // Skip for now sits at the top of the sync card, while Save and enable sync is the bottom-right footer CTA.
+  const syncLayout = await page.evaluate(() => {
+    const rect = (selector) => {
+      const { left, right, top, bottom } = document.querySelector(selector).getBoundingClientRect();
+      return { left, right, top, bottom };
+    };
+    return {
+      skip: rect('#onb-sync-next'),
+      form: rect('#onb-sync-form'),
+      back: rect('[data-step="sync"] [data-nav="prev"]'),
+      save: rect('#onb-sync-save'),
+      skipText: document.querySelector('#onb-sync-next').textContent.trim(),
+    };
+  });
+  assert.equal(syncLayout.skipText, 'Skip for now');
+  assert.ok(syncLayout.skip.bottom <= syncLayout.form.top, 'Skip for now should be above the sync form');
+  assert.ok(syncLayout.save.left > syncLayout.back.right, 'Save and enable sync should be to the right of Back');
+  assert.ok(Math.abs(syncLayout.save.top - syncLayout.back.top) < 8, 'Save and enable sync should share the footer row');
+
+  // Save button in the footer submits the sync form.
+  await page.type('#onb-sync-passphrase', 'one');
+  await page.type('#onb-sync-confirm', 'two');
+  await page.click('#onb-sync-save');
+  assert.match(await page.$eval('#onb-sync-status', (el) => el.textContent), /passphrases don’t match/i);
+
   // Step 2 -> Step 3 (Ready)
   await page.click('#onb-sync-next');
   assert.equal(await page.$eval('[data-step="done"]', (el) => el.hidden), false);

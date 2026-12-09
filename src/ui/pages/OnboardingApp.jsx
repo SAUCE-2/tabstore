@@ -226,6 +226,14 @@ function SyncStep({ config, sync, onSynced, onBack, onNext }) {
 
   return (
     <>
+      {!sync && (
+        <div className="flex justify-end -mb-2">
+          <Button id="onb-sync-next" type="button" variant="ghost" data-nav="next" onClick={onNext}>
+            Skip for now
+          </Button>
+        </div>
+      )}
+
       <Banner
         variant="alert"
         size="sm"
@@ -273,15 +281,6 @@ function SyncStep({ config, sync, onSynced, onBack, onNext }) {
           <Button id="onb-sync-test" type="button" variant="secondary" disabled={busy} onClick={test}>
             Test connection
           </Button>
-          <Button
-            id="onb-sync-save"
-            type="submit"
-            variant="primary"
-            disabled={busy}
-            icon={<ArrowsClockwise size={16} aria-hidden="true" />}
-          >
-            Save and enable sync
-          </Button>
         </div>
         <StatusText id="onb-sync-status" message={message} />
       </form>
@@ -290,9 +289,24 @@ function SyncStep({ config, sync, onSynced, onBack, onNext }) {
         <Button type="button" variant="secondary" data-nav="prev" onClick={onBack}>
           Back
         </Button>
-        <Button id="onb-sync-next" type="button" variant={sync ? 'primary' : 'secondary'} data-nav="next" onClick={onNext}>
-          {sync ? 'Continue' : 'Skip for now'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            id="onb-sync-save"
+            type="submit"
+            form="onb-sync-form"
+            variant={sync ? 'secondary' : 'primary'}
+            disabled={busy}
+            icon={<ArrowsClockwise size={16} aria-hidden="true" />}
+          >
+            Save and enable sync
+          </Button>
+          {sync && (
+            <Button id="onb-sync-next" type="button" variant="primary" data-nav="next" onClick={onNext}>
+              Continue
+              <ArrowRight size={16} aria-hidden="true" />
+            </Button>
+          )}
+        </div>
       </div>
     </>
   );
