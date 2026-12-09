@@ -15,6 +15,7 @@ import {
   resolveConflict,
   syncNow,
 } from '../../lib/sync.js';
+import { recordKind } from '../../lib/sync-plan.js';
 import { conflictSides, syncBanner } from '../../lib/sync-view.js';
 
 const CHOICES = [
@@ -108,7 +109,7 @@ function ConflictSide({ heading, badgeVariant, side }) {
       <h4 className="mb-1.5">
         <Badge variant={badgeVariant}>{heading}</Badge>
       </h4>
-      <Text as="p" size="sm" bold DANGEROUS_className={side.tabs ? 'conflict-meta mb-1.5' : 'conflict-meta mb-1'}>
+      <Text as="p" size="sm" bold DANGEROUS_className={side.tabs || side.details?.length ? 'conflict-meta mb-1.5' : 'conflict-meta mb-1'}>
         {side.title}
       </Text>
       {side.location && (
@@ -126,12 +127,23 @@ function ConflictSide({ heading, badgeVariant, side }) {
           ))}
         </ul>
       )}
+      {side.details?.length > 0 && (
+        <ul className="conflict-details m-0 max-h-56 list-none overflow-y-auto p-0 text-xs">
+          {side.details.map(({ label, value }) => (
+            <li key={label} className="flex flex-col border-t border-kumo-hairline py-1.5">
+              <span className="conflict-detail-label text-kumo-subtle">{label}</span>
+              <span className="conflict-detail-value text-kumo-default">{value}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
 
 function ConflictItem({ conflict, folders, resolving, onResolve }) {
   const { local, remote } = conflictSides(conflict, folders);
+  const choices = recordKind(conflict.key) === 'settings' ? CHOICES.filter((c) => c.choice !== 'both') : CHOICES;
   return (
     <LayerCard render={<section />} className="conflict-item flex flex-col gap-3 rounded-lg p-4" data-key={conflict.key}>
       <div className="conflict-columns grid grid-cols-[repeat(auto-fit,minmax(18rem,1fr))] gap-4">
@@ -139,7 +151,7 @@ function ConflictItem({ conflict, folders, resolving, onResolve }) {
         <ConflictSide heading="Other browser" badgeVariant="secondary" side={remote} />
       </div>
       <div className="row conflict-actions flex flex-wrap justify-end gap-2 border-t border-kumo-hairline pt-3">
-        {CHOICES.map(({ choice, label, variant }) => (
+        {choices.map(({ choice, label, variant }) => (
           <Button key={choice} type="button" variant={variant} size="sm" data-choice={choice} disabled={resolving} onClick={() => onResolve(conflict, choice)}>
             {label}
           </Button>

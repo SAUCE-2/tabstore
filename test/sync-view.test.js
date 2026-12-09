@@ -11,6 +11,9 @@ test('the banner shows paused conflicts first, then the last sync error', () => 
   assert.deepEqual(syncBanner([{ key: 'list:a' }], { state: 'error', error: 'x' }), { kind: 'conflicts', text: '1 collection paused with a sync conflict.' });
   assert.equal(syncBanner([{ key: 'folder:a' }, { key: 'folder:b' }], idle).text, '2 folders paused with a sync conflict.');
   assert.equal(syncBanner([{ key: 'list:a' }, { key: 'list:b' }, { key: 'folder:c' }], idle).text, '2 collections and 1 folder paused with a sync conflict.');
+  assert.equal(syncBanner([{ key: 'settings' }], idle).text, 'Settings paused with a sync conflict.');
+  assert.equal(syncBanner([{ key: 'list:a' }, { key: 'settings' }], idle).text, '1 collection and settings paused with a sync conflict.');
+  assert.equal(syncBanner([{ key: 'list:a' }, { key: 'folder:b' }, { key: 'settings' }], idle).text, '1 collection, 1 folder and settings paused with a sync conflict.');
 });
 
 test('a paused folder shows its name and where it is on both sides', () => {
@@ -43,4 +46,43 @@ test('a paused collection shows its tabs, and where it is only when the copies a
   assert.equal(bothTopLevel.remote.location, null);
   // Whatever else another writer left in the bucket still shows.
   assert.deepEqual(conflictSides({ key: 'list:c', local: here, remote: 'damaged' }, folders).remote, { title: 'Deleted · 0 tabs', location: 'Top level', tabs: [] });
+});
+
+test('a paused settings conflict shows only the options that differ on each side', () => {
+  const sides = conflictSides(
+    {
+      key: 'settings',
+      local: { keepAfterRestore: true, toolbarAction: 'popup', excludedSites: ['a.test', 'b.test'] },
+      remote: { keepAfterRestore: false, toolbarAction: 'smart', excludedSites: [], copyFormat: 'markdown' },
+    },
+    [],
+  );
+  assert.deepEqual(sides, {
+    local: {
+      title: 'Settings',
+      location: null,
+      tabs: null,
+      details: [
+        { label: 'Toolbar button', value: 'Choose tabs and collection in a popup' },
+        { label: 'Keep collections after restoring', value: 'On' },
+        { label: 'Copy format', value: 'URL | Title' },
+        { label: 'Sites never saved', value: 'a.test, b.test' },
+      ],
+    },
+    remote: {
+      title: 'Settings',
+      location: null,
+      tabs: null,
+      details: [
+        { label: 'Toolbar button', value: 'Save selected tabs, or all tabs in this window' },
+        { label: 'Keep collections after restoring', value: 'Off' },
+        { label: 'Copy format', value: 'Markdown' },
+        { label: 'Sites never saved', value: 'None' },
+      ],
+    },
+  });
+  // Damaged or partial payloads still normalise without throwing.
+  assert.deepEqual(conflictSides({ key: 'settings', local: { useActionPopup: true }, remote: 'damaged' }, []).local.details, [
+    { label: 'Toolbar button', value: 'Choose tabs and collection in a popup' },
+  ]);
 });

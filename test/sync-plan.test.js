@@ -37,11 +37,13 @@ test('folderPrefix normalises slashes and empty values', () => {
 test('remoteKey and localKey round-trip synced keys and ignore unrelated objects', () => {
   assert.equal(isSynced('list:abc'), true);
   assert.equal(isSynced('folder:abc'), true);
-  assert.equal(isSynced('settings'), false);
+  assert.equal(isSynced('settings'), true);
+  assert.equal(isSynced('syncConfig'), false);
 
   assert.equal(recordKind('list:abc'), 'collection');
   assert.equal(recordKind('folder:abc'), 'folder');
-  assert.equal(recordKind('settings'), undefined);
+  assert.equal(recordKind('settings'), 'settings');
+  assert.equal(recordKind('syncConfig'), undefined);
 
   assert.equal(remoteKey('list:abc'), 'collections/abc.json');
   assert.equal(remoteKey('list:abc', 'tabstore'), 'tabstore/collections/abc.json');
@@ -53,6 +55,11 @@ test('remoteKey and localKey round-trip synced keys and ignore unrelated objects
   assert.equal(localKey('folders/abc.json'), 'folder:abc');
   assert.equal(localKey('tabstore/folders/abc.json', '/tabstore/'), 'folder:abc');
 
+  assert.equal(remoteKey('settings'), 'settings.json');
+  assert.equal(remoteKey('settings', 'tabstore'), 'tabstore/settings.json');
+  assert.equal(localKey('settings.json'), 'settings');
+  assert.equal(localKey('tabstore/settings.json', '/tabstore/'), 'settings');
+
   assert.equal(localKey('other/abc.json'), null);
   assert.equal(localKey('collections/sub/abc.json'), null);
   assert.equal(localKey('collections/abc.txt'), null);
@@ -62,6 +69,9 @@ test('remoteKey and localKey round-trip synced keys and ignore unrelated objects
   assert.equal(localKey('folders/abc.txt'), null);
   assert.equal(localKey('folders/.json'), null);
   assert.equal(localKey('folders/abc.json', 'tabstore'), null);
+  assert.equal(localKey('settings/abc.json'), null);
+  assert.equal(localKey('settings.txt'), null);
+  assert.equal(localKey('settings.json', 'tabstore'), null);
 });
 
 test('copyRecord copies collections and folders under a new key of the same kind', () => {
@@ -79,7 +89,8 @@ test('copyRecord copies collections and folders under a new key of the same kind
   });
   assert.equal(copyRecord('folder:f1', { ...folder, name: '' }, 'f2', 20).record.name, 'Conflict copy');
 
-  assert.throws(() => copyRecord('settings', {}, 'x'), /Unknown synced key/);
+  assert.throws(() => copyRecord('syncConfig', {}, 'x'), /Unknown synced key/);
+  assert.throws(() => copyRecord('settings', {}, 'x'), /Cannot copy synced key/);
 });
 
 test('canonicalJson produces identical output regardless of key order', () => {
@@ -178,22 +189,29 @@ test('hashes are of the canonical JSON, and listings and storage are keyed by st
   const hash = createHash('sha256').update('{"a":[2],"b":1}').digest('hex');
   assert.equal(await recordHash(record), hash);
   assert.equal(await recordHash(null), DELETED);
-  assert.deepEqual(await localHashes({ 'list:a': record, settings: {}, 'folder:f': { a: [2], b: 1 } }), new Map([['list:a', hash], ['folder:f', hash]]));
+  assert.deepEqual(
+    await localHashes({ 'list:a': record, syncConfig: {}, settings: { a: [2], b: 1 }, 'folder:f': { a: [2], b: 1 } }),
+    new Map([['list:a', hash], ['settings', hash], ['folder:f', hash]]),
+  );
   const listing = [
     { key: 'tabstore/collections/a.json', etag: 'e1' },
     { key: 'tabstore/encryption.json', etag: 'e2' },
     { key: 'tabstore/folders/f.json', etag: 'e3' },
+    { key: 'tabstore/settings.json', etag: 'e4' },
   ];
-  assert.deepEqual(remoteEtags(listing, 'tabstore/'), new Map([['list:a', 'e1'], ['folder:f', 'e3']]));
+  assert.deepEqual(remoteEtags(listing, 'tabstore/'), new Map([['list:a', 'e1'], ['folder:f', 'e3'], ['settings', 'e4']]));
 });
 
 test('hasUnsyncedChange ignores what a pass wrote itself and anything not synced', async () => {
   const record = { id: 'a', name: 'A' };
-  const state = { 'list:a': { hash: await recordHash(record) }, 'list:gone': { hash: DELETED } };
+  const settings = { keepAfterRestore: true };
+  const state = { 'list:a': { hash: await recordHash(record) }, 'list:gone': { hash: DELETED }, settings: { hash: await recordHash(settings) } };
   assert.equal(await hasUnsyncedChange({ 'list:a': { newValue: { name: 'A', id: 'a' } } }, state), false);
   assert.equal(await hasUnsyncedChange({ 'list:gone': { oldValue: record } }, state), false);
-  assert.equal(await hasUnsyncedChange({ settings: { newValue: {} }, syncState: { newValue: {} } }, state), false);
-  assert.equal(await hasUnsyncedChange({ settings: { newValue: {} }, 'list:a': { newValue: { ...record, name: 'B' } } }, state), true);
+  assert.equal(await hasUnsyncedChange({ settings: { newValue: { keepAfterRestore: true } } }, state), false);
+  assert.equal(await hasUnsyncedChange({ syncConfig: { newValue: {} }, syncState: { newValue: {} } }, state), false);
+  assert.equal(await hasUnsyncedChange({ syncConfig: { newValue: {} }, 'list:a': { newValue: { ...record, name: 'B' } } }, state), true);
+  assert.equal(await hasUnsyncedChange({ settings: { newValue: { keepAfterRestore: false } } }, state), true);
   assert.equal(await hasUnsyncedChange({ 'list:a': { oldValue: record } }, state), true);
   assert.equal(await hasUnsyncedChange({ 'folder:new': { newValue: { id: 'new' } } }), true);
 });

@@ -3,8 +3,10 @@
 // object in the bucket when syncing. Collection keys start "list:" because collections were called
 // lists in v0.1; renaming them would lose saved tabs.
 
-import { resolveToolbarAction, sortCollections } from './collections.js';
+import { DEFAULT_SETTINGS, normaliseSettings, sortCollections } from './collections.js';
 import { emptyFaviconCache, mergeFavicons, pruneFavicons } from './favicons.js';
+
+export { DEFAULT_SETTINGS };
 
 export const api = globalThis.browser ?? globalThis.chrome;
 // runtime.getBrowserInfo is Firefox only (desktop and Android).
@@ -18,23 +20,11 @@ export const folderKey = (id) => FOLDER_PREFIX + id;
 // Every read-modify-write of collections or folders holds this lock, across the background script,
 // every open page and sync.
 export const TREE_LOCK = 'tabstore-tree';
+export const SETTINGS_LOCK = 'tabstore-settings';
 const FAVICONS_LOCK = 'tabstore-favicons';
 
 // True when a storage change touched a collection or a folder.
 export const touchesTree = (changes) => Object.keys(changes).some((k) => k.startsWith(PREFIX) || k.startsWith(FOLDER_PREFIX));
-
-export const DEFAULT_SETTINGS = {
-  keepAfterRestore: false,
-  discardRestoredTabs: false,
-  restoreTarget: 'current',
-  focusClickedTab: false,
-  urlDisplay: 'full',
-  toolbarAction: 'window',
-  skipDuplicates: false,
-  savePinnedTabs: false,
-  excludedSites: [],
-  copyFormat: 'url-title',
-};
 
 const valuesUnder = (all, prefix) => Object.entries(all).filter(([k]) => k.startsWith(prefix)).map(([, value]) => value);
 const collectionEntry = (c) => [collectionKey(c.id), c];
@@ -101,7 +91,7 @@ export async function updateCollection(id, change) {
 export const updateTree = (change) => writeTree(async () => change(await getTree()));
 
 // Local-only favicon cache, kept on Firefox only: Chromium has its /_favicon/ endpoint.
-// Never synced: sync-plan.js only syncs "list:" keys.
+// Never synced: sync-plan.js only syncs collections, folders and settings.
 export async function getFavicons() {
   const { [FAVICONS_KEY]: favicons = emptyFaviconCache() } = await api.storage.local.get(FAVICONS_KEY);
   return favicons;
@@ -132,15 +122,13 @@ export function pruneStoredFavicons() {
 
 export async function getSettings() {
   const { settings } = await api.storage.local.get('settings');
-  const merged = { ...DEFAULT_SETTINGS, ...settings, toolbarAction: resolveToolbarAction(settings) };
-  delete merged.useActionPopup;
-  return merged;
+  return normaliseSettings(settings);
 }
 
 // Read-modify-write of the settings, serialised like updateCollection. `change` gets the current
 // settings and returns the fields to change. Writing them drops a legacy `useActionPopup`.
 export function updateSettings(change) {
-  return navigator.locks.request('tabstore-settings', async () => {
+  return navigator.locks.request(SETTINGS_LOCK, async () => {
     const settings = await getSettings();
     await api.storage.local.set({ settings: { ...settings, ...change(settings) } });
   });

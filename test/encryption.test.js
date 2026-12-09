@@ -101,3 +101,18 @@ test('folder records seal, open and authenticate against their folder key', asyn
   await assert.rejects(openRecord(null, 'folder:f1', sealed), /A folder in the bucket is encrypted/);
   await assert.rejects(openRecord(other, 'folder:f1', sealed), /A folder in the bucket was encrypted with another passphrase/);
 });
+
+test('settings records seal, open and authenticate against the settings key', async () => {
+  const { key } = await createMarker('pass');
+  const { key: other } = await createMarker('pass');
+  const settings = { keepAfterRestore: true, excludedSites: ['secret.example'] };
+  const sealed = await sealRecord(key, 'settings', encodeRecord(settings));
+  assert.doesNotMatch(sealed, /secret\.example/);
+  assert.deepEqual(await openRecord(key, 'settings', sealed), { record: settings, keyId: key.id });
+  await assert.rejects(openRecord(key, 'list:settings', sealed), /A collection in the bucket is damaged/);
+  await assert.rejects(openRecord(null, 'settings', sealed), /The settings in the bucket are encrypted/);
+  await assert.rejects(openRecord(other, 'settings', sealed), /The settings in the bucket were encrypted with another passphrase/);
+  const parsed = JSON.parse(sealed);
+  const flipped = parsed.data[0] === 'A' ? 'B' : 'A';
+  await assert.rejects(openRecord(key, 'settings', JSON.stringify({ ...parsed, data: flipped + parsed.data.slice(1) })), /The settings in the bucket are damaged/);
+});

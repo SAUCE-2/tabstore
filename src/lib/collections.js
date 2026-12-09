@@ -133,6 +133,27 @@ export function resolveToolbarAction({ toolbarAction, useActionPopup } = {}) {
   return TOOLBAR_ACTIONS.includes(toolbarAction) ? toolbarAction : 'window';
 }
 
+export const DEFAULT_SETTINGS = {
+  keepAfterRestore: false,
+  discardRestoredTabs: false,
+  restoreTarget: 'current',
+  focusClickedTab: false,
+  urlDisplay: 'full',
+  toolbarAction: 'window',
+  skipDuplicates: false,
+  savePinnedTabs: false,
+  excludedSites: [],
+  copyFormat: 'url-title',
+};
+
+// Returns stored settings filled in with defaults and with any legacy `useActionPopup` dropped.
+export function normaliseSettings(settings) {
+  const source = settings && typeof settings === 'object' ? settings : undefined;
+  const merged = { ...DEFAULT_SETTINGS, ...source, toolbarAction: resolveToolbarAction(source) };
+  delete merged.useActionPopup;
+  return merged;
+}
+
 export function toolbarScope(action, tabs) {
   if (action === 'current') return 'this';
   if (action === 'smart' && tabs.filter((t) => t.highlighted).length > 1) return 'selected';
