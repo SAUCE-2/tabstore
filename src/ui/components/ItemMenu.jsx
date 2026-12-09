@@ -3,11 +3,11 @@ import {
   ArrowBendUpRight,
   ArrowSquareOut,
   Copy,
-  CopySimple,
   LockSimple,
   LockSimpleOpen,
   PencilSimple,
   Plus,
+  StackMinus,
   Star,
   Trash,
 } from '@phosphor-icons/react';
@@ -88,7 +88,7 @@ export function ItemMenu({
         hidden={isFolderSelected}
         disabled={isLocked}
       >
-        <CopySimple size={15} className="icon flex-none" aria-hidden="true" />
+        <StackMinus size={15} className="icon flex-none" aria-hidden="true" />
         Remove duplicates
       </button>
       <button
