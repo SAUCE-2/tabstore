@@ -6,7 +6,7 @@ import { Button } from '@cloudflare/kumo/components/button';
 import { LayerCard } from '@cloudflare/kumo/components/layer-card';
 import { Text } from '@cloudflare/kumo/components/text';
 import { Warning, WarningCircle, X } from '@phosphor-icons/react';
-import { api, getTree, onStorageChanged, touchesTree } from '../../lib/store.js';
+import { getTree, onStorageChanged, touchesTree } from '../../lib/store.js';
 import {
   SYNC_CONFLICTS_KEY,
   SYNC_STATUS_KEY,
@@ -59,7 +59,7 @@ function useSyncState() {
   return state;
 }
 
-function SyncBanner({ banner, onOpenConflicts }) {
+function SyncBanner({ banner, onOpenConflicts, onOpenOptions }) {
   const isError = banner?.kind === 'error';
   return (
     <div
@@ -92,7 +92,7 @@ function SyncBanner({ banner, onOpenConflicts }) {
             <Button id="retry-sync" type="button" size="sm" onClick={() => syncNow()}>
               Retry
             </Button>
-            <Button id="sync-options" type="button" size="sm" onClick={() => api.runtime.openOptionsPage()}>
+            <Button id="sync-options" type="button" size="sm" onClick={onOpenOptions}>
               Options
             </Button>
           </div>
@@ -214,7 +214,7 @@ function ConflictDialog({ dialogRef, entries, folders }) {
   );
 }
 
-export function SyncUi() {
+export function SyncUi({ onOpenOptions }) {
   const { conflicts, status, folders } = useSyncState();
   const dialogRef = useRef(null);
   const entries = Object.values(conflicts);
@@ -225,7 +225,7 @@ export function SyncUi() {
 
   return (
     <>
-      <SyncBanner banner={syncBanner(entries, status)} onOpenConflicts={openConflicts} />
+      <SyncBanner banner={syncBanner(entries, status)} onOpenConflicts={openConflicts} onOpenOptions={onOpenOptions} />
       <ConflictDialog dialogRef={dialogRef} entries={entries} folders={folders} />
     </>
   );
