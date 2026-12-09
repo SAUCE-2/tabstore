@@ -1,6 +1,6 @@
 {
   "name": "tabstore",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Save your open tabs into collections with one click and restore them later. Optional sync through your own S3-compatible bucket.",
   "license": "GPL-3.0-or-later",
@@ -15,8 +15,6 @@
     "test": "node --test test/*.test.js",
     "test:browser": "npm run build:ext && node --test test/browser/*.test.js",
     "check": "npm run lint && npm test && npm run test:browser",
-    "check:ci": "node scripts/check-ci.js",
-    "coverage": "mkdir -p coverage && node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --test-reporter=spec --test-reporter-destination=stdout test/*.test.js",
     "build": "npm run build:ext && web-ext build --source-dir dist/extension --artifacts-dir dist --overwrite-dest",
     "icons": "node scripts/icons.js",
     "start:firefox": "npm run build:ext && web-ext run --source-dir dist/extension --target firefox-desktop",

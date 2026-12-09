@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.1.0](https://github.com/SAUCE-2/tabstore/compare/v1.0.0...v1.1.0) (2026-12-08)
+
+
+### Features
+
+* move UI to React and Cloudflare Kumo, with per-collection header actions ([#74](https://github.com/SAUCE-2/tabstore/issues/74)) ([f7684d6](https://github.com/SAUCE-2/tabstore/commit/f7684d64987ccd17b33c20c492b5edcd1762b721))
+* open item actions from a ⋯ button or right-click on each sidebar item ([#67](https://github.com/SAUCE-2/tabstore/issues/67)) ([59598d9](https://github.com/SAUCE-2/tabstore/commit/59598d91dd150156d4b3baf38cc84eed590029b6))
+* open the TabStore page on the collection you just saved ([#69](https://github.com/SAUCE-2/tabstore/issues/69)) ([5a0e1c4](https://github.com/SAUCE-2/tabstore/commit/5a0e1c4ae2bc5b1bc2d345e2deaa469d591bc7bf))
+* **tabstore:** show every collection from the sidebar's Collections heading ([#64](https://github.com/SAUCE-2/tabstore/issues/64)) ([da25ba4](https://github.com/SAUCE-2/tabstore/commit/da25ba4c00e44c292b087ed98a9db7970f972000))
+
+
+### Bug Fixes
+
+* drag a nested folder or collection to the top level from the sidebar ([#63](https://github.com/SAUCE-2/tabstore/issues/63)) ([54bac28](https://github.com/SAUCE-2/tabstore/commit/54bac284f613587e896f472fcc2e1ead5de7cd65))
+* leave tabs the browser can't reopen, such as about:addons, open instead of saving them ([#65](https://github.com/SAUCE-2/tabstore/issues/65)) ([9b934fc](https://github.com/SAUCE-2/tabstore/commit/9b934fca6676b044ed2ed4eb2deb4fd56025b7c6))
+* **sync:** keep another browser's deletion when a pass is cut off ([#75](https://github.com/SAUCE-2/tabstore/issues/75)) ([9c777a6](https://github.com/SAUCE-2/tabstore/commit/9c777a63cad3eca42130683d6e7d9efc6c9236e1))
+
 ## [1.0.0](https://github.com/SAUCE-2/tabstore/compare/v0.1.1...v1.0.0) (2026-12-07)
 
 
