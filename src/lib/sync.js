@@ -3,7 +3,7 @@
 // every pass across all extension contexts. What each step decides lives in sync-plan.js and
 // encryption.js; this file reads and writes storage, the bucket, alarms and permissions.
 
-import { TREE_LOCK, api, isFirefox, pruneStoredFavicons } from './store.js';
+import { SETTINGS_LOCK, TREE_LOCK, api, isFirefox, pruneStoredFavicons } from './store.js';
 import { endpointOrigin, originPattern, s3Client } from './s3.js';
 import { MARKER_NAME, MissingMarkerError, createMarker, markerKeyId, openRecord, sealRecord, sealingKey, unlockMarker } from './encryption.js';
 import {
@@ -15,6 +15,7 @@ import {
   localKey,
   plan,
   recordHash,
+  recordKind,
   remoteEtags,
   remoteKey,
   resolution,
@@ -339,6 +340,9 @@ async function settle(pass, key, remote) {
   return null;
 }
 
+// The lock that edits to `key` hold, so sync never overwrites a local edit in progress.
+const recordLock = (key) => (recordKind(key) === 'settings' ? SETTINGS_LOCK : TREE_LOCK);
+
 // fetch: the bucket's copy changed since the last sync.
 async function fetchStep(pass, { key }) {
   const fetched = await pass.client.get(remoteKey(key, pass.folder));
@@ -350,7 +354,7 @@ async function fetchStep(pass, { key }) {
   // A record sealed under another key, or none, is uploaded again on the next round.
   if (keyId !== pass.keyId) pass.raced = true;
   const remote = { record, keyId, etag: fetched.etag, hash: await recordHash(record) };
-  const local = await navigator.locks.request(TREE_LOCK, () => settle(pass, key, remote));
+  const local = await navigator.locks.request(recordLock(key), () => settle(pass, key, remote));
   if (!local) return;
   await upload(pass, key, local.record, fetched.etag);
   await saveState(pass);
@@ -442,8 +446,8 @@ async function applyResolution(key, choice) {
 // Resolves a paused conflict with 'local', 'remote' or 'both' (see resolution), then syncs.
 export function resolveConflict(key, choice, fetchFn) {
   return navigator.locks.request(SYNC_LOCK, async () => {
-    await navigator.locks.request(TREE_LOCK, () => applyResolution(key, choice));
-    if (choice === 'remote') await pruneStoredFavicons();
+    await navigator.locks.request(recordLock(key), () => applyResolution(key, choice));
+    if (choice === 'remote' && recordKind(key) !== 'settings') await pruneStoredFavicons();
     return runSyncPass(fetchFn);
   });
 }

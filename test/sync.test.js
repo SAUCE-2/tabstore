@@ -91,7 +91,7 @@ const lists = () => requests.filter((r) => r === 'GET ').length;
 
 const collection = (id, name = id) => ({ id, name, createdAt: 1, updatedAt: 1, tabs: [{ id: 't1', url: `https://example.com/${id}`, title: name }] });
 const folder = (id, name = id) => ({ id, name, parentId: null, createdAt: 1, updatedAt: 1 });
-const objectName = (key) => `tabstore/${key.startsWith('folder:') ? 'folders' : 'collections'}/${key.split(':')[1]}.json`;
+const objectName = (key) => (key === 'settings' ? 'tabstore/settings.json' : `tabstore/${key.startsWith('folder:') ? 'folders' : 'collections'}/${key.split(':')[1]}.json`);
 const MARKER = 'tabstore/encryption.json';
 // Another browser writing a record (null: a tombstone) to the bucket.
 function putRemote(key, record, body = encodeRecord(record)) {
@@ -550,11 +550,19 @@ test('the background script syncs on startup, on its alarm, and soon after an ed
   t.mock.timers.enable({ apis: ['setTimeout'] });
   await listeners.changed(edited('Synced'), 'local');
   await listeners.changed(edited('Elsewhere'), 'sync');
-  await listeners.changed({ settings: { newValue: {} } }, 'local');
+  await listeners.changed({ favicons: { newValue: {} } }, 'local');
   t.mock.timers.tick(3000);
   t.mock.timers.reset();
   await passesDone();
   assert.equal(lists(), 4);
+
+  // Settings edits trigger a debounced sync too.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await listeners.changed({ settings: { newValue: { keepAfterRestore: true } } }, 'local');
+  t.mock.timers.tick(3000);
+  t.mock.timers.reset();
+  await passesDone();
+  assert.equal(lists(), 5);
 
   await sync.saveSyncConfig({ enabled: false });
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -562,7 +570,7 @@ test('the background script syncs on startup, on its alarm, and soon after an ed
   t.mock.timers.tick(3000);
   t.mock.timers.reset();
   await passesDone();
-  assert.equal(lists(), 4);
+  assert.equal(lists(), 5);
 });
 
 test('revoking the data collection permission turns sync off', async () => {
@@ -619,4 +627,31 @@ test('cached favicons of tabs no longer saved are dropped once a pass or a resol
   await local.set({ 'list:b': { ...here, tabs: [{ ...here.tabs[0], url: 'https://example.com/b-here' }] }, favicons: cache('b-here') });
   assert.equal((await sync.resolveConflict('list:b', 'remote')).ok, true);
   assert.equal(local.items().favicons, undefined, 'the other browser’s copy has another tab');
+});
+
+test('settings sync two-way, encrypt with the passphrase, and resolve conflicts without Keep both', async () => {
+  await local.set({ settings: { keepAfterRestore: true, excludedSites: ['example.com'] } });
+  assert.equal((await sync.syncNow()).ok, true);
+  assert.deepEqual(remoteRecord('settings').data, { keepAfterRestore: true, excludedSites: ['example.com'] });
+
+  // Turning encryption on seals settings.json in the bucket.
+  assert.equal(await sync.enterPassphrase('correct horse'), true);
+  assert.equal((await sync.syncNow()).ok, true);
+  assert.equal(remoteRecord('settings').v, 2);
+  assert.doesNotMatch(remoteBody('settings'), /example\.com/);
+
+  // Another browser edits settings while this browser also edits them -> conflict.
+  const key = await unlockMarker(s3.objects.get(MARKER).body, 'correct horse');
+  const remoteSettings = { keepAfterRestore: false, excludedSites: ['other.test'] };
+  putRemote('settings', null, await sealRecord(key, 'settings', encodeRecord(remoteSettings)));
+  await local.set({ settings: { keepAfterRestore: true, excludedSites: ['here.test'] } });
+  assert.equal((await sync.syncNow()).ok, true);
+  assert.ok(conflicts().settings);
+  assert.deepEqual(conflicts().settings.local, { keepAfterRestore: true, excludedSites: ['here.test'] });
+  assert.deepEqual(conflicts().settings.remote, remoteSettings);
+
+  // Resolving with 'remote' applies the other browser's settings.
+  assert.equal((await sync.resolveConflict('settings', 'remote')).ok, true);
+  assert.equal(conflicts().settings, undefined);
+  assert.deepEqual(local.items().settings, remoteSettings);
 });

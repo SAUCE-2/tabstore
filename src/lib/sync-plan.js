@@ -1,6 +1,6 @@
 // What a sync does, decided without touching the network or storage, so node:test covers it.
 //
-// Every synced record (each collection and each folder) is one object in the bucket, and each browser remembers,
+// Every synced record (each collection, each folder and the settings) is one object in the bucket, and each browser remembers,
 // per record, the ETag and content hash it last synced. Comparing the two with what is there now
 // tells whether this browser, the bucket, or both changed the record since. Writes are conditional
 // on the ETag, so a browser that lost a race finds out (412) instead of overwriting.
@@ -12,15 +12,18 @@
 import { sha256 } from './s3.js';
 
 // Which storage.local keys are synced, and where in the bucket (under the chosen folder).
+// A kind with `prefix` maps `<prefix><id>` to `<remote><id>.json`; a singleton kind with `key`
+// maps that single key to `<remote>.json`.
 const KINDS = [
   { kind: 'collection', prefix: 'list:', remote: 'collections/' },
   { kind: 'folder', prefix: 'folder:', remote: 'folders/' },
+  { kind: 'settings', key: 'settings', remote: 'settings' },
 ];
 
 // The hash stored for a record that is deleted, here or in the bucket.
 export const DELETED = 'deleted';
 
-const kindOf = (key) => KINDS.find((k) => key.startsWith(k.prefix));
+const kindOf = (key) => KINDS.find((k) => (k.prefix ? key.startsWith(k.prefix) : key === k.key));
 
 export const recordKind = (key) => kindOf(key)?.kind;
 
@@ -31,6 +34,7 @@ export const isSynced = (key) => Boolean(kindOf(key));
 export function copyRecord(key, record, copyId, now = Date.now()) {
   const kind = kindOf(key);
   if (!kind) throw new Error(`Unknown synced key: ${key}`);
+  if (!kind.prefix) throw new Error(`Cannot copy synced key: ${key}`);
   return {
     key: kind.prefix + copyId,
     record: {
@@ -44,7 +48,8 @@ export function copyRecord(key, record, copyId, now = Date.now()) {
 
 export function remoteKey(key, folder = '') {
   const kind = kindOf(key);
-  return `${folderPrefix(folder)}${kind.remote}${key.slice(kind.prefix.length)}.json`;
+  const name = kind.prefix ? `${kind.remote}${key.slice(kind.prefix.length)}` : kind.remote;
+  return `${folderPrefix(folder)}${name}.json`;
 }
 
 // The storage key for an object in the bucket, or null for anything that isn't a record.
@@ -52,9 +57,14 @@ export function localKey(name, folder = '') {
   const prefix = folderPrefix(folder);
   if (!name.startsWith(prefix) || !name.endsWith('.json')) return null;
   const rest = name.slice(prefix.length, -'.json'.length);
-  const kind = KINDS.find((k) => rest.startsWith(k.remote));
-  const id = kind && rest.slice(kind.remote.length);
-  return id && !id.includes('/') ? kind.prefix + id : null;
+  for (const kind of KINDS) {
+    if (kind.key && rest === kind.remote) return kind.key;
+    if (kind.prefix && rest.startsWith(kind.remote)) {
+      const id = rest.slice(kind.remote.length);
+      return id && !id.includes('/') ? kind.prefix + id : null;
+    }
+  }
+  return null;
 }
 
 // Map of storage key -> ETag, for each record in a bucket listing ([{ key, etag }]).

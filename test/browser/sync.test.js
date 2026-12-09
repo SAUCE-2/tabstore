@@ -592,3 +592,50 @@ test('the banner offers Retry after a failed sync, and a conflict being resolved
   assert.equal((await runSync(pageB)).ok, true);
   assert.equal((await getCollections(pageB))[0].name, 'From A');
 });
+
+test('settings sync between browsers and conflicts show only differing options without Keep both', async (t) => {
+  const { s3, pageA, pageB } = await setupPair(t);
+  await configureSync(pageA, s3.config);
+  await configureSync(pageB, s3.config);
+
+  const setSettings = (page, patch) =>
+    inExtension(page, ({ store }, next) => store.updateSettings(() => next), patch);
+  const readSettings = (page) => inExtension(page, ({ store }) => store.getSettings());
+
+  await setSettings(pageA, { keepAfterRestore: true, urlDisplay: 'domain', excludedSites: ['mail.example'] });
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await runSync(pageB)).ok, true);
+
+  const syncedB = await readSettings(pageB);
+  assert.equal(syncedB.keepAfterRestore, true);
+  assert.equal(syncedB.urlDisplay, 'domain');
+  assert.deepEqual(syncedB.excludedSites, ['mail.example']);
+
+  // Both browsers edit settings differently before syncing -> conflict on B.
+  await setSettings(pageA, { copyFormat: 'markdown', excludedSites: ['a.example'] });
+  await setSettings(pageB, { copyFormat: 'rich', excludedSites: ['b.example'] });
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await runSync(pageB)).ok, true);
+
+  await pageB.waitForSelector('#sync-banner:not([hidden])');
+  assert.match(await pageB.$eval('#sync-banner', (el) => el.textContent), /Settings paused with a sync conflict\./);
+
+  await pageB.click('#open-conflicts');
+  await pageB.waitForSelector('#conflict-dialog[open]');
+
+  const choices = await pageB.$$eval('#conflict-dialog [data-choice]', (els) => els.map((el) => el.dataset.choice));
+  assert.deepEqual(choices, ['local', 'remote']);
+  const dialogText = await pageB.$eval('#conflict-dialog', (el) => el.textContent);
+  assert.match(dialogText, /Rich links/);
+  assert.match(dialogText, /Markdown/);
+  assert.match(dialogText, /b\.example/);
+  assert.match(dialogText, /a\.example/);
+  assert.doesNotMatch(dialogText, /Show URLs/);
+
+  await pageB.click('#conflict-dialog [data-choice="remote"]');
+  await until(async () => pageB.$eval('#sync-banner', (el) => el.hidden), 'settings conflict resolved');
+
+  const resolvedB = await readSettings(pageB);
+  assert.equal(resolvedB.copyFormat, 'markdown');
+  assert.deepEqual(resolvedB.excludedSites, ['a.example']);
+});

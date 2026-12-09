@@ -134,19 +134,25 @@ export async function sealRecord(key, name, body) {
   return JSON.stringify({ v: 2, keyId: key.id, ...(await seal(fromBase64(key.raw), name, body)) });
 }
 
+const RECORD_LABELS = {
+  collection: { subject: 'A collection', is: 'is', was: 'was' },
+  folder: { subject: 'A folder', is: 'is', was: 'was' },
+  settings: { subject: 'The settings', is: 'are', was: 'were' },
+};
+
 // { record, keyId } for a bucket body: the record (null for a tombstone) and the id of the key it
 // was sealed with, or null for a record that was uploaded unencrypted.
 export async function openRecord(key, name, body) {
   const parsed = JSON.parse(body);
   if (parsed?.v !== 2) return { record: decodeRecord(body), keyId: null };
-  const what = recordKind(name) === 'folder' ? 'A folder' : 'A collection';
-  if (!key) throw new Error(`${what} in the bucket is encrypted. Enter the passphrase in Options.`);
-  if (parsed.keyId !== key.id) throw new Error(`${what} in the bucket was encrypted with another passphrase.`);
+  const label = RECORD_LABELS[recordKind(name)] ?? RECORD_LABELS.collection;
+  if (!key) throw new Error(`${label.subject} in the bucket ${label.is} encrypted. Enter the passphrase in Options.`);
+  if (parsed.keyId !== key.id) throw new Error(`${label.subject} in the bucket ${label.was} encrypted with another passphrase.`);
   let plain;
   try {
     plain = await open(fromBase64(key.raw), name, parsed);
   } catch {
-    throw new Error(`${what} in the bucket is damaged or was changed by something other than TabStore.`);
+    throw new Error(`${label.subject} in the bucket ${label.is} damaged or ${label.was} changed by something other than TabStore.`);
   }
   return { record: decodeRecord(plain), keyId: key.id };
 }

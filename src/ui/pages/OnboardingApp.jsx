@@ -6,7 +6,7 @@ import { Text } from '@cloudflare/kumo/components/text';
 import { ArrowRight, ArrowsClockwise, Warning } from '@phosphor-icons/react';
 import { failure, info } from '../../lib/format.js';
 import { S3_PROVIDERS, STEPS, detectProvider, nextStep, prevStep, summariseSetup, switchRegion } from '../../lib/onboarding.js';
-import { api, getSettings, updateSettings } from '../../lib/store.js';
+import { api, getSettings, onStorageChanged, updateSettings } from '../../lib/store.js';
 import { firstSyncMessage, passphraseMismatch, readSyncForm } from '../../lib/sync-form.js';
 import { enterPassphrase, getSyncConfig, isConfigured, saveSyncConfig, syncNow } from '../../lib/sync.js';
 import { CheckboxField, StatusText, TextField } from '../components/Controls.jsx';
@@ -47,11 +47,20 @@ export function OnboardingApp() {
   const [sync, setSync] = useState(null);
 
   useEffect(() => {
+    let active = true;
     Promise.all([getSettings(), getSyncConfig()]).then(([settings, config]) => {
+      if (!active) return;
       setKeepAfterRestore(settings.keepAfterRestore);
       setSync(syncedTo(config, false));
       setSavedConfig(config);
     });
+    const unsubscribe = onStorageChanged((changes) => {
+      if (changes.settings) getSettings().then((s) => active && setKeepAfterRestore(s.keepAfterRestore));
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -238,7 +247,7 @@ function SyncStep({ config, sync, onSynced, onBack, onNext }) {
         variant="alert"
         size="sm"
         icon={<Warning size={16} aria-hidden="true" />}
-        description="Without a passphrase, collections and folders are uploaded unencrypted."
+        description="Without a passphrase, collections, folders and settings are uploaded unencrypted."
       />
 
       <div id="onb-providers" className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="S3-compatible provider">
