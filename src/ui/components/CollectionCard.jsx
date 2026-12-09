@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@cloudflare/kumo/components/badge';
 import { Button } from '@cloudflare/kumo/components/button';
-import { ArrowSquareOut, CopySimple, LockSimple } from '@phosphor-icons/react';
+import { ArrowSquareOut, LockSimple, StackMinus } from '@phosphor-icons/react';
 import { plural, savedAt } from '../../lib/tabstore-page.js';
 import { TabRow } from './TabRow.jsx';
 
@@ -92,7 +92,7 @@ export function CollectionCard({
             shape="square"
             title="Remove duplicates"
             aria-label="Remove duplicates"
-            icon={<CopySimple size={15} aria-hidden="true" />}
+            icon={<StackMinus size={15} aria-hidden="true" />}
             disabled={Boolean(collection.locked)}
             onClick={() => {
               if (!collection.locked) onDedupe(collection.id);
