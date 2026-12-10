@@ -6,6 +6,7 @@ import {
   detectProvider,
   nextStep,
   prevStep,
+  shouldSubmitSync,
   stepIndex,
   summariseSetup,
   switchRegion,
@@ -85,4 +86,70 @@ test('summariseSetup adds up every import', () => {
     summariseSetup({ keepAfterRestore: false, imports: [{ tabs: 0, collections: 0, folders: 2 }], sync: null })[1],
     'Imported 2 folders.',
   );
+});
+
+const blankSync = {
+  endpoint: '',
+  region: 'auto',
+  bucket: '',
+  folder: 'tabstore/',
+  accessKeyId: '',
+  secretAccessKey: '',
+};
+
+test('shouldSubmitSync skips an empty form, even after switching provider presets', () => {
+  const [r2, aws] = ['r2', 'aws'].map(provider);
+  assert.equal(shouldSubmitSync({ saved: blankSync, form: blankSync, provider: r2, passphrase: '', confirm: '' }), false);
+  assert.equal(
+    shouldSubmitSync({
+      saved: blankSync,
+      form: { ...blankSync, region: 'us-east-1', folder: 'other/' },
+      provider: aws,
+      passphrase: '',
+      confirm: '',
+    }),
+    false,
+  );
+  assert.equal(
+    shouldSubmitSync({
+      saved: blankSync,
+      form: { ...blankSync, endpoint: '   ', bucket: '  ' },
+      provider: r2,
+      passphrase: '',
+      confirm: '',
+    }),
+    false,
+  );
+});
+
+test('shouldSubmitSync submits when any credential or passphrase is entered', () => {
+  const r2 = provider('r2');
+  for (const field of ['endpoint', 'bucket', 'accessKeyId', 'secretAccessKey']) {
+    assert.equal(
+      shouldSubmitSync({ saved: blankSync, form: { ...blankSync, [field]: 'value' }, provider: r2, passphrase: '', confirm: '' }),
+      true,
+      `entering ${field} should submit`,
+    );
+  }
+  assert.equal(shouldSubmitSync({ saved: blankSync, form: blankSync, provider: r2, passphrase: 'secret', confirm: '' }), true);
+  assert.equal(shouldSubmitSync({ saved: blankSync, form: blankSync, provider: r2, passphrase: '', confirm: 'secret' }), true);
+});
+
+test('shouldSubmitSync skips unchanged saved settings and submits when edited', () => {
+  const r2 = provider('r2');
+  const saved = {
+    endpoint: 'https://abc.r2.cloudflarestorage.com',
+    region: 'auto',
+    bucket: 'my-tabs',
+    folder: 'tabstore/',
+    accessKeyId: 'ak',
+    secretAccessKey: 'sk',
+  };
+  assert.equal(shouldSubmitSync({ saved, form: { ...saved }, provider: r2, passphrase: '', confirm: '' }), false);
+  assert.equal(
+    shouldSubmitSync({ saved, form: { ...saved, folder: 'work/' }, provider: r2, passphrase: '', confirm: '' }),
+    true,
+  );
+  assert.equal(shouldSubmitSync({ saved, form: { ...saved }, provider: r2, passphrase: 'pw', confirm: 'pw' }), true);
+  assert.equal(shouldSubmitSync({ saved, form: blankSync, provider: r2, passphrase: '', confirm: '' }), false);
 });
