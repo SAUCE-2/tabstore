@@ -1402,4 +1402,22 @@ describe('TabStore', { concurrency: POOL_SIZE }, () => {
     await control.click('.collection .collection-restore');
     await until(async () => (await total()) === '0 tabs');
   });
+
+  test('triggering save multiple times at once only saves one collection', async (t) => {
+    const { control, site } = await setup(t);
+    const urls = Array.from({ length: 12 }, (_, i) => site.url(`page-${i}`));
+    const win = await newWindow(control, urls);
+    const results = await inExtension(
+      control,
+      ({ actions }, windowId) => Promise.all([actions.saveWindow(windowId), actions.saveWindow(windowId), actions.saveWindow(windowId)]),
+      win,
+    );
+    assert.equal(results.filter(Boolean).length, 1);
+    const state = await windowState(control, win);
+    assert.equal(state.collections.length, 1);
+    assert.equal(state.collections[0].tabs.length, 12);
+    assert.equal(state.tabs.length, 1);
+    assert.ok(state.tabs[0].page);
+    assert.ok(state.tabs[0].url.includes(`#${state.collections[0].id}`));
+  });
 });

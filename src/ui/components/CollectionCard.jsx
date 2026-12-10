@@ -113,14 +113,15 @@ export function CollectionCard({
         {tabs.map((tab) => (
           <TabRow
             key={tab.id}
+            collection={collection}
             tab={tab}
             locked={Boolean(collection.locked)}
             picked={pickedSet.has(tab.id)}
             urlDisplay={urlDisplay}
             faviconUrl={getFaviconUrl(tab.url)}
-            onRowClick={(t, event) => onRowClick(collection, t, event)}
-            onMoveClick={(t, event) => onMoveClick(collection, t, event)}
-            onRemoveClick={(t, event) => onRemoveClick(collection, t, event)}
+            onRowClick={onRowClick}
+            onMoveClick={onMoveClick}
+            onRemoveClick={onRemoveClick}
           />
         ))}
       </ul>
