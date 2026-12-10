@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useImperativeHandle, useRef, useState } from 'react';
 import { Button, buttonVariants } from '@cloudflare/kumo/components/button';
 import { InputArea } from '@cloudflare/kumo/components/input';
 import { FileText, UploadSimple } from '@phosphor-icons/react';
@@ -8,7 +8,8 @@ import { updateTree } from '../../lib/store.js';
 import { StatusText } from './Controls.jsx';
 
 // Imports pasted text or a file into the collections. `onImported` gets the counts of each import.
-export function ImportForm({ idPrefix = '', onImported = () => {} }) {
+// When `showImportButton` is false, callers trigger `ref.current.submitPending()` (e.g. on Next).
+export function ImportForm({ ref, idPrefix = '', showImportButton = true, onImported = () => {} }) {
   const textRef = useRef(null);
   const [message, setMessage] = useState(info(''));
 
@@ -25,8 +26,17 @@ export function ImportForm({ idPrefix = '', onImported = () => {} }) {
   };
 
   const importText = async () => {
-    if (await importFrom(textRef.current.value)) textRef.current.value = '';
+    const ok = await importFrom(textRef.current.value);
+    if (ok) textRef.current.value = '';
+    return ok;
   };
+
+  useImperativeHandle(ref, () => ({
+    async submitPending() {
+      if (!textRef.current?.value.trim()) return true;
+      return importText();
+    },
+  }));
 
   const importFile = async (event) => {
     const [file] = event.target.files;
@@ -44,16 +54,18 @@ export function ImportForm({ idPrefix = '', onImported = () => {} }) {
         className="w-full font-mono text-xs"
       />
       <div className="flex flex-wrap items-center gap-3">
-        <Button
-          id={`${idPrefix}import`}
-          variant="secondary"
-          type="button"
-          className="text-sm"
-          onClick={importText}
-          icon={<UploadSimple size={16} aria-hidden="true" />}
-        >
-          Import
-        </Button>
+        {showImportButton && (
+          <Button
+            id={`${idPrefix}import`}
+            variant="secondary"
+            type="button"
+            className="text-sm"
+            onClick={importText}
+            icon={<UploadSimple size={16} aria-hidden="true" />}
+          >
+            Import
+          </Button>
+        )}
         <label
           className={`${buttonVariants({ variant: 'secondary' })} relative cursor-pointer focus-within:ring-2 focus-within:ring-kumo-focus`}
         >

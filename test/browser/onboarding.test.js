@@ -34,19 +34,25 @@ test('walking through onboarding saves preferences, imports tabs, switches S3 pr
 
   assert.equal(await page.$eval('[data-step="preferences"]', (el) => el.hidden), false);
 
-  // Toggle keep-after-restore and import two tabs.
+  // Toggle keep-after-restore. Onboarding has no separate Import button: Next submits pasted text.
   await page.click('#onb-keep-after-restore');
   await until(async () => (await inExtension(page, ({ store }) => store.getSettings())).keepAfterRestore === true);
+  assert.equal(await page.$('#onb-import'), null);
 
+  // Invalid import text blocks Next and shows the error on Step 1.
+  await page.$eval('#onb-import-text', (el) => {
+    el.value = 'not a url';
+  });
+  await page.click('[data-step="preferences"] [data-nav="next"]');
+  await until(() => page.$eval('#onb-import-result', (el) => /No valid links/.test(el.textContent)));
+  assert.equal(await page.$eval('[data-step="preferences"]', (el) => el.hidden), false);
+
+  // Valid import text is imported by Next and advances straight to Step 2 (S3 sync).
   await page.$eval('#onb-import-text', (el) => {
     el.value = 'https://example.com/a | Alpha\nhttps://example.com/b | Beta';
   });
-  await page.click('#onb-import');
-  await until(() => page.$eval('#onb-import-result', (el) => el.textContent.includes('Imported 2 tabs in 1 collection.')));
-
-  // Step 1 -> Step 2 (S3 sync)
   await page.click('[data-step="preferences"] [data-nav="next"]');
-  assert.equal(await page.$eval('[data-step="sync"]', (el) => el.hidden), false);
+  await until(() => page.$eval('[data-step="sync"]', (el) => !el.hidden));
 
   // Switching S3 provider presets updates region and the endpoint placeholder.
   await page.click('#onb-providers button[data-provider="aws"]');
@@ -57,32 +63,38 @@ test('walking through onboarding saves preferences, imports tabs, switches S3 pr
   await page.click('#onb-sync-test');
   assert.match(await page.$eval('#onb-sync-status', (el) => el.textContent), /Enter an endpoint/);
 
-  // Skip for now sits at the top of the sync card, while Save and enable sync is the bottom-right footer CTA.
+  // No separate Save button: Next sits in the footer to the right of Back and submits when details are entered.
+  assert.equal(await page.$('#onb-sync-save'), null);
   const syncLayout = await page.evaluate(() => {
     const rect = (selector) => {
       const { left, right, top, bottom } = document.querySelector(selector).getBoundingClientRect();
       return { left, right, top, bottom };
     };
     return {
-      skip: rect('#onb-sync-next'),
-      form: rect('#onb-sync-form'),
       back: rect('[data-step="sync"] [data-nav="prev"]'),
-      save: rect('#onb-sync-save'),
-      skipText: document.querySelector('#onb-sync-next').textContent.trim(),
+      next: rect('#onb-sync-next'),
+      nextText: document.querySelector('#onb-sync-next').textContent.trim(),
     };
   });
-  assert.equal(syncLayout.skipText, 'Skip for now');
-  assert.ok(syncLayout.skip.bottom <= syncLayout.form.top, 'Skip for now should be above the sync form');
-  assert.ok(syncLayout.save.left > syncLayout.back.right, 'Save and enable sync should be to the right of Back');
-  assert.ok(Math.abs(syncLayout.save.top - syncLayout.back.top) < 8, 'Save and enable sync should share the footer row');
+  assert.equal(syncLayout.nextText, 'Next');
+  assert.ok(syncLayout.next.left > syncLayout.back.right, 'Next should be to the right of Back');
+  assert.ok(Math.abs(syncLayout.next.top - syncLayout.back.top) < 8, 'Next should share the footer row with Back');
 
-  // Save button in the footer submits the sync form.
+  // Entering mismatched passphrases and clicking Next validates and stays on Step 2.
   await page.type('#onb-sync-passphrase', 'one');
   await page.type('#onb-sync-confirm', 'two');
-  await page.click('#onb-sync-save');
+  await page.click('#onb-sync-next');
   assert.match(await page.$eval('#onb-sync-status', (el) => el.textContent), /passphrases don’t match/i);
+  assert.equal(await page.$eval('[data-step="sync"]', (el) => el.hidden), false);
 
-  // Step 2 -> Step 3 (Ready)
+  // Clearing the entered sync details lets Next advance straight to Step 3 (Ready) with sync off.
+  for (const selector of ['#onb-sync-passphrase', '#onb-sync-confirm']) {
+    await page.$eval(selector, (el) => {
+      el.focus();
+      el.select();
+    });
+    await page.keyboard.press('Backspace');
+  }
   await page.click('#onb-sync-next');
   assert.equal(await page.$eval('[data-step="done"]', (el) => el.hidden), false);
 

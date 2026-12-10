@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { LayerCard } from '@cloudflare/kumo/components/layer-card';
 import { Text } from '@cloudflare/kumo/components/text';
-import { ArrowRight, ArrowsClockwise, Warning } from '@phosphor-icons/react';
+import { ArrowRight, Warning } from '@phosphor-icons/react';
 import { failure, info } from '../../lib/format.js';
-import { S3_PROVIDERS, STEPS, detectProvider, nextStep, prevStep, summariseSetup, switchRegion } from '../../lib/onboarding.js';
+import { S3_PROVIDERS, STEPS, detectProvider, nextStep, prevStep, shouldSubmitSync, summariseSetup, switchRegion } from '../../lib/onboarding.js';
 import { api, getSettings, onStorageChanged, updateSettings } from '../../lib/store.js';
 import { firstSyncMessage, passphraseMismatch, readSyncForm } from '../../lib/sync-form.js';
 import { enterPassphrase, getSyncConfig, isConfigured, saveSyncConfig, syncNow } from '../../lib/sync.js';
@@ -45,6 +45,8 @@ export function OnboardingApp() {
   const [keepAfterRestore, setKeepAfterRestore] = useState(false);
   const [imports, setImports] = useState([]);
   const [sync, setSync] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const importRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -75,6 +77,15 @@ export function OnboardingApp() {
     updateSettings(() => ({ keepAfterRestore: checked }));
   };
 
+  const advanceFromPreferences = async () => {
+    setImporting(true);
+    try {
+      if (await importRef.current?.submitPending()) setStep(nextStep(step));
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <div className="max-w-[44rem] mx-auto px-4 pt-8 pb-16">
       <header className="mb-6 flex flex-col gap-5">
@@ -99,13 +110,18 @@ export function OnboardingApp() {
             <Text variant="heading" as="h3">
               Import
             </Text>
-            <ImportForm idPrefix="onb-" onImported={(counts) => setImports((list) => [...list, counts])} />
+            <ImportForm
+              ref={importRef}
+              idPrefix="onb-"
+              showImportButton={false}
+              onImported={(counts) => setImports((list) => [...list, counts])}
+            />
           </div>
           <div className={footerClass}>
             <Button id="onb-skip" type="button" variant="ghost" onClick={() => finishTo('tabstore.html')}>
               Skip setup
             </Button>
-            <Button type="button" variant="primary" data-nav="next" onClick={() => setStep(nextStep(step))}>
+            <Button type="button" variant="primary" data-nav="next" disabled={importing} onClick={advanceFromPreferences}>
               Next
               <ArrowRight size={16} aria-hidden="true" />
             </Button>
@@ -115,7 +131,6 @@ export function OnboardingApp() {
         <Step name="sync" current={step}>
           <SyncStep
             config={savedConfig}
-            sync={sync}
             onSynced={setSync}
             onBack={() => setStep(prevStep(step))}
             onNext={() => setStep(nextStep(step))}
@@ -189,9 +204,10 @@ function Step({ name, current, children }) {
   );
 }
 
-// `sync` is what the summary says about sync (syncedTo); `onSynced` gets it again after saving.
-function SyncStep({ config, sync, onSynced, onBack, onNext }) {
+// `onSynced` receives a state updater for the summary line after saving sync settings.
+function SyncStep({ config, onSynced, onBack, onNext }) {
   const [provider, setProvider] = useState(() => detectProvider(config.endpoint));
+  const [baseline, setBaseline] = useState(config);
   const [form, setForm] = useState(config);
   const [passphrase, setPassphrase] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -210,8 +226,12 @@ function SyncStep({ config, sync, onSynced, onBack, onNext }) {
     setBusy(false);
   };
 
-  const save = async (event) => {
+  const submit = async (event) => {
     event.preventDefault();
+    if (!shouldSubmitSync({ saved: baseline, form, provider, passphrase, confirm })) {
+      onNext();
+      return;
+    }
     const typed = readSyncForm(form, provider);
     const mismatch = passphraseMismatch(passphrase, confirm);
     if (mismatch) {
@@ -223,11 +243,16 @@ function SyncStep({ config, sync, onSynced, onBack, onNext }) {
     try {
       const saved = await enableSync(typed, passphrase, setMessage);
       if (!saved) return;
+      const encrypted = Boolean(passphrase);
       setPassphrase('');
       setConfirm('');
-      onSynced(syncedTo(saved, Boolean(passphrase)));
+      onSynced((prev) => syncedTo(saved, encrypted || Boolean(prev?.encrypted)));
       setMessage(info('Saved. Syncing…'));
-      setMessage(firstSyncMessage(await syncNow()));
+      const result = await syncNow();
+      setMessage(firstSyncMessage(result));
+      if (result.error) return;
+      setBaseline(saved);
+      onNext();
     } finally {
       setBusy(false);
     }
@@ -235,14 +260,6 @@ function SyncStep({ config, sync, onSynced, onBack, onNext }) {
 
   return (
     <>
-      {!sync && (
-        <div className="flex justify-end -mb-2">
-          <Button id="onb-sync-next" type="button" variant="ghost" data-nav="next" onClick={onNext}>
-            Skip for now
-          </Button>
-        </div>
-      )}
-
       <Banner
         variant="alert"
         size="sm"
@@ -266,7 +283,7 @@ function SyncStep({ config, sync, onSynced, onBack, onNext }) {
         ))}
       </div>
 
-      <form id="onb-sync-form" onSubmit={save} className="flex flex-col gap-4">
+      <form id="onb-sync-form" onSubmit={submit} className="flex flex-col gap-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <SyncFields idPrefix="onb-sync-" form={form} provider={provider} onChange={change} />
           <TextField
@@ -295,27 +312,13 @@ function SyncStep({ config, sync, onSynced, onBack, onNext }) {
       </form>
 
       <div className={footerClass}>
-        <Button type="button" variant="secondary" data-nav="prev" onClick={onBack}>
+        <Button type="button" variant="secondary" data-nav="prev" disabled={busy} onClick={onBack}>
           Back
         </Button>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            id="onb-sync-save"
-            type="submit"
-            form="onb-sync-form"
-            variant={sync ? 'secondary' : 'primary'}
-            disabled={busy}
-            icon={<ArrowsClockwise size={16} aria-hidden="true" />}
-          >
-            Save and enable sync
-          </Button>
-          {sync && (
-            <Button id="onb-sync-next" type="button" variant="primary" data-nav="next" onClick={onNext}>
-              Continue
-              <ArrowRight size={16} aria-hidden="true" />
-            </Button>
-          )}
-        </div>
+        <Button id="onb-sync-next" type="submit" form="onb-sync-form" variant="primary" data-nav="next" disabled={busy}>
+          Next
+          <ArrowRight size={16} aria-hidden="true" />
+        </Button>
       </div>
     </>
   );

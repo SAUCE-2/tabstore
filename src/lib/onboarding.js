@@ -3,8 +3,11 @@
 
 import { formatImportSummary } from './collections.js';
 import { endpointOrigin } from './s3.js';
+import { readSyncForm } from './sync-form.js';
 
 export const STEPS = ['preferences', 'sync', 'done'];
+const CREDENTIAL_FIELDS = ['endpoint', 'bucket', 'accessKeyId', 'secretAccessKey'];
+const ALL_SYNC_FIELDS = ['endpoint', 'region', 'bucket', 'folder', 'accessKeyId', 'secretAccessKey'];
 
 // The first preset is the default. `domains` are the hostnames (and their subdomains) of the
 // provider's endpoints.
@@ -85,4 +88,16 @@ export function summariseSetup({ keepAfterRestore, imports, sync }) {
     formatImportSummary({ tabs: total('tabs'), collections: total('collections'), folders: total('folders') }),
     sync ? `Sync: on (${sync.bucket}${sync.encrypted ? ', encrypted' : ''})` : 'Sync: off',
   ].filter(Boolean);
+}
+
+// Whether clicking Next on the sync step should save and enable sync rather than advancing as-is:
+// details were entered (beyond the default region/folder) and differ from the last saved config, or
+// a passphrase was typed.
+export function shouldSubmitSync({ saved, form, provider, passphrase, confirm }) {
+  const hasInput = Boolean(passphrase || confirm) || CREDENTIAL_FIELDS.some((field) => form[field].trim() !== '');
+  if (!hasInput) return false;
+  if (passphrase || confirm) return true;
+  const current = readSyncForm(form, provider);
+  const baseline = readSyncForm(saved, detectProvider(saved.endpoint));
+  return ALL_SYNC_FIELDS.some((field) => current[field] !== baseline[field]);
 }
