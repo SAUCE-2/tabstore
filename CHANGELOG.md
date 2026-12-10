@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.2.0](https://github.com/SAUCE-2/tabstore/compare/v1.1.0...v1.2.0) (2026-12-10)
+
+
+### Features
+
+* **onboarding:** submit entered details on Next and remove separate submit buttons ([#88](https://github.com/SAUCE-2/tabstore/issues/88)) ([56da2aa](https://github.com/SAUCE-2/tabstore/commit/56da2aa57cadcf939b410390288506aba6bdfe1a))
+* open options in-page on the TabStore page ([#87](https://github.com/SAUCE-2/tabstore/issues/87)) ([4481dd2](https://github.com/SAUCE-2/tabstore/commit/4481dd233ee60fb6f3b53b4a9ca4a2fdb96eb04f))
+* **sync:** sync settings across browsers ([#86](https://github.com/SAUCE-2/tabstore/issues/86)) ([8ce7923](https://github.com/SAUCE-2/tabstore/commit/8ce792354b09869ae5d6ee8ffe706d129d6db5fc))
+
+
+### Bug Fixes
+
+* **onboarding:** move sync Skip for now to top and make Save the bottom-right CTA ([#85](https://github.com/SAUCE-2/tabstore/issues/85)) ([136954a](https://github.com/SAUCE-2/tabstore/commit/136954ae54d8a887460221dc58d61918ba1d7b36))
+* prevent duplicate collections on repeated saves and speed up saving many tabs ([#89](https://github.com/SAUCE-2/tabstore/issues/89)) ([3563f22](https://github.com/SAUCE-2/tabstore/commit/3563f22860a00dfa722135404d9b77f1ce846eb4))
+* **ui:** use StackMinus icon for Remove duplicates ([#83](https://github.com/SAUCE-2/tabstore/issues/83)) ([5f867ed](https://github.com/SAUCE-2/tabstore/commit/5f867ed798e8fe769dce86ea7e7449dfb42254a2))
+
 ## [1.1.0](https://github.com/SAUCE-2/tabstore/compare/v1.0.0...v1.1.0) (2026-12-08)
 
 
