@@ -39,13 +39,23 @@ async function removeKeys(keys) {
   if (keys.length) await api.storage.local.remove(keys);
 }
 
-export async function getCollections() {
-  return sortCollections(valuesUnder(await api.storage.local.get(null), PREFIX));
+// Reads only keys starting with one of `prefixes` when storage.local.getKeys is available,
+// skipping the favicon cache and sync metadata.
+async function getByPrefixes(prefixes) {
+  if (api.storage.local.getKeys) {
+    const keys = (await api.storage.local.getKeys()).filter((k) => prefixes.some((p) => k.startsWith(p)));
+    return keys.length ? api.storage.local.get(keys) : {};
+  }
+  return api.storage.local.get(null);
 }
 
-// Collections and folders from one read of storage, so the two always match.
+export async function getCollections() {
+  return sortCollections(valuesUnder(await getByPrefixes([PREFIX]), PREFIX));
+}
+
+// Collections and folders read in one storage.get of the tree keys.
 export async function getTree() {
-  const all = await api.storage.local.get(null);
+  const all = await getByPrefixes([PREFIX, FOLDER_PREFIX]);
   return { collections: sortCollections(valuesUnder(all, PREFIX)), folders: valuesUnder(all, FOLDER_PREFIX) };
 }
 

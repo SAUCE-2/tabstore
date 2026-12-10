@@ -143,6 +143,7 @@ test('saving all windows with nothing to save only opens TabStore', async () => 
   const { windowId } = browser.openWindow([tab('p', { pinned: true })]);
   assert.deepEqual(await actions.saveAllWindows(windowId), []);
   assert.deepEqual(urls(tabsIn(windowId)), [PAGE, site('p')]);
+  assert.deepEqual(await actions.saveAllWindows(), [], 'omitting windowId still opens TabStore without crashing');
 });
 
 test('the popup saves chosen tabs into a new named collection, optionally leaving them open', async () => {
@@ -376,4 +377,50 @@ test('currentWindowId is the focused window', async () => {
   browser.openWindow([tab('a')]);
   const { windowId } = browser.openWindow([tab('b')]);
   assert.equal(await actions.currentWindowId(), windowId);
+});
+
+test('repeated concurrent toolbar clicks, window saves and save-all only create one collection', async () => {
+  const many = Array.from({ length: 100 }, (_, i) => tab(`site-${i}`, { active: i === 0 }));
+  const { windowId, tabIds } = browser.openWindow(many);
+  const clicked = await browser.tabs.get(tabIds[0]);
+
+  const toolbarResults = await Promise.all([
+    actions.runToolbarAction(clicked),
+    actions.runToolbarAction(clicked),
+    actions.runToolbarAction(clicked),
+  ]);
+  assert.equal(toolbarResults.filter(Boolean).length, 1);
+  assert.equal((await store.getCollections()).length, 1);
+  assert.equal((await store.getCollections())[0].tabs.length, 100);
+  assert.equal(tabsIn(windowId).length, 1, 'only one TabStore tab opens');
+
+  const second = browser.openWindow([tab('x'), tab('y')]);
+  const windowResults = await Promise.all([actions.saveWindow(second.windowId), actions.saveWindow(second.windowId)]);
+  assert.equal(windowResults.filter(Boolean).length, 1);
+  assert.equal((await store.getCollections()).length, 2);
+
+  const third = browser.openWindow([tab('z')]);
+  const allResults = await Promise.all([actions.saveAllWindows(third.windowId), actions.saveAllWindows(third.windowId)]);
+  assert.deepEqual(
+    allResults.map((r) => r.length),
+    [1, 0],
+  );
+  assert.equal((await store.getCollections()).length, 3);
+
+  await store.updateSettings(() => ({ toolbarAction: 'smart' }));
+  const smart = browser.openWindow([tab('h1', { highlighted: true }), tab('h2', { highlighted: true, active: true }), tab('stay')]);
+  const smartClicked = await browser.tabs.get(smart.tabIds[1]);
+  await Promise.all([actions.runToolbarAction(smartClicked), actions.runToolbarAction(smartClicked)]);
+  assert.deepEqual(urls(tabsIn(smart.windowId)).slice(1), [site('stay')], 'a second smart click does not fall through to save the rest of the window');
+});
+
+test('concurrent saveChosenTabs calls with the same tabs do not create duplicates', async () => {
+  const { windowId, tabIds } = browser.openWindow([tab('a'), tab('b')]);
+  const [first, second] = await Promise.all([
+    actions.saveChosenTabs(windowId, tabIds),
+    actions.saveChosenTabs(windowId, tabIds),
+  ]);
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, false);
+  assert.equal((await store.getCollections()).length, 1);
 });

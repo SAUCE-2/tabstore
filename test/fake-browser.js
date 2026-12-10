@@ -25,6 +25,9 @@ function storageArea(name, onChanged) {
       const wanted = keys == null ? Object.keys(data) : [keys].flat();
       return structuredClone(Object.fromEntries(wanted.filter((k) => k in data).map((k) => [k, data[k]])));
     },
+    async getKeys() {
+      return Object.keys(data);
+    },
     async set(items) {
       const changes = {};
       for (const [key, value] of Object.entries(structuredClone(items))) {

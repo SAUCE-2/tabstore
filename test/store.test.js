@@ -178,3 +178,31 @@ test('touchesTree is true only for collection and folder keys', () => {
   assert.equal(store.touchesTree({ 'folder:a': {} }), true);
   assert.equal(store.touchesTree({ settings: {}, favicons: {} }), false);
 });
+
+test('getCollections and getTree skip unrelated storage keys when getKeys is available, and fall back without it', async () => {
+  const c = collection('https://a.test/');
+  const f = newFolder('Work');
+  await store.putCollections([c]);
+  await store.putFolders([f]);
+  await browser.storage.local.set({ favicons: { byUrl: { 'https://a.test/': 'i0' }, icons: { i0: ICON_A } } });
+
+  const requested = [];
+  const origGet = browser.storage.local.get;
+  const origGetKeys = browser.storage.local.getKeys;
+  browser.storage.local.get = async (keys) => {
+    requested.push(keys);
+    return origGet(keys);
+  };
+  try {
+    assert.deepEqual(await store.getCollections(), [c]);
+    assert.deepEqual(await store.getTree(), { collections: [c], folders: [f] });
+    assert.deepEqual(requested, [[`list:${c.id}`], [`list:${c.id}`, `folder:${f.id}`]]);
+
+    delete browser.storage.local.getKeys;
+    assert.deepEqual(await store.getTree(), { collections: [c], folders: [f] });
+    assert.equal(requested.at(-1), null);
+  } finally {
+    browser.storage.local.get = origGet;
+    browser.storage.local.getKeys = origGetKeys;
+  }
+});

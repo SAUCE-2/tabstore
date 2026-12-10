@@ -46,9 +46,16 @@ export async function activeTab() {
   return tab;
 }
 
+// One tab-saving action at a time so repeated clicks or shortcuts while tabs are closing
+// never save the same open tabs into duplicate collections.
+const SAVE_LOCK = 'tabstore-save';
+const trySaveLock = (fn, fallback = null) =>
+  navigator.locks.request(SAVE_LOCK, { ifAvailable: true }, (lock) => (lock ? fn() : fallback));
+const queueSaveLock = (fn) => navigator.locks.request(SAVE_LOCK, fn);
+
 // Firefox for Android does not support pinned tabs.
 async function createPage(windowId, url) {
-  const options = { ...windowQuery(windowId), url };
+  const options = { ...windowQuery(windowId), url, active: true };
   try {
     return await api.tabs.create({ ...options, pinned: true, index: 0 });
   } catch {
@@ -59,11 +66,12 @@ async function createPage(windowId, url) {
 // Switch to this window's TabStore tab, or open a new pinned one. Each window gets its own.
 // With `search`, the page (re)loads with that text in its search box. With `collectionId`, the page
 // shows that collection; an open page only changes its URL hash, so it does not reload.
-export async function openPage(windowId, options) {
+export async function openPage(windowId, options, knownTabs) {
   const url = pageAddress(pageUrl(), options);
-  const existing = (await windowTabs(windowId)).find((t) => t.url.startsWith(pageUrl()));
+  const tabs = knownTabs || (await windowTabs(windowId));
+  const existing = tabs.find((t) => t.url.startsWith(pageUrl()));
   const page = existing || (await createPage(windowId, url));
-  await api.tabs.update(page.id, existing && url !== pageUrl() ? { active: true, url } : { active: true });
+  if (existing) await api.tabs.update(page.id, url !== pageUrl() ? { active: true, url } : { active: true });
   if (api.windows && windowId != null) await api.windows.update(windowId, { focused: true });
   return page;
 }
@@ -72,96 +80,106 @@ export async function openPage(windowId, options) {
 // pages, never-saved sites, pages TabStore couldn't reopen and (unless savePinnedTabs is on) pinned
 // tabs are not eligible. With skipDuplicates on, URLs already saved or repeated are not stored
 // again, but those tabs still close because their URLs are stored.
-async function chooseTabs(tabs) {
-  const settings = await getSettings();
-  const eligible = tabsToSave(tabs, api.runtime.getURL(''), settings.excludedSites, {
-    savePinnedTabs: settings.savePinnedTabs,
+async function chooseTabs(tabs, settings) {
+  const resolved = settings || (await getSettings());
+  const eligible = tabsToSave(tabs, api.runtime.getURL(''), resolved.excludedSites, {
+    savePinnedTabs: resolved.savePinnedTabs,
     isFirefox,
   });
-  return { eligible, toSave: settings.skipDuplicates ? skipSavedDuplicates(eligible, await getCollections()) : eligible };
+  return { eligible, toSave: resolved.skipDuplicates ? skipSavedDuplicates(eligible, await getCollections()) : eligible };
 }
 
-// Stores `tabs` as a new collection, or nothing when there are none.
-async function storeNew(tabs, name) {
+// Writes `tabs` as a new collection, or nothing when there are none.
+async function writeNew(tabs, name) {
   if (!tabs.length) return null;
   const collection = newCollection(tabs, { name });
   await putCollections([collection]);
-  await cacheFavicons(tabs);
   return collection;
 }
 
 // Adds `tabs` before the saved tab `beforeId` (null for the end). Resolves to the collection after,
 // or null when it is missing or locked.
-async function appendTabs(collectionId, tabs, beforeId = null) {
+async function writeAppend(collectionId, tabs, beforeId = null) {
   let after = null;
   await updateCollection(collectionId, (c) => {
     if (c.locked) return c;
     after = tabs.length ? addTabs(c, tabs, beforeId) : c;
     return after;
   });
-  if (after) await cacheFavicons(tabs);
   return after;
 }
 
 // TabStore opens on the new collection before the saved tabs close, so the window keeps a tab.
-async function showAndClose(windowId, collection, tabIds) {
-  await openPage(windowId, { collectionId: collection?.id });
+async function showAndClose(windowId, collection, tabIds, knownTabs) {
+  await openPage(windowId, { collectionId: collection?.id }, knownTabs);
   await api.tabs.remove(tabIds);
 }
 
-async function saveAndClose(windowId, tabs) {
-  const { eligible, toSave } = await chooseTabs(tabs);
+async function saveAndClose(windowId, tabs, { settings, allTabs } = {}) {
+  const { eligible, toSave } = await chooseTabs(tabs, settings);
   if (!eligible.length) {
-    await openPage(windowId);
+    await openPage(windowId, undefined, allTabs);
     return null;
   }
-  const collection = await storeNew(toSave);
-  await showAndClose(windowId, collection, eligible.map((t) => t.id));
+  const collection = await writeNew(toSave);
+  await Promise.all([showAndClose(windowId, collection, eligible.map((t) => t.id), allTabs), toSave.length ? cacheFavicons(toSave) : null]);
   return collection;
 }
 
-export async function saveWindow(windowId) {
-  return saveAndClose(windowId, await windowTabs(windowId));
+export function saveWindow(windowId) {
+  return trySaveLock(async () => {
+    const [settings, tabs] = await Promise.all([getSettings(), windowTabs(windowId)]);
+    return saveAndClose(windowId, tabs, { settings, allTabs: tabs });
+  });
 }
 
-export async function runToolbarAction(tab) {
-  const { toolbarAction } = await getSettings();
-  const tabs = await windowTabs(tab.windowId);
-  return saveAndClose(tab.windowId, tabsInScope(toolbarScope(toolbarAction, tabs), tabs, tab));
+export function runToolbarAction(tab) {
+  return trySaveLock(async () => {
+    const [settings, tabs] = await Promise.all([getSettings(), windowTabs(tab.windowId)]);
+    return saveAndClose(tab.windowId, tabsInScope(toolbarScope(settings.toolbarAction, tabs), tabs, tab), { settings, allTabs: tabs });
+  });
 }
 
-// Every normal window's tabs, or this window's on Firefox for Android, which has no windows API.
-async function windowTabLists(windowId) {
-  if (!api.windows) return [await windowTabs(windowId)];
-  const windows = await api.windows.getAll({ populate: true, windowTypes: ['normal'] });
-  return windows.map((w) => w.tabs);
+// Every normal window with its tabs, or this window's on Firefox for Android, which has no windows API.
+async function normalWindows(windowId) {
+  if (!api.windows) return [{ tabs: await windowTabs(windowId) }];
+  return api.windows.getAll({ populate: true, windowTypes: ['normal'] });
 }
 
 // Saves every normal window that has eligible tabs into its own collection. Opens TabStore in
 // `windowId`, showing the first new collection, before closing tabs across windows so the browser
 // does not exit.
-export async function saveAllWindows(windowId) {
-  const [settings, tabLists] = await Promise.all([getSettings(), windowTabLists(windowId)]);
-  const { collections, savedTabs, tabIds } = planWindowCollections(tabLists, api.runtime.getURL(''), {
-    excludedSites: settings.excludedSites,
-    savePinnedTabs: settings.savePinnedTabs,
-    isFirefox,
-    skipDuplicates: settings.skipDuplicates,
-    existing: settings.skipDuplicates ? await getCollections() : [],
-  });
-  if (!tabIds.length) {
-    await openPage(windowId);
-    return [];
-  }
-  await putCollections(collections);
-  await cacheFavicons(savedTabs);
-  await showAndClose(windowId, collections[0], tabIds);
-  return collections;
+export function saveAllWindows(windowId) {
+  return trySaveLock(async () => {
+    const [settings, windows] = await Promise.all([getSettings(), normalWindows(windowId)]);
+    const targetTabs = windows.find((w) => w.id === windowId)?.tabs;
+    const { collections, savedTabs, tabIds } = planWindowCollections(
+      windows.map((w) => w.tabs),
+      api.runtime.getURL(''),
+      {
+        excludedSites: settings.excludedSites,
+        savePinnedTabs: settings.savePinnedTabs,
+        isFirefox,
+        skipDuplicates: settings.skipDuplicates,
+        existing: settings.skipDuplicates ? await getCollections() : [],
+      },
+    );
+    if (!tabIds.length) {
+      await openPage(windowId, undefined, targetTabs);
+      return [];
+    }
+    await putCollections(collections);
+    await Promise.all([showAndClose(windowId, collections[0], tabIds, targetTabs), savedTabs.length ? cacheFavicons(savedTabs) : null]);
+    return collections;
+  }, []);
 }
 
 // Saves part of a window, relative to `tab`: see tabsInScope for the scopes.
-export async function saveTabs(scope, tab) {
-  return saveAndClose(tab.windowId, tabsInScope(scope, await windowTabs(tab.windowId), tab));
+export function saveTabs(scope, tab) {
+  return trySaveLock(async () => {
+    const [settings, tabs] = await Promise.all([getSettings(), windowTabs(tab.windowId)]);
+    return saveAndClose(tab.windowId, tabsInScope(scope, tabs, tab), { settings, allTabs: tabs });
+  });
 }
 
 const COMMAND_ACTIONS = {
@@ -183,15 +201,19 @@ export async function runCommand(command, tab) {
 // Saves the chosen open tabs in `windowId` into a new collection (optionally named) or appends
 // them to an existing unlocked collection. When `closeTabs` is true, opens TabStore on that
 // collection and closes the chosen tabs. See chooseTabs for which tabs are saved and closed.
-export async function saveChosenTabs(windowId, tabIds, { collectionId = null, name = '', closeTabs = true } = {}) {
-  const picked = new Set(tabIds);
-  const chosen = tabsInScope('window', await windowTabs(windowId)).filter((t) => picked.has(t.id));
-  const { eligible, toSave } = await chooseTabs(chosen);
-  if (!eligible.length) return { ok: false, collection: null };
-  const collection = collectionId == null ? await storeNew(toSave, name) : await appendTabs(collectionId, toSave);
-  const ok = collectionId == null || collection !== null;
-  if (ok && closeTabs) await showAndClose(windowId, collection, eligible.map((t) => t.id));
-  return { ok, collection };
+export function saveChosenTabs(windowId, tabIds, { collectionId = null, name = '', closeTabs = true } = {}) {
+  return queueSaveLock(async () => {
+    const [settings, allTabs] = await Promise.all([getSettings(), windowTabs(windowId)]);
+    const picked = new Set(tabIds);
+    const chosen = tabsInScope('window', allTabs).filter((t) => picked.has(t.id));
+    const { eligible, toSave } = await chooseTabs(chosen, settings);
+    if (!eligible.length) return { ok: false, collection: null };
+    const collection = collectionId == null ? await writeNew(toSave, name) : await writeAppend(collectionId, toSave);
+    if (collectionId != null && collection === null) return { ok: false, collection: null };
+    const cache = toSave.length ? cacheFavicons(toSave) : null;
+    await (closeTabs ? Promise.all([showAndClose(windowId, collection, eligible.map((t) => t.id), allTabs), cache]) : cache);
+    return { ok: true, collection };
+  });
 }
 
 // Saves tabs, or links ({ url, title }), into a collection just before the saved tab `beforeId`
@@ -200,7 +222,8 @@ export async function saveChosenTabs(windowId, tabIds, { collectionId = null, na
 export async function saveInto(tabs, collectionId, beforeId = null) {
   const { toSave } = await chooseTabs(tabs);
   if (!toSave.length) return [];
-  const saved = collectionId == null ? await storeNew(toSave) : await appendTabs(collectionId, toSave, beforeId);
+  const saved = collectionId == null ? await writeNew(toSave) : await writeAppend(collectionId, toSave, beforeId);
+  if (saved) await cacheFavicons(toSave);
   return saved ? toSave : [];
 }
 

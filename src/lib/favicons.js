@@ -58,9 +58,17 @@ export function faviconSrc(url, { isFirefox, extensionUrl, liveFavIconUrl, cache
   return isFirefox ? lookupFavicon(cache, url) : chromiumFaviconUrl(url, extensionUrl);
 }
 
-// The cache as a Map of page URL to icon, without missing or unsafe icons.
-const iconsByUrl = (cache) =>
-  new Map(Object.keys(cache.byUrl).map((url) => [url, lookupFavicon(cache, url)]).filter(([, data]) => data));
+// The cache as a Map of page URL to icon, without missing or unsafe icons. Validates each unique
+// icon once rather than once per URL.
+function iconsByUrl(cache) {
+  const valid = new Map(Object.entries(cache.icons).filter(([, data]) => isSafeDataFavicon(data)));
+  const icons = new Map();
+  for (const [url, id] of Object.entries(cache.byUrl)) {
+    const data = valid.get(id);
+    if (data) icons.set(url, data);
+  }
+  return icons;
+}
 
 function toCache(icons) {
   const ids = new Map([...new Set(icons.values())].map((data, i) => [data, `i${i}`]));

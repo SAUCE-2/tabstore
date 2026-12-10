@@ -1,9 +1,11 @@
+import { memo } from 'react';
 import { ArrowBendUpRight, X } from '@phosphor-icons/react';
 import { formatUrl } from '../../lib/collections.js';
 import { Favicon } from './Favicon.jsx';
 import { NativeCheckbox } from './Controls.jsx';
 
-export function TabRow({
+export const TabRow = memo(function TabRow({
+  collection,
   tab,
   locked,
   picked,
@@ -25,7 +27,7 @@ export function TabRow({
         'group flex min-w-0 items-baseline gap-2 rounded-md px-2 py-1 -mx-2 transition-colors ' +
         (picked ? 'picked bg-kumo-info-tint' : 'hover:bg-kumo-tint/70')
       }
-      onClick={(event) => onRowClick(tab, event)}
+      onClick={(event) => onRowClick(collection, tab, event)}
       onMouseDown={(event) => {
         if (event.shiftKey) event.preventDefault();
       }}
@@ -60,7 +62,7 @@ export function TabRow({
             popoverTarget="move-item-menu"
             title="Move to another collection"
             aria-label="Move to another collection"
-            onClick={(event) => onMoveClick(tab, event)}
+            onClick={(event) => onMoveClick(collection, tab, event)}
           >
             <ArrowBendUpRight size={15} aria-hidden="true" />
           </button>
@@ -69,7 +71,7 @@ export function TabRow({
             type="button"
             title="Delete tab"
             aria-label="Delete tab"
-            onClick={(event) => onRemoveClick(tab, event)}
+            onClick={(event) => onRemoveClick(collection, tab, event)}
           >
             <X size={15} aria-hidden="true" />
           </button>
@@ -77,4 +79,4 @@ export function TabRow({
       ) : null}
     </li>
   );
-}
+});

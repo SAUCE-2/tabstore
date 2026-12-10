@@ -140,6 +140,7 @@ export function TabStoreApp() {
 
   const handleNewFolder = () => addFolder({ ...page, openItem });
   const handleRestoreCollection = async (id) => restoreCollectionDefault(id, await currentWindowId());
+  const handleRemoveTab = useCallback((collection, tab) => removeTab(applyDestructive, collection, tab), [applyDestructive]);
   const getFaviconUrl = useCallback((url) => faviconSrc(url, { isFirefox, extensionUrl, cache: favicons }), [favicons]);
   const hasContent = collections.length + (showAll ? 0 : folders.length) > 0;
 
@@ -239,7 +240,7 @@ export function TabStoreApp() {
             onDedupe={(id) => dedupe(id, applyDestructive)}
             onRowClick={picking.clickTab}
             onMoveClick={tabMove.start}
-            onRemoveClick={(collection, tab) => removeTab(applyDestructive, collection, tab)}
+            onRemoveClick={handleRemoveTab}
           />
         ))}
       </main>
