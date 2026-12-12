@@ -424,3 +424,26 @@ test('concurrent saveChosenTabs calls with the same tabs do not create duplicate
   assert.equal(second.ok, false);
   assert.equal((await store.getCollections()).length, 1);
 });
+
+test('back-to-back saves reuse a newly created TabStore tab that still reports about:blank', async () => {
+  const { windowId } = browser.openWindow([tab('a')]);
+  const create = browser.tabs.create;
+  // Firefox reports a newly created tab as about:blank until its navigation commits.
+  browser.tabs.create = async (options) => {
+    const created = await create({ ...options, url: 'about:blank' });
+    return created;
+  };
+  try {
+    await actions.saveWindow(windowId);
+    await actions.saveWindow(windowId);
+    assert.equal(tabsIn(windowId).length, 1, 'reuses the uncommitted TabStore tab instead of opening a second');
+
+    // Once that tab navigates elsewhere, it is no longer treated as TabStore.
+    const [page] = tabsIn(windowId);
+    await browser.tabs.update(page.id, { url: site('elsewhere') });
+    await actions.openPage(windowId);
+    assert.equal(tabsIn(windowId).length, 2);
+  } finally {
+    browser.tabs.create = create;
+  }
+});
