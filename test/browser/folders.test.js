@@ -200,8 +200,9 @@ test('renaming a folder in the main pane renames it in every open TabStore tab',
 test('deleting a folder takes two clicks and moves what was in it up a level', async (t) => {
   const { page } = await setup(t);
   await seedFolders(page, [['a', 'Outer'], ['b', 'Middle', 'a'], ['c', 'Inner', 'b']]);
-  await seed(page, 'https://x.test/ | X\n', 'b');
   await until(async () => (await outline(page)).length === 1);
+  await seed(page, 'https://x.test/ | X\n', 'b');
+  await until(async () => (await page.$eval('#total-tabs', (el) => el.textContent)) === '1 tab');
   await clickItem(page, 'Outer');
   await clickItem(page, 'Middle');
   await menu(page, 'delete');
@@ -340,6 +341,9 @@ test('search matches folder and ancestor folder names, even when collapsed, and 
     ['f2', 'Summer', 'f1'],
     ['f3', 'Work'],
   ]);
+  // Let the page select a top-level folder first so seeding collections inside collapsed folders
+  // does not auto-select the newest collection and expand its ancestors.
+  await until(async () => (await outline(page)).length === 2);
   await inExtension(page, async ({ store }) => {
     const { newCollection } = await import('/lib/collections.js');
     await store.putCollections([

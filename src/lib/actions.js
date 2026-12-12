@@ -26,7 +26,7 @@ import {
   updateCollection,
   updateSettings,
 } from './store.js';
-import { discardStep, pageAddress } from './tab-plan.js';
+import { discardStep, findPageTab, pageAddress } from './tab-plan.js';
 
 export { isFirefox };
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
@@ -63,15 +63,26 @@ async function createPage(windowId, url) {
   }
 }
 
+// Firefox reports a newly created TabStore tab as about:blank until its navigation commits.
+// Remembering its id lets a back-to-back openPage reuse it instead of opening a second tab.
+const pendingPages = new Set();
+
+function rememberPendingPage(page, base) {
+  if (!page.url?.startsWith(base) && !page.pendingUrl?.startsWith(base)) pendingPages.add(page.id);
+}
+
 // Switch to this window's TabStore tab, or open a new pinned one. Each window gets its own.
 // With `search`, the page (re)loads with that text in its search box. With `collectionId`, the page
 // shows that collection; an open page only changes its URL hash, so it does not reload.
 export async function openPage(windowId, options, knownTabs) {
-  const url = pageAddress(pageUrl(), options);
+  const base = pageUrl();
+  const url = pageAddress(base, options);
   const tabs = knownTabs || (await windowTabs(windowId));
-  const existing = tabs.find((t) => t.url.startsWith(pageUrl()));
+  for (const t of tabs) if (t.url && t.url !== 'about:blank') pendingPages.delete(t.id);
+  const existing = findPageTab(tabs, base, pendingPages);
   const page = existing || (await createPage(windowId, url));
-  if (existing) await api.tabs.update(page.id, url !== pageUrl() ? { active: true, url } : { active: true });
+  if (existing) await api.tabs.update(page.id, url !== base ? { active: true, url } : { active: true });
+  else rememberPendingPage(page, base);
   if (api.windows && windowId != null) await api.windows.update(windowId, { focused: true });
   return page;
 }
