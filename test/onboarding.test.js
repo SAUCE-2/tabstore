@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   S3_PROVIDERS,
   STEPS,
+  SYNC_GUIDE_URL,
   detectProvider,
   nextStep,
   prevStep,
@@ -152,4 +154,17 @@ test('shouldSubmitSync skips unchanged saved settings and submits when edited', 
   );
   assert.equal(shouldSubmitSync({ saved, form: { ...saved }, provider: r2, passphrase: 'pw', confirm: 'pw' }), true);
   assert.equal(shouldSubmitSync({ saved, form: blankSync, provider: r2, passphrase: '', confirm: '' }), false);
+});
+
+test('every provider preset links to a heading in docs/sync-setup.md', () => {
+  const doc = readFileSync(new URL('../docs/sync-setup.md', import.meta.url), 'utf8');
+  const slugs = new Set(
+    [...doc.matchAll(/^##\s+(.+)$/gm)].map(([, heading]) =>
+      `#${heading.trim().toLowerCase().replace(/[^a-z0-9 -]/g, '').replace(/ /g, '-')}`,
+    ),
+  );
+  assert.match(SYNC_GUIDE_URL, /^https:\/\/.+\/docs\/sync-setup\.md$/);
+  for (const preset of S3_PROVIDERS) {
+    assert.ok(slugs.has(preset.guideHash), `missing heading for ${preset.id}: ${preset.guideHash}`);
+  }
 });

@@ -2,11 +2,11 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import { Button } from '@cloudflare/kumo/components/button';
 import { LayerCard } from '@cloudflare/kumo/components/layer-card';
 import { Text } from '@cloudflare/kumo/components/text';
-import { ArrowsClockwise, DownloadSimple, X } from '@phosphor-icons/react';
+import { ArrowSquareOut, ArrowsClockwise, DownloadSimple, X } from '@phosphor-icons/react';
 import { isFirefox, privateWindowNeedsPermission } from '../../lib/actions.js';
 import { COPY_FORMATS, exportJson, exportText } from '../../lib/collections.js';
 import { failure, info } from '../../lib/format.js';
-import { S3_PROVIDERS } from '../../lib/onboarding.js';
+import { S3_PROVIDERS, SYNC_GUIDE_URL } from '../../lib/onboarding.js';
 import { shortcutSettingsHint } from '../../lib/shortcuts.js';
 import { api, getCollections, getSettings, getTree, onStorageChanged, updateSettings } from '../../lib/store.js';
 import { encryptionView, passphraseProblem, readSyncForm, syncStatusMessage } from '../../lib/sync-form.js';
@@ -82,12 +82,15 @@ function useStored(read, keys) {
   return [value, setValue];
 }
 
-function Card({ title, children }) {
+function Card({ title, action, children }) {
   return (
     <LayerCard render={<section />} className="rounded-xl border border-kumo-hairline p-5 ring-1 ring-kumo-line">
-      <Text variant="heading" as="h2" DANGEROUS_className="mb-3 text-base">
-        {title}
-      </Text>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <Text variant="heading" as="h2" DANGEROUS_className="text-base">
+          {title}
+        </Text>
+        {action}
+      </div>
       {children}
     </LayerCard>
   );
@@ -141,7 +144,21 @@ export function OptionsContent({ onClose }) {
       <div className="flex flex-col gap-4">
         <SettingsCards settings={settings} setSettings={setSettings} needsPrivatePerm={needsPrivatePerm} />
 
-        <Card title="S3-compatible sync">
+        <Card
+          title="S3-compatible sync"
+          action={
+            <a
+              id="sync-guide"
+              href={SYNC_GUIDE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-sm font-medium text-kumo-link hover:underline"
+            >
+              Bucket setup guide
+              <ArrowSquareOut size={14} aria-hidden="true" />
+            </a>
+          }
+        >
           <SyncForm config={syncConfig} ready={syncReady} onSaved={setSyncConfig} message={syncMessage} setMessage={setSyncMessage} />
           <EncryptionForm config={syncConfig} ready={syncReady} setSyncMessage={setSyncMessage} />
         </Card>
