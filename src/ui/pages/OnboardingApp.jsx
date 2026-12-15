@@ -3,9 +3,19 @@ import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { LayerCard } from '@cloudflare/kumo/components/layer-card';
 import { Text } from '@cloudflare/kumo/components/text';
-import { ArrowRight, Warning } from '@phosphor-icons/react';
+import { ArrowRight, ArrowSquareOut, Warning } from '@phosphor-icons/react';
 import { failure, info } from '../../lib/format.js';
-import { S3_PROVIDERS, STEPS, detectProvider, nextStep, prevStep, shouldSubmitSync, summariseSetup, switchRegion } from '../../lib/onboarding.js';
+import {
+  S3_PROVIDERS,
+  STEPS,
+  SYNC_GUIDE_URL,
+  detectProvider,
+  nextStep,
+  prevStep,
+  shouldSubmitSync,
+  summariseSetup,
+  switchRegion,
+} from '../../lib/onboarding.js';
 import { api, getSettings, onStorageChanged, updateSettings } from '../../lib/store.js';
 import { firstSyncMessage, passphraseMismatch, readSyncForm } from '../../lib/sync-form.js';
 import { enterPassphrase, getSyncConfig, isConfigured, saveSyncConfig, syncNow } from '../../lib/sync.js';
@@ -307,6 +317,16 @@ function SyncStep({ config, onSynced, onBack, onNext }) {
           <Button id="onb-sync-test" type="button" variant="secondary" disabled={busy} onClick={test}>
             Test connection
           </Button>
+          <a
+            id="onb-sync-guide"
+            href={`${SYNC_GUIDE_URL}${provider.guideHash}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ml-auto inline-flex items-center gap-1 text-sm font-medium text-kumo-link hover:underline"
+          >
+            Bucket setup guide
+            <ArrowSquareOut size={14} aria-hidden="true" />
+          </a>
         </div>
         <StatusText id="onb-sync-status" message={message} />
       </form>

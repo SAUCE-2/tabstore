@@ -9,6 +9,8 @@ export const STEPS = ['preferences', 'sync', 'done'];
 const CREDENTIAL_FIELDS = ['endpoint', 'bucket', 'accessKeyId', 'secretAccessKey'];
 const ALL_SYNC_FIELDS = ['endpoint', 'region', 'bucket', 'folder', 'accessKeyId', 'secretAccessKey'];
 
+export const SYNC_GUIDE_URL = 'https://github.com/SAUCE-2/tabstore/blob/main/docs/sync-setup.md';
+
 // The first preset is the default. `domains` are the hostnames (and their subdomains) of the
 // provider's endpoints.
 export const S3_PROVIDERS = [
@@ -18,6 +20,7 @@ export const S3_PROVIDERS = [
     region: 'auto',
     endpointPlaceholder: 'https://<account-id>.r2.cloudflarestorage.com',
     domains: ['r2.cloudflarestorage.com'],
+    guideHash: '#cloudflare-r2',
   },
   {
     id: 'aws',
@@ -25,6 +28,7 @@ export const S3_PROVIDERS = [
     region: 'us-east-1',
     endpointPlaceholder: 'https://s3.us-east-1.amazonaws.com',
     domains: ['amazonaws.com', 'amazonaws.com.cn'],
+    guideHash: '#aws-s3',
   },
   {
     id: 'b2',
@@ -32,6 +36,7 @@ export const S3_PROVIDERS = [
     region: 'us-west-004',
     endpointPlaceholder: 'https://s3.us-west-004.backblazeb2.com',
     domains: ['backblazeb2.com'],
+    guideHash: '#backblaze-b2',
   },
   {
     id: 'custom',
@@ -39,6 +44,7 @@ export const S3_PROVIDERS = [
     region: 'us-east-1',
     endpointPlaceholder: 'https://minio.example.com',
     domains: [],
+    guideHash: '#minio--other',
   },
 ];
 const CUSTOM = S3_PROVIDERS.at(-1);
