@@ -822,7 +822,9 @@ describe('TabStore', { concurrency: POOL_SIZE }, () => {
     await control.click('.tabs li:nth-child(1) .pick');
     assert.deepEqual(await pickedTitles(control), ['A', 'B', 'D']);
     await clickRow(control, 'C');
-    assert.deepEqual(await pickedTitles(control), ['C'], 'a plain click picks only that tab');
+    assert.deepEqual(await pickedTitles(control), ['A', 'B', 'C', 'D'], 'clicking the row toggles that tab without clearing the rest');
+    await clickRow(control, 'C');
+    assert.deepEqual(await pickedTitles(control), ['A', 'B', 'D'], 'clicking a picked row again unpicks it');
 
     await control.keyboard.press('Escape');
     assert.deepEqual(await pickedTitles(control), []);

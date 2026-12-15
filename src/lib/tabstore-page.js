@@ -82,11 +82,12 @@ export function movedMessage(collections, tabIds, targetId) {
 // What a click on a saved tab's row does, by the part it landed on: 'move' or 'remove' for the
 // row's buttons (null: they handle their own clicks), 'pick' for its checkbox, 'open' for its link,
 // '' elsewhere. 'open' opens the tab; { range, toggle } picks it, as clickSelection takes them.
+// Clicking the row outside its link or buttons toggles it, just as clicking its checkbox does.
 export function rowClick(part, { ctrlKey, metaKey, shiftKey }) {
   if (part === 'move' || part === 'remove') return null;
   const toggle = ctrlKey || metaKey;
   if (part === 'open' && !toggle && !shiftKey) return 'open';
-  return { range: shiftKey, toggle: toggle || part === 'pick' };
+  return { range: shiftKey, toggle: toggle || part !== 'open' };
 }
 
 // 'clear' for Escape and 'all' for Ctrl+A or Cmd+A, which act on the picked tabs; null otherwise.
