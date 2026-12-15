@@ -253,7 +253,8 @@ test('rowClick opens a tab from its link and otherwise picks it, leaving the row
   assert.deepEqual(rowClick('open', keys({ shiftKey: true })), { range: true, toggle: false });
   assert.deepEqual(rowClick('pick', keys()), { range: false, toggle: true });
   assert.deepEqual(rowClick('pick', keys({ shiftKey: true })), { range: true, toggle: true });
-  assert.deepEqual(rowClick('', keys()), { range: false, toggle: false });
+  assert.deepEqual(rowClick('', keys()), { range: false, toggle: true });
+  assert.deepEqual(rowClick('', keys({ shiftKey: true })), { range: true, toggle: true });
 });
 
 test('holdsAll is whether a collection already has every picked tab', () => {
