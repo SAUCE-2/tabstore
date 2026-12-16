@@ -24,7 +24,7 @@ export async function launch() {
           extraPrefsFirefox: { 'extensions.webextensions.uuids': JSON.stringify({ [GECKO_ID]: FIREFOX_UUID }) },
         })
       : await puppeteer.launch({ browser: 'chrome', headless: true, pipe: true, enableExtensions: true });
-  const id = await browser.installExtension(SRC);
+  const { id } = await browser.installExtension(SRC);
   const origin = kind === 'firefox' ? `moz-extension://${FIREFOX_UUID}` : `chrome-extension://${id}`;
   const onboardingUrl = `${origin}/onboarding.html`;
   // Wait for onInstalled to open the onboarding tab so it cannot steal focus from a test tab later.
