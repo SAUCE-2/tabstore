@@ -26,6 +26,8 @@ npm run icons           # re-render the PNG icons after changing src/icons/icon.
 npm run store-images    # re-render the store screenshots and promo tiles in store/
 ```
 
+Browser suites queue across worktrees for the same user and run at most two test files at once. To run just one, use `npm run test:browser -- test/browser/sync.test.js`.
+
 `npm run test:browser` uses Chromium by default. Install it once with `npx puppeteer browsers install chrome`. For Firefox, install a build (`npx puppeteer browsers install firefox@stable`) and run with `TABSTORE_BROWSER=firefox FIREFOX_PATH=<path it printed>`. CI runs Chromium, Firefox 140 (the minimum the manifest allows) and Firefox stable; `npm run check:ci` runs each one that `npx puppeteer browsers list` shows (`firefox@esr_140.0esr` for Firefox 140).
 
 To load it by hand, run `npm run build:ext` and point "Load unpacked" (`chrome://extensions`) or "Load Temporary Add-on" (`about:debugging`) at `dist/extension/`.
