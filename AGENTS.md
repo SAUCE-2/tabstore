@@ -1,9 +1,9 @@
 # Agent notes
 
 - Read README.md (layout) and CONTRIBUTING.md (branches, Conventional Commits, releases) first.
-- Check with `npm run check` (lint, unit tests, browser tests) before you call anything done.
+- Run only the relevant files while working. Run `npm run check:ci` (including the full browser matrix for installed browsers) before opening a PR.
   - One unit test file: `node --test test/collections.test.js`.
-  - One browser test file: `node --test test/browser/sync.test.js` (Chromium; Firefox: see README).
+  - One browser test file: `npm run test:browser -- test/browser/sync.test.js` (Chromium; Firefox: see README).
 - Follow `ub-mode` on every change: First Make it Work, Then Make it Right, Follow Practice. Run `crapper` (keep every changed `src/lib/` function under CRAP 10), `dryer` (eliminate duplication at 0.8 or above) and `mutator` (cover uncovered lines and kill survivors) when those tools are installed, and remove `.metrics/` and `target/` afterwards.
 - Pure logic goes in `src/lib/` modules without browser APIs (`collections.js`, `sync-plan.js`, `onboarding.js`) and gets unit tests; anything using browser APIs is covered by `test/browser/`.
 - UI pages live in `src/ui/` (React, `@cloudflare/kumo`, Tailwind CSS v4) and are built by Vite into `dist/extension/`; `src/background.js` and `src/lib/` remain plain ES modules with no runtime dependencies and are copied verbatim into `dist/extension/`.

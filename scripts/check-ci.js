@@ -13,7 +13,7 @@ const installed = execFileSync('npx', ['puppeteer', 'browsers', 'list'], { encod
   .sort(([, a], [, b]) => a.localeCompare(b, 'en', { numeric: true }));
 const has = (command) => !spawnSync(command, ['--version']).error;
 
-const browserTests = 'node --test test/browser/*.test.js';
+const browserTests = 'node scripts/test-browser.js';
 const firefox = (name, prefix, install) => {
   const path = installed.findLast(([, id]) => id.startsWith(prefix))?.[2];
   return {
