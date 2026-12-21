@@ -968,7 +968,13 @@ describe('TabStore', { concurrency: POOL_SIZE }, () => {
 
     // A second search reloads the same TabStore tab with the new words.
     await omnibox(control, (o) => o.enter('apple', 'newForegroundTab'));
-    await until(async () => (await page.$eval('#search', (el) => el.value).catch(() => '')) === 'apple');
+    await until(
+      () =>
+        page
+          .evaluate(() => document.documentElement.hasAttribute('data-ready') && document.querySelector('#search')?.value === 'apple')
+          .catch(() => false),
+      'the reloaded TabStore page to finish loading the new search',
+    );
     assert.deepEqual(await shown(page), [['apple']]);
     assert.equal((await windowState(control, win)).tabs.length, 2);
   });
