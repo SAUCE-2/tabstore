@@ -46,7 +46,7 @@ To reproduce a release build from the source archive (for example, for AMO revie
 | `src/options.html`, `src/ui/pages/OptionsApp.jsx` | Options (settings, never-saved sites, S3 sync, import and export), shown in-page on TabStore or via the browser's extension options (`options.html`). |
 | `src/popup.html`, `src/ui/pages/PopupApp.jsx` | The optional toolbar popup for choosing open tabs and a destination collection before saving. |
 | `src/onboarding.html`, `src/ui/pages/OnboardingApp.jsx` | The guided setup page opened on first install (and re-openable from Options or the empty TabStore page). |
-| `src/ui/components/`, `src/ui/styles/app.css` | Shared React + Kumo components (`SyncUi`, `SidebarTree`, `CollectionCard`, `FolderCard`, `TabRow`, `ItemMenu`, `MoveDialog`, `StatusToast`, `Favicon`, `Controls`) and Tailwind v4 + Kumo styles. |
+| `src/ui/components/`, `src/ui/styles/` | Shared React + Kumo components (`SyncUi`, `SidebarTree`, `CollectionCard`, `FolderCard`, `TabRow`, `ItemMenu`, `MoveDialog`, `StatusToast`, `Favicon`, `Controls`) and Tailwind v4 + Kumo styles. `lynx-kiro.css` sets every colour, by overriding Kumo's tokens for light and dark. |
 | `src/lib/collections.js` | The collection model: pure functions, no browser APIs. Collections were called lists in v0.1, so their storage keys still start `list:`. |
 | `src/lib/favicons.js` | Pure favicon helpers: local Chromium `_favicon` URLs, safe data-URI validation and local-only cache merging/pruning. |
 | `src/lib/onboarding.js` | Pure onboarding helpers: step navigation, S3 provider presets and setup summary. |
