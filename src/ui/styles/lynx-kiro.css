@@ -1,0 +1,115 @@
+/* Lynx Kiro colours (https://github.com/SAUCE-2/obsidian-lynx-kiro) for Kumo's tokens.
+   Unlayered, so these beat the per-mode values Kumo sets in its base layer. Each light-dark() pair
+   is (light, dark) and follows the color-scheme that data-mode sets. */
+:root {
+  /* Palette */
+  --lynx-page: light-dark(#fbfaff, #14111c);
+  --lynx-chrome: light-dark(#f3f0fa, #13111a);
+  --lynx-raised: light-dark(#ffffff, #1c1828);
+  --lynx-hover: light-dark(#ece7f7, #241e30);
+  --lynx-border: light-dark(#ddd5ec, #2e2440);
+  --lynx-border-strong: light-dark(#c9bde0, #3d3058);
+  --lynx-text: light-dark(#221b30, #e8e3f0);
+  --lynx-text-secondary: light-dark(#554a6b, #a8a0b8);
+  --lynx-faint: light-dark(#6f6487, #6a5f7a);
+  --lynx-accent: light-dark(#7c3aed, #a78bfa);
+  --lynx-accent-fill: light-dark(#6d28d9, #7c3aed);
+  --lynx-accent-fill-hover: light-dark(#5b21b6, #6d28d9);
+  --lynx-lavender: light-dark(#6d28d9, #c4a8ff);
+  --lynx-heading: light-dark(#8a2fc4, #d0b0ff);
+  --lynx-red: light-dark(#c81e3a, #f07080);
+  --lynx-green: light-dark(#137336, #5dba78);
+  --lynx-yellow: light-dark(#8f5806, #e8c547);
+  --lynx-blue: light-dark(#0369a1, #6ec8f5);
+  --lynx-teal: light-dark(#0f766e, #40d4b8);
+
+  /* Text */
+  --text-color-kumo-default: var(--lynx-text);
+  --text-color-kumo-strong: var(--lynx-text);
+  --text-color-kumo-inverse: var(--lynx-page);
+  --text-color-kumo-subtle: var(--lynx-text-secondary);
+  --text-color-kumo-inactive: var(--lynx-faint);
+  /* Dark faint is under 4.5:1, so placeholders use secondary text. */
+  --text-color-kumo-placeholder: var(--lynx-text-secondary);
+  --text-color-kumo-brand: var(--lynx-accent);
+  --text-color-kumo-link: var(--lynx-accent);
+  --text-color-kumo-info: var(--lynx-blue);
+  --text-color-kumo-success: var(--lynx-green);
+  --text-color-kumo-danger: var(--lynx-red);
+  --text-color-kumo-warning: var(--lynx-yellow);
+  --text-color-kumo-badge-orange-subtle: var(--lynx-yellow);
+  --text-color-kumo-badge-teal-subtle: var(--lynx-teal);
+  --text-color-kumo-badge-neutral-subtle: var(--lynx-lavender);
+  --text-color-kumo-badge-inverted: var(--lynx-page);
+
+  /* Surfaces */
+  --color-kumo-canvas: var(--lynx-page);
+  --color-kumo-elevated: var(--lynx-chrome);
+  --color-kumo-recessed: light-dark(#f3f0fa, #0e0c14);
+  --color-kumo-base: var(--lynx-raised);
+  --color-kumo-control: var(--lynx-raised);
+  --color-kumo-overlay: var(--lynx-raised);
+  --color-kumo-tint: var(--lynx-hover);
+  --color-kumo-contrast: var(--lynx-text);
+  --color-kumo-fill: var(--lynx-hover);
+  --color-kumo-fill-hover: var(--lynx-border);
+  --color-kumo-interact: var(--lynx-faint);
+
+  /* Lines and focus */
+  --color-kumo-line: var(--lynx-border-strong);
+  --color-kumo-hairline: var(--lynx-border);
+  --color-kumo-focus: var(--lynx-accent);
+  --color-kumo-arrow-edge: light-dark(#c9bde0, transparent);
+  --color-kumo-arrow-stroke: light-dark(transparent, #3d3058);
+
+  /* Accent and status fills. Danger carries white text, so both modes use the darker red. */
+  --color-kumo-brand: var(--lynx-accent-fill);
+  --color-kumo-brand-hover: var(--lynx-accent-fill-hover);
+  --color-kumo-info: var(--lynx-blue);
+  --color-kumo-success: var(--lynx-green);
+  --color-kumo-warning: var(--lynx-yellow);
+  --color-kumo-danger: #c81e3a;
+
+  /* Tints. info-tint marks the selected collection, tab and setup step, so it takes the accent. */
+  --color-kumo-info-tint: color-mix(in srgb, var(--lynx-accent) 12%, transparent);
+  --color-kumo-success-tint: color-mix(in srgb, var(--lynx-green) 12%, transparent);
+  --color-kumo-warning-tint: color-mix(in srgb, var(--lynx-yellow) 12%, transparent);
+  --color-kumo-danger-tint: color-mix(in srgb, var(--lynx-red) 12%, transparent);
+  --color-kumo-banner-info: color-mix(in srgb, var(--lynx-blue) 12%, transparent);
+  --color-kumo-banner-warning: color-mix(in srgb, var(--lynx-yellow) 12%, transparent);
+
+  /* Badges. The solid ones carry white text (black on orange) in both modes. */
+  --color-kumo-badge-secondary: color-mix(in srgb, var(--lynx-accent) 12%, transparent);
+  --color-kumo-badge-inverted: var(--lynx-text);
+  --color-kumo-badge-red: #c81e3a;
+  --color-kumo-badge-green: #137336;
+  --color-kumo-badge-orange: #e8c547;
+  --color-kumo-badge-purple: var(--lynx-accent-fill);
+  --color-kumo-badge-teal: #0f766e;
+  --color-kumo-badge-blue: #0369a1;
+  --color-kumo-badge-neutral: #6f6487;
+}
+
+h1 {
+  color: var(--lynx-heading);
+}
+
+h2 {
+  color: var(--lynx-accent);
+}
+
+::selection {
+  background-color: color-mix(in srgb, var(--lynx-accent-fill) 35%, transparent);
+}
+
+/* Kumo lightens primary and destructive buttons with up to 30% white, which takes their white
+   label under 4.5:1. Keep the fill flat and darken it on hover. Kumo sets these inline. */
+[style*="--kumo-button-emphasis-bg"] {
+  --kumo-button-emphasis-gradient-start: var(--kumo-button-emphasis-gradient-end) !important;
+  --kumo-button-emphasis-bg: color-mix(in oklch, var(--kumo-button-emphasis-gradient-end), black 12%) !important;
+}
+
+/* Kumo's button focus ring uses the brand fill. Use the focus colour, as inputs do. */
+.focus-visible\:ring-kumo-brand:focus-visible {
+  --tw-ring-color: var(--color-kumo-focus);
+}
