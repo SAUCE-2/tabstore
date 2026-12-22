@@ -56,10 +56,8 @@ async function screenshots() {
     await page.reload();
     await page.waitForSelector('html[data-ready]');
     await page.waitForFunction((n) => document.querySelectorAll('#tree .node').length === n, {}, SAMPLE.length);
-    await page.click('#tree [aria-selected="true"] .node-menu');
     await page.screenshot({ path: out('screenshot-1-collections.png') });
 
-    await page.keyboard.press('Escape');
     await page.type('#search', 'wiki');
     await page.waitForFunction(() => document.querySelectorAll('section.collection').length === 2);
     await page.screenshot({ path: out('screenshot-2-search.png') });
@@ -81,7 +79,7 @@ async function screenshots() {
 }
 
 // Promo tiles: the store icon, the name and a one-line pitch, plus a screenshot on the wide
-// marquee. They use the committed PNG icon, because the SVG's system font differs per machine.
+// marquee, and the 300px Edge logo.
 async function tiles() {
   const shot = (await readFile(out('screenshot-1-collections.png'))).toString('base64');
   const icon = (await readFile(new URL('../src/icons/icon-128.png', import.meta.url))).toString('base64');
@@ -90,17 +88,21 @@ async function tiles() {
   const tile = async (width, height, file, scale, extra = '') => {
     await page.setViewport({ width, height });
     await page.setContent(`<style>
-      html,body{margin:0;height:100%;background:#0b1120;color:#fff;font-family:ui-sans-serif,system-ui,'Segoe UI',sans-serif}
+      html,body{margin:0;height:100%;background:radial-gradient(120% 140% at 0% 0%,#2e2440 0%,#14111c 60%);color:#e8e3f0;font-family:ui-sans-serif,system-ui,'Segoe UI',sans-serif}
       body{display:flex;align-items:center;gap:${24 * scale}px;padding:0 ${40 * scale}px;box-sizing:border-box;overflow:hidden}
       .icon{flex:none;width:${96 * scale}px;height:${96 * scale}px}
       h1{margin:0;font-size:${40 * scale}px}
-      p{margin:${8 * scale}px 0 0;font-size:${17 * scale}px;line-height:1.35;color:#a5f3fc;max-width:${260 * scale}px}
-      .shot{margin-left:auto;align-self:flex-end;width:820px;border-radius:12px 12px 0 0;box-shadow:0 0 40px #0005}
+      p{margin:${8 * scale}px 0 0;font-size:${17 * scale}px;line-height:1.35;color:#c4a8ff;max-width:${300 * scale}px;text-wrap:balance}
+      .shot{margin-left:auto;align-self:flex-end;width:820px;border-radius:12px 12px 0 0;box-shadow:0 0 0 1px #3d3058,0 0 60px #7c3aed55}
     </style><img class="icon" src="data:image/png;base64,${icon}" alt=""><div><h1>TabStore</h1><p>Save your open tabs into collections. Get them back later.</p></div>${extra}`);
     await page.screenshot({ path: out(file) });
   };
   await tile(440, 280, 'promo-440x280.png', 1);
   await tile(1400, 560, 'marquee-1400x560.png', 1.3, `<img class="shot" src="data:image/png;base64,${shot}" alt="">`);
+  await page.setViewport({ width: 300, height: 300 });
+  const svg = await readFile(new URL('../src/icons/icon.svg', import.meta.url), 'utf8');
+  await page.setContent(`<style>html,body{margin:0}svg{display:block;width:300px;height:300px}</style>${svg}`);
+  await page.screenshot({ path: out('logo-300.png'), omitBackground: true });
   await browser.close();
 }
 
