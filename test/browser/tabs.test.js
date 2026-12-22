@@ -158,6 +158,23 @@ describe('TabStore', { concurrency: POOL_SIZE }, () => {
     assert.ok((await openUrls()).includes('about:robots'), 'the about:robots tab stays open');
   });
 
+  test('a tab that is still loading is saved at the address it is going to (Chromium) or stays open (Firefox)', async (t) => {
+    const { control, site } = await setup(t);
+    const win = await newWindow(control, [site.url('a')]);
+    const { slow, open } = await inExtension(
+      control,
+      async ({ api, actions }, { windowId, url }) => {
+        const { id: slow } = await api.tabs.create({ windowId, url, active: false });
+        await actions.saveWindow(windowId);
+        return { slow, open: (await api.tabs.query({ windowId })).map((x) => x.id) };
+      },
+      { windowId: win, url: site.url('never') },
+    );
+    const [collection] = await collectionsOf(control);
+    assert.deepEqual(collection.tabs.map((x) => x.url), kind === 'firefox' ? [site.url('a')] : [site.url('a'), site.url('never')]);
+    assert.equal(open.includes(slow), kind === 'firefox');
+  });
+
   test('"Save tabs from all windows" respects skipDuplicates across existing collections and windows', async (t) => {
     const { control, site } = await setup(t);
     await save(control, await newWindow(control, [site.url('a')]));

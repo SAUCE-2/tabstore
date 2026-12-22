@@ -52,6 +52,46 @@ test('saving a window with nothing to save only opens TabStore', async () => {
   assert.deepEqual(urls(tabsIn(windowId)), [PAGE, site('a')]);
 });
 
+// Chromium's tabs before their first page arrives: one whose address it knows, one it doesn't.
+const slowTab = { url: '', pendingUrl: site('slow') };
+const blankTab = { url: '' };
+
+test('saving a window stores a loading tab at the address it is going to, and leaves one with no address open', async () => {
+  const { windowId, tabIds: [, , blank] } = browser.openWindow([tab('a'), slowTab, blankTab, tab('b')]);
+
+  const collection = await actions.saveWindow(windowId);
+
+  assert.deepEqual(urls(collection.tabs), [site('a'), site('slow'), site('b')]);
+  assert.deepEqual(tabsIn(windowId).map((t) => t.id).slice(1), [blank]);
+});
+
+test('saving only a tab with no address stores and closes nothing', async () => {
+  const { windowId, tabIds: [blank] } = browser.openWindow([blankTab]);
+  assert.equal(await actions.runCommand('save-this', await browser.tabs.get(blank)), null);
+  assert.deepEqual(await store.getCollections(), []);
+  assert.deepEqual(urls(tabsIn(windowId)), [PAGE, '']);
+});
+
+test('saving all windows treats loading tabs as saving one window does', async () => {
+  const one = browser.openWindow([tab('a'), blankTab]);
+  const two = browser.openWindow([slowTab]);
+
+  const collections = await actions.saveAllWindows(two.windowId);
+
+  assert.deepEqual(collections.map((c) => urls(c.tabs)), [[site('a')], [site('slow')]]);
+  assert.deepEqual(tabsIn(one.windowId).map((t) => t.id), [one.tabIds[1]]);
+  assert.deepEqual(urls(tabsIn(two.windowId)), [`${PAGE}#${collections[0].id}`]);
+});
+
+test('with skip duplicates on, a loading tab going to a saved address closes without being saved again', async () => {
+  await store.updateSettings(() => ({ skipDuplicates: true }));
+  await saved('slow');
+  const { windowId } = browser.openWindow([slowTab, blankTab]);
+  assert.equal(await actions.saveWindow(windowId), null);
+  assert.equal((await store.getCollections()).length, 1);
+  assert.deepEqual(urls(tabsIn(windowId)), [PAGE, '']);
+});
+
 test('an open TabStore tab is reused, focused, and reloaded only for a search or a collection', async () => {
   const { windowId, tabIds: [page, a] } = browser.openWindow([{ url: `${PAGE}?search=x` }, tab('a', { active: true })]);
   browser.openWindow([tab('elsewhere')]);
@@ -160,6 +200,14 @@ test('the popup saves chosen tabs into a new named collection, optionally leavin
   assert.deepEqual(urls(tabsIn(windowId)), [`${PAGE}#${closed.collection.id}`, site('a'), site('b'), site('p')]);
 
   assert.deepEqual(await actions.saveChosenTabs(windowId, [pinned]), { ok: false, collection: null });
+});
+
+test('the popup saves a chosen loading tab at the address it is going to, and leaves one with no address open', async () => {
+  const { windowId, tabIds } = browser.openWindow([tab('a'), slowTab, blankTab]);
+  const { collection } = await actions.saveChosenTabs(windowId, tabIds);
+  assert.deepEqual(urls(collection.tabs), [site('a'), site('slow')]);
+  assert.deepEqual(tabsIn(windowId).map((t) => t.id).slice(1), [tabIds[2]]);
+  assert.deepEqual(await actions.saveChosenTabs(windowId, [tabIds[2]]), { ok: false, collection: null });
 });
 
 test('the popup appends chosen tabs to an unlocked collection, and fails on a locked or missing one', async () => {

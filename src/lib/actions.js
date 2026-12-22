@@ -87,9 +87,8 @@ export async function openPage(windowId, options, knownTabs) {
   return page;
 }
 
-// Which of `tabs` a save takes: `eligible` leave the window, and `toSave` are stored. TabStore's own
-// pages, never-saved sites, pages TabStore couldn't reopen and (unless savePinnedTabs is on) pinned
-// tabs are not eligible. With skipDuplicates on, URLs already saved or repeated are not stored
+// Which of `tabs` a save takes: `eligible` leave the window (see tabsToSave for the ones left out),
+// and `toSave` are stored. With skipDuplicates on, URLs already saved or repeated are not stored
 // again, but those tabs still close because their URLs are stored.
 async function chooseTabs(tabs, settings) {
   const resolved = settings || (await getSettings());

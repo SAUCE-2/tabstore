@@ -25,21 +25,34 @@ export function defaultPopupSelection(tabs) {
   return new Set(picked.map((t) => t.id));
 }
 
-// TabStore's own pages (anything under `extensionUrl`) are never saved, and neither are tabs
-// from excluded sites or pages TabStore couldn't reopen. Pinned tabs stay open unless
-// `savePinnedTabs` is on.
+// Until a new tab's first page arrives, Chromium reports its URL as '' (or about:blank) and where it
+// is going as `pendingUrl`. Firefox reports only about:blank, which a loading tab shares with a
+// really blank one.
+const isBlank = (url) => !url || /^about:blank(?:[?#]|$)/i.test(url);
+
+// The tab at the address to save it under. The title of a blank page isn't the title of the page
+// that is coming, so it is dropped.
+const atDestination = (tab) => (isBlank(tab.url) ? { ...tab, url: tab.pendingUrl, title: '' } : tab);
+
+// Which open tabs a save takes, each with the URL to store. A tab that is still loading its first
+// page is saved at the address it is going to if the browser gives it; a tab with no address but
+// about:blank is never saved, and so never closed. TabStore's own pages (anything under
+// `extensionUrl`) are never saved either, and neither are tabs from excluded sites or pages TabStore
+// couldn't reopen. Pinned tabs stay open unless `savePinnedTabs` is on.
 export function tabsToSave(tabs, extensionUrl, excludedSites = [], { savePinnedTabs = false, isFirefox = false } = {}) {
-  return tabs.filter(
+  return tabs.map(atDestination).filter(
     (t) =>
       (savePinnedTabs || !t.pinned) &&
+      !isBlank(t.url) &&
       !t.url.startsWith(extensionUrl) &&
       !excludedSites.includes(siteOf(t.url)) &&
       canReopen(t.url, { isFirefox }),
   );
 }
 
-// Firefox won't let an extension open privileged pages (every about: page but about:blank,
-// chrome:, resource:) or file:, data: and blob: URLs. No browser opens javascript: URLs.
+// Firefox won't let an extension open privileged pages (about:, chrome:, resource:) or file:, data:
+// and blob: URLs. It does open about:blank, but tabsToSave never saves that. No browser opens
+// javascript: URLs.
 const REFUSED = new Set(['javascript:']);
 const FIREFOX_REFUSED = new Set([...REFUSED, 'about:', 'chrome:', 'resource:', 'file:', 'data:', 'blob:']);
 
@@ -51,7 +64,6 @@ export function canReopen(url, { isFirefox } = {}) {
   } catch {
     return true;
   }
-  if (isFirefox && parsed.protocol === 'about:' && parsed.pathname.toLowerCase() === 'blank') return true;
   return !(isFirefox ? FIREFOX_REFUSED : REFUSED).has(parsed.protocol);
 }
 

@@ -102,12 +102,42 @@ test('saving skips TabStore\'s own pages and pinned tabs, unless savePinnedTabs 
 });
 
 test('saving skips pages the browser won\'t let TabStore reopen: privileged and local pages in Firefox, javascript: everywhere', () => {
-  const tabs = ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'about:blank', 'about:BLANK#x', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'JavaScript:void(0)', 'not a url'].map((url) => tab(url));
-  assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { isFirefox: true }).map((t) => t.url), ['https://a.test/', 'about:blank', 'about:BLANK#x', 'not a url']);
+  const tabs = ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'JavaScript:void(0)', 'not a url'].map((url) => tab(url));
+  assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { isFirefox: true }).map((t) => t.url), ['https://a.test/', 'not a url']);
   assert.deepEqual(
     tabsToSave(tabs, EXTENSION).map((t) => t.url),
-    ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'about:blank', 'about:BLANK#x', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'not a url'],
+    ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'not a url'],
   );
+});
+
+test('saving takes a loading tab at the address it is going to, judged by every other rule, and keeps a committed address', () => {
+  const pending = (url, pendingUrl, title = '') => tab(url, { pendingUrl, title });
+  const tabs = [
+    tab('https://a.test/'),
+    pending('', 'https://new.test/'),
+    pending('about:blank', 'https://from-blank.test/', 'about:blank'),
+    pending('https://old.test/', 'https://next.test/', 'Old'),
+    pending('', PAGE),
+    pending('', 'https://excluded.test/'),
+    pending('', 'javascript:void(0)'),
+  ];
+  assert.deepEqual(
+    tabsToSave(tabs, EXTENSION, ['excluded.test']).map((t) => [t.url, t.title]),
+    [
+      ['https://a.test/', 'HTTPS://A.TEST/'],
+      ['https://new.test/', ''],
+      ['https://from-blank.test/', ''],
+      ['https://old.test/', 'Old'],
+    ],
+  );
+});
+
+test('saving skips a tab with no address yet, in every browser', () => {
+  const tabs = ['', 'about:blank', 'about:BLANK#x', 'about:blank?x'].map((url) => tab(url));
+  tabs.push(tab('', { pendingUrl: '' }), tab('', { pendingUrl: 'about:blank' }), tab('https://a.test/about:blank'));
+  for (const isFirefox of [false, true]) {
+    assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { isFirefox }).map((t) => t.url), ['https://a.test/about:blank']);
+  }
 });
 
 test('saving skips tabs from excluded sites, matched by exact host name', () => {
