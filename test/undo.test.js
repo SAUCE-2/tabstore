@@ -17,7 +17,6 @@ import {
   setStarred,
 } from '../src/lib/collections.js';
 import { placeTab } from '../src/lib/placement.js';
-import { resolution } from '../src/lib/sync-plan.js';
 import { applyUndo, captureUndo, removedTabCount } from '../src/lib/undo.js';
 
 const ids = () => {
@@ -291,13 +290,13 @@ test('undoing a deleted collection leaves what another browser stored under its 
 });
 
 // Runs `steps` on collections that start as `start` ({ A: 'xy' }), and checks that they end as
-// `expected`, comparing everything but updatedAt. `Copy` is what "Keep both" makes of A. A step is
-// a change, a change that offers Undo (`offer`), or pressing one of those (`undo`).
+// `expected`, comparing everything but updatedAt. The same letter in two collections is two tabs with
+// one id, as sync can leave them. A step is a change, a change that offers Undo (`offer`), or
+// pressing one of those (`undo`).
 const offer = (name, change) => ({ name, change });
 const undo = (name) => ({ name });
-function checkSteps({ Copy, ...start }, steps, expected) {
+function checkSteps(start, steps, expected) {
   const collections = Object.entries(start).map(([id, letters]) => named(id, letters));
-  if (Copy) collections.push(resolution('list:A', 'both', { remote: collections[0] }, named('A', Copy), 'Copy', 100)['list:Copy']);
   const offered = new Map();
   let now = tree(...collections);
   for (const step of steps) {
