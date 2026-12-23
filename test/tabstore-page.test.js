@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildTree } from '../src/lib/collections.js';
 import {
   ALL,
+  blankState,
   deletedMessage,
   deletedTabsMessage,
   deletePatch,
@@ -255,6 +256,16 @@ test('rowClick opens a tab from its link and otherwise picks it, leaving the row
   assert.deepEqual(rowClick('pick', keys({ shiftKey: true })), { range: true, toggle: true });
   assert.deepEqual(rowClick('', keys()), { range: false, toggle: true });
   assert.deepEqual(rowClick('', keys({ shiftKey: true })), { range: true, toggle: true });
+});
+
+test('blankState says there are no saved tabs only once they were read and there are none', () => {
+  const state = (initialised, failed, hasContent) => blankState({ initialised, failed, hasContent });
+  assert.equal(state(false, false, false), '', 'loading');
+  assert.equal(state(false, true, false), 'failed');
+  assert.equal(state(true, false, false), 'empty');
+  assert.equal(state(true, true, false), 'failed', 'a later read failed');
+  assert.equal(state(true, false, true), '');
+  assert.equal(state(true, true, true), '', 'what was read before stays');
 });
 
 test('holdsAll is whether a collection already has every picked tab', () => {
