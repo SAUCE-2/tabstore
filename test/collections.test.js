@@ -4,6 +4,7 @@ import {
   newCollection,
   defaultPopupSelection,
   tabsToSave,
+  canReopen,
   droppedLinks,
   skipSavedDuplicates,
   tabsInScope,
@@ -138,6 +139,14 @@ test('saving skips a tab with no address yet, in every browser', () => {
   for (const isFirefox of [false, true]) {
     assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { isFirefox }).map((t) => t.url), ['https://a.test/about:blank']);
   }
+});
+
+test('about:blank can be reopened in every browser, though saving never takes it', () => {
+  for (const url of ['about:blank', 'about:BLANK#x']) {
+    assert.equal(canReopen(url, { isFirefox: true }), true);
+    assert.equal(canReopen(url), true);
+  }
+  assert.equal(canReopen('about:config', { isFirefox: true }), false);
 });
 
 test('saving skips tabs from excluded sites, matched by exact host name', () => {

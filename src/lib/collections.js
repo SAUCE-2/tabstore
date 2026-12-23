@@ -49,9 +49,8 @@ export function tabsToSave(tabs, extensionUrl, excludedSites = [], { savePinnedT
   );
 }
 
-// Firefox won't let an extension open privileged pages (about:, chrome:, resource:) or file:, data:
-// and blob: URLs. It does open about:blank, but tabsToSave never saves that. No browser opens
-// javascript: URLs.
+// Firefox won't let an extension open privileged pages (every about: page but about:blank,
+// chrome:, resource:) or file:, data: and blob: URLs. No browser opens javascript: URLs.
 const REFUSED = new Set(['javascript:']);
 const FIREFOX_REFUSED = new Set([...REFUSED, 'about:', 'chrome:', 'resource:', 'file:', 'data:', 'blob:']);
 
@@ -63,6 +62,7 @@ export function canReopen(url, { isFirefox } = {}) {
   } catch {
     return true;
   }
+  if (isFirefox && parsed.protocol === 'about:' && parsed.pathname.toLowerCase() === 'blank') return true;
   return !(isFirefox ? FIREFOX_REFUSED : REFUSED).has(parsed.protocol);
 }
 
