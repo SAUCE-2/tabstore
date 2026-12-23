@@ -407,6 +407,18 @@ test('undo puts a tab back after its neighbour when that has a new title', () =>
   assert.deepEqual(undone.collections[0].tabs, [x, retitled, z]);
 });
 
+test('undo puts a tab back beside a new one with the same title and URL', () => {
+  const [x, y] = ['x', 'y'].map(tabOf);
+  const saved = { ...x, id: 'tab-new' };
+  const undone = undoAfter(tree(named('A', 'xy')), deleting('A', 'x'), editing('A', (c) => ({ ...c, tabs: [y, saved], updatedAt: 300 })));
+  assert.deepEqual(undone.collections[0].tabs, [x, y, saved]);
+});
+
+test('undo keeps the order of tabs reordered in the same millisecond as the deletion', () => {
+  const reorder = (t) => moveTab(t.collections, 'A', idOf('z'), 'A', idOf('y'), 200);
+  assert.deepEqual(contents(undoAfter(tree(named('A', 'xyz')), deleting('A', 'x'), reorder)), { A: 'zxy' });
+});
+
 test('undo puts a tab back beside one with its id and only another title, or only another URL', () => {
   const [x, y] = ['x', 'y'].map(tabOf);
   for (const back of [{ ...x, title: 'New title' }, { ...x, url: 'https://site.test/new' }]) {
