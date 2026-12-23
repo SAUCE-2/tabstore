@@ -133,6 +133,35 @@ test('undo restores multi-selected tabs deleted across collections', async (t) =
   assert.equal(await statusEmpty(page), true);
 });
 
+test('undo keeps the tabs moved in and out of the collection while its message was up', async (t) => {
+  const { page } = await setup(t);
+  await seed(page, 'https://x.test/ | X\nhttps://y.test/ | Y\nhttps://v.test/ | V\n\nhttps://z.test/ | Z\nhttps://w.test/ | W\n', { name: ['A', 'B'] });
+  const contents = async () => Object.fromEntries((await stored(page)).collections.map((c) => [c.name, c.tabs.map((tab) => tab.title).join('')]));
+  await until(async () => Object.keys(await contents()).length === 2);
+  await page.click('#show-all');
+  await until(async () => (await shown(page)).length === 2);
+  const inRow = async (title, button) => {
+    const row = await page.evaluateHandle((title) => [...document.querySelectorAll('.collection li')].find((li) => li.querySelector('.open').textContent === title), title);
+    await (await row.$(button)).click();
+  };
+  const moveTo = async (title, name) => {
+    const { id } = (await stored(page)).collections.find((c) => c.name === name);
+    await retryDetached(() => inRow(title, '.move'));
+    await page.waitForSelector('#move-item-menu:popover-open');
+    await page.click(`#move-item-menu [data-to="${id}"]`);
+    await until(async () => (await contents())[name].includes(title), `${title} in ${name}`);
+  };
+
+  await inRow('X', '.remove');
+  await waitForStatus(page, 'Deleted 1 tab.');
+  await moveTo('Z', 'A');
+  await moveTo('Y', 'B');
+  assert.equal(await hasUndo(page), true, 'the message is still up');
+  await page.click('#status .status-undo');
+  await until(async () => (await contents()).A.includes('X'), 'the deleted tab');
+  assert.deepEqual(await contents(), { A: 'XVZ', B: 'WY' });
+});
+
 test('undo restores a deleted collection and updates every open TabStore tab', async (t) => {
   const { browser, pageUrl, page } = await setup(t);
   const [col] = await seed(page, 'https://a.test/ | A\nhttps://b.test/ | B\n', { name: 'Projects', updatedAt: 100 });

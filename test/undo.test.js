@@ -1,6 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dedupeAll, dedupeCollection, deleteFolder, deleteTabs, newCollection, newFolder } from '../src/lib/collections.js';
+import {
+  dedupeAll,
+  dedupeCollection,
+  deleteFolder,
+  deleteTabs,
+  moveCollection,
+  moveFolder,
+  moveTabs,
+  newCollection,
+  newFolder,
+  renameCollection,
+  reorderCollection,
+  setLocked,
+  setStarred,
+} from '../src/lib/collections.js';
+import { placeTab } from '../src/lib/placement.js';
 import { applyUndo, captureUndo, removedTabCount } from '../src/lib/undo.js';
 
 const ids = () => {
@@ -177,4 +192,135 @@ test('captureUndo deletes newly created records on undo and isolates snapshots f
   assert.equal(undoPatch.changed.length, 1);
   assert.equal(undoPatch.changed[0].tabs.length, 1);
   assert.equal(undoPatch.changed[0].updatedAt, 200);
+});
+
+// A collection whose id is its name and whose tab ids are their titles.
+const named = (name, titles, more) => ({
+  id: name,
+  name,
+  createdAt: 100,
+  updatedAt: 100,
+  tabs: titles.split('').map((title) => ({ id: title, url: `https://${title}.test/`, title })),
+  ...more,
+});
+const tree = (...collections) => ({ collections, folders: [] });
+// Each collection's tabs, as { A: 'xy' }.
+const contents = ({ collections }) => Object.fromEntries(collections.map((c) => [c.id, c.tabs.map((t) => t.title).join('')]));
+const deleting = (id, titles) => (t) => deleteTabs(t.collections.filter((c) => c.id === id), new Set(titles), 200);
+const moving = (tabId, from, to, before) => (t) => placeTab(t.collections, { collectionId: from, tabId }, to, before);
+const editing = (id, change) => (t) => ({ changed: t.collections.filter((c) => c.id === id).map(change) });
+
+// The tree after `change`, then the `since` changes, then undoing `change`.
+function undoAfter(before, change, ...since) {
+  const patch = change(before);
+  const snapshot = captureUndo(before, patch);
+  const current = since.reduce((t, next) => applyPatch(t, next(t)), applyPatch(before, patch));
+  return applyPatch(current, applyUndo(snapshot, current, 900));
+}
+
+test('undo keeps tabs added to the collection since, and puts the deleted ones back in their places', () => {
+  const before = tree(named('A', 'xy'), named('B', 'zw'));
+  const cases = [
+    ['x', [moving('z', 'B', 'A')], { A: 'xyz', B: 'w' }],
+    ['x', [moving('z', 'B', 'A', 'y')], { A: 'zxy', B: 'w' }],
+    ['y', [moving('z', 'B', 'A')], { A: 'xyz', B: 'w' }],
+    ['y', [moving('z', 'B', 'A', 'x')], { A: 'zxy', B: 'w' }],
+    ['x', [moving('z', 'B', 'A'), moving('w', 'B', 'A')], { A: 'xyzw' }],
+  ];
+  for (const [deleted, since, expected] of cases) assert.deepEqual(contents(undoAfter(before, deleting('A', deleted), ...since)), expected);
+
+  const long = tree(named('A', 'abcdefg'), named('B', 'z'));
+  assert.deepEqual(contents(undoAfter(long, deleting('A', 'abdeg'), moving('z', 'B', 'A', 'f'))), { A: 'abcdezfg' });
+  assert.deepEqual(contents(undoAfter(long, deleting('A', 'bcd'), moving('g', 'A', 'A', 'a'))), { A: 'gabcdef', B: 'z' }, 'reordered');
+  const swapped = undoAfter(before, deleting('A', 'x'), moving('z', 'B', 'A'), moving('y', 'A', 'B'));
+  assert.deepEqual(contents(swapped), { A: 'xz', B: 'wy' }, 'none of its old neighbours left');
+  // One id twice in a collection, which older versions could store.
+  assert.deepEqual(contents(undoAfter(tree(named('A', 'yxy')), deleting('A', 'x'))), { A: 'yxy' });
+});
+
+test('undo leaves a tab moved out since where it is now', () => {
+  const before = tree(named('A', 'xyv'), named('B', 'z'));
+  assert.deepEqual(contents(undoAfter(before, deleting('A', 'x'), moving('y', 'A', 'B'))), { A: 'xv', B: 'zy' });
+  const toNew = (t) => moveTabs(t.collections, new Set(['y']), null, { id: () => 'C' });
+  assert.deepEqual(contents(undoAfter(before, deleting('A', 'x'), toNew)), { A: 'xv', B: 'z', C: 'y' });
+  // Moving every other tab out deletes the collection.
+  const emptied = undoAfter(before, deleting('A', 'x'), moving('y', 'A', 'B'), moving('v', 'A', 'B'));
+  assert.deepEqual(contents(emptied), { A: 'x', B: 'zyv' });
+});
+
+test('undo doesn’t bring back other tabs deleted since', () => {
+  const before = tree(named('A', 'xyv'));
+  assert.deepEqual(contents(undoAfter(before, deleting('A', 'x'), deleting('A', 'y'))), { A: 'xv' });
+});
+
+test('undo keeps what else changed in the collection since', () => {
+  const before = tree(named('A', 'xy'), named('B', 'z'));
+  const since = [
+    editing('A', (c) => renameCollection(c, 'Reading', 300)),
+    editing('A', (c) => setStarred(c, true, 300)),
+    editing('A', (c) => moveCollection(c, 'f', 300)),
+    (t) => reorderCollection(t.collections, 'A', null, 300),
+    editing('A', (c) => setLocked(c, true, 300)),
+  ];
+  const { tabs, updatedAt, ...rest } = undoAfter(before, deleting('A', 'x'), ...since).collections.find((c) => c.id === 'A');
+  assert.equal(tabs.map((t) => t.title).join(''), 'xy');
+  assert.equal(updatedAt, 900);
+  assert.equal(rest.name, 'Reading');
+  assert.equal(rest.starred, true);
+  assert.equal(rest.locked, true);
+  assert.equal(rest.folderId, 'f');
+  assert.notEqual(rest.position, undefined);
+});
+
+test('undoing a deleted collection puts back the tabs that are not somewhere else now', () => {
+  const before = tree(named('A', 'xy'), named('B', 'z'));
+  const removeA = () => ({ deleted: ['A'] });
+  // Another browser's edit brought it back before Undo.
+  const back = (tabs, name) => () => ({ changed: [{ ...named('A', tabs), name }] });
+  const undone = undoAfter(before, removeA, back('yn', 'Theirs'));
+  assert.deepEqual(contents(undone), { A: 'xyn', B: 'z' });
+  assert.equal(undone.collections.find((c) => c.id === 'A').name, 'Theirs');
+  // Another browser had moved a tab, or all of them, out of it.
+  assert.deepEqual(contents(undoAfter(before, removeA, () => ({ changed: [named('B', 'zx')] }))), { A: 'y', B: 'zx' });
+  assert.deepEqual(contents(undoAfter(before, removeA, () => ({ changed: [named('B', 'zxy')] }))), { B: 'zxy' });
+});
+
+test('undo puts a tab back even when another collection already held the same tab id', () => {
+  const before = tree(named('A', 'xy'), named('Copy', 'xy'));
+  assert.deepEqual(contents(undoAfter(before, deleting('A', 'x'))), { A: 'xy', Copy: 'xy' });
+  assert.deepEqual(contents(undoAfter(before, () => ({ deleted: ['A'] }))), { A: 'xy', Copy: 'xy' });
+});
+
+test('undo writes nothing when everything it would put back is already somewhere', () => {
+  const before = tree(named('A', 'xy'), named('B', 'z'));
+  const snapshot = captureUndo(before, deleting('A', 'x')(before));
+  const current = tree(named('A', 'y', { updatedAt: 200 }), named('B', 'zx'));
+  assert.deepEqual(applyUndo(snapshot, current, 900), { changed: [], deleted: [], changedFolders: [], deletedFolders: [] });
+});
+
+test('undoing removed duplicates keeps tabs added since', () => {
+  const twice = named('A', 'xyz');
+  twice.tabs[2].url = twice.tabs[0].url;
+  const before = tree(twice, named('B', 'w'));
+  assert.deepEqual(contents(undoAfter(before, editing('A', (c) => dedupeCollection(c, 200)), moving('w', 'B', 'A'))), { A: 'xyzw' });
+});
+
+test('undoing a deleted folder leaves what has been moved or edited since', () => {
+  const folder = (id, parentId) => ({ id, name: id, parentId, createdAt: 100, updatedAt: 100 });
+  const before = {
+    collections: [named('A', 'x', { folderId: 'middle' }), named('B', 'y', { folderId: 'middle' })],
+    folders: [folder('outer', null), folder('middle', 'outer'), folder('inner', 'middle'), folder('deep', 'middle')],
+  };
+  const { collections, folders } = undoAfter(
+    before,
+    (t) => deleteFolder(t.folders, t.collections, 'middle', 200),
+    editing('A', (c) => moveCollection(c, null, 300)),
+    editing('B', (c) => renameCollection(c, 'Reading', 300)),
+    (t) => ({ changedFolders: [moveFolder(t.folders, 'inner', null, 300)] }),
+  );
+  const [a, b] = ['A', 'B'].map((id) => collections.find((c) => c.id === id));
+  assert.equal(a.folderId, null, 'moved since');
+  assert.deepEqual([b.folderId, b.name], ['middle', 'Reading']);
+  const parents = Object.fromEntries(folders.map((f) => [f.id, f.parentId]));
+  assert.deepEqual(parents, { outer: null, middle: 'outer', inner: null, deep: 'middle' });
 });
