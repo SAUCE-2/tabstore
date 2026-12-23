@@ -9,6 +9,7 @@
 // removed. A separate ".deleted" marker would take two writes that can't be made conditional
 // together; a tombstone in the same object is one conditional write. Tombstones are never pruned.
 
+import { randomId } from './collections.js';
 import { sha256 } from './s3.js';
 
 // Which storage.local keys are synced, and where in the bucket (under the chosen folder).
@@ -29,16 +30,21 @@ export const recordKind = (key) => kindOf(key)?.kind;
 
 export const isSynced = (key) => Boolean(kindOf(key));
 
+// A collection's tabs with new ids; nothing for a record without tabs.
+const freshTabs = ({ tabs }, id) => tabs && { tabs: tabs.map((t) => ({ ...t, id: id() })) };
+
 // Copies a conflicting local record under a new storage key of the same kind so "Keep both" can
 // keep it beside the bucket's copy.
-export function copyRecord(key, record, copyId, now = Date.now()) {
+export function copyRecord(key, record, { now = Date.now(), id = randomId } = {}) {
   const kind = kindOf(key);
   if (!kind) throw new Error(`Unknown synced key: ${key}`);
   if (!kind.prefix) throw new Error(`Cannot copy synced key: ${key}`);
+  const copyId = id();
   return {
     key: kind.prefix + copyId,
     record: {
       ...record,
+      ...freshTabs(record, id),
       id: copyId,
       name: record.name ? `${record.name} (copy)` : 'Conflict copy',
       updatedAt: now,
@@ -166,16 +172,23 @@ export function resolve({ localHash, remoteHash, syncedHash = DELETED }) {
   return 'conflict';
 }
 
+// Which conflict a paused one is. Every conflict found gets an id of its own, kept when its bucket
+// copy is sealed, so a later one on the same record is never taken for it. One stored before
+// conflicts had ids goes by when it was found.
+export const conflictId = ({ key, id, detectedAt }) => `${key}@${id ?? detectedAt}`;
+
 // The records to write to resolve the paused conflict on `key`, given this browser's copy now
 // (undefined once deleted here, when the conflict's copy of it is kept instead):
-//   'local'  — keep this browser's copy, for the next pass to upload over the bucket's copy
+//   'local'  — keep this browser's copy, for the next pass to upload over the bucket's copy. A
+//              deleted one is put back, so keeping it never deletes the record anywhere; its tabs
+//              get new ids, as the old ones may have moved to another collection.
 //   'remote' — replace this browser's copy with the bucket's copy
 //   'both'   — accept the bucket's copy and save this browser's copy as a new collection or folder
-export function resolution(key, choice, conflict, local, copyId, now) {
-  if (choice === 'local') return {};
+export function resolution(key, choice, conflict, local, { now, id = randomId } = {}) {
+  if (choice === 'local') return local ? {} : { [key]: { ...conflict.local, ...freshTabs(conflict.local, id) } };
   if (choice === 'remote') return { [key]: conflict.remote };
   if (choice !== 'both') throw new Error(`Unknown conflict resolution choice: ${choice}`);
-  const copy = copyRecord(key, local ?? conflict.local, copyId, now);
+  const copy = copyRecord(key, local ?? conflict.local, { now, id });
   return { [key]: conflict.remote, [copy.key]: copy.record };
 }
 

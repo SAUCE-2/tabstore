@@ -5,11 +5,14 @@
 // means the top level. Functions never mutate; they return new objects, or the same one when
 // nothing changes.
 //
+// Tab ids are unique across all collections, so whatever copies a saved tab gives the copy a new id:
+// the page selects, deletes and moves tabs by id alone.
+//
 // A locked collection can't be renamed, deleted or have tabs added, moved or removed, by hand, by
 // removing duplicates or by restoring it: restoring a locked collection always keeps its tabs.
 // Only unlocking (and starring) changes it. A starred collection is listed first in the sidebar.
 
-const randomId = () => crypto.randomUUID();
+export const randomId = () => crypto.randomUUID();
 
 const toTab = ({ url, title }, id) => ({ id: id(), url, title: title || '' });
 

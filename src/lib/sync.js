@@ -3,10 +3,12 @@
 // every pass across all extension contexts. What each step decides lives in sync-plan.js and
 // encryption.js; this file reads and writes storage, the bucket, alarms and permissions.
 
+import { randomId } from './collections.js';
 import { SETTINGS_LOCK, TREE_LOCK, api, isFirefox, pruneStoredFavicons } from './store.js';
 import { endpointOrigin, originPattern, s3Client } from './s3.js';
 import { MARKER_NAME, MissingMarkerError, createMarker, markerKeyId, openRecord, sealRecord, sealingKey, unlockMarker } from './encryption.js';
 import {
+  conflictId,
   encodeRecord,
   folderPrefix,
   hasUnsyncedChange,
@@ -331,7 +333,7 @@ async function settle(pass, key, remote) {
   const outcome = resolve({ localHash: await recordHash(record), remoteHash: remote.hash, syncedHash: pass.state[key]?.hash });
   if (outcome === 'local') return { record };
   if (outcome === 'conflict') {
-    pass.conflicts[key] = { key, local: record, remote: remote.record, remoteEtag: remote.etag, remoteKeyId: remote.keyId, detectedAt: Date.now() };
+    pass.conflicts[key] = { id: randomId(), key, local: record, remote: remote.record, remoteEtag: remote.etag, remoteKeyId: remote.keyId, detectedAt: Date.now() };
   } else {
     pass.state[key] = { etag: remote.etag, hash: remote.hash, keyId: remote.keyId };
   }
@@ -431,23 +433,30 @@ export function syncNow(fetchFn) {
 // Writes what resolving a paused conflict writes (see resolution), and remembers the bucket copy
 // as last synced, so the next pass uploads this browser's copy conditionally on conflict.remoteEtag,
 // and a bucket copy rewritten with the same contents meanwhile (re-encrypted) still counts as unchanged.
-async function applyResolution(key, choice) {
+// When `shown` is no longer the conflict paused on its record, it writes nothing and resolves to
+// { ok: false, current }, with the one that is, if any.
+async function applyResolution(shown, choice) {
+  const { key } = shown;
   const { [SYNC_STATE_KEY]: state, [SYNC_CONFLICTS_KEY]: paused = {}, [key]: local } = await api.storage.local.get([SYNC_STATE_KEY, SYNC_CONFLICTS_KEY, key]);
   const { [key]: conflict, ...conflicts } = paused;
-  if (!conflict) return;
+  if (!conflict || conflictId(conflict) !== conflictId(shown)) return { ok: false, current: conflict };
   const synced = { etag: conflict.remoteEtag, hash: await recordHash(conflict.remote), keyId: conflict.remoteKeyId };
   await api.storage.local.set({
-    ...resolution(key, choice, conflict, local, crypto.randomUUID()),
+    ...resolution(key, choice, conflict, local),
     [SYNC_STATE_KEY]: { ...state, [key]: synced },
     [SYNC_CONFLICTS_KEY]: conflicts,
   });
+  return null;
 }
 
-// Resolves a paused conflict with 'local', 'remote' or 'both' (see resolution), then syncs.
-export function resolveConflict(key, choice, fetchFn) {
+// Resolves the paused conflict the user was shown with 'local', 'remote' or 'both' (see resolution),
+// then syncs. A choice applies only to that conflict: another page may have resolved it while this
+// waited, and a newer one on the same record has copies the user hasn't seen (see applyResolution).
+export function resolveConflict(shown, choice, fetchFn) {
   return navigator.locks.request(SYNC_LOCK, async () => {
-    await navigator.locks.request(recordLock(key), () => applyResolution(key, choice));
-    if (choice === 'remote' && recordKind(key) !== 'settings') await pruneStoredFavicons();
+    const refused = await navigator.locks.request(recordLock(shown.key), () => applyResolution(shown, choice));
+    if (refused) return refused;
+    if (choice === 'remote' && recordKind(shown.key) !== 'settings') await pruneStoredFavicons();
     return runSyncPass(fetchFn);
   });
 }

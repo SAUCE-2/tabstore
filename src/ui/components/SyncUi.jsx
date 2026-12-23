@@ -15,7 +15,7 @@ import {
   resolveConflict,
   syncNow,
 } from '../../lib/sync.js';
-import { recordKind } from '../../lib/sync-plan.js';
+import { conflictId, recordKind } from '../../lib/sync-plan.js';
 import { conflictSides, syncBanner } from '../../lib/sync-view.js';
 
 const CHOICES = [
@@ -141,7 +141,8 @@ function ConflictSide({ heading, badgeVariant, side }) {
   );
 }
 
-function ConflictItem({ conflict, folders, resolving, onResolve }) {
+// `changed`: a choice was made for an earlier conflict on this record, and not applied to this one.
+function ConflictItem({ conflict, folders, resolving, changed, onResolve }) {
   const { local, remote } = conflictSides(conflict, folders);
   const choices = recordKind(conflict.key) === 'settings' ? CHOICES.filter((c) => c.choice !== 'both') : CHOICES;
   return (
@@ -150,6 +151,11 @@ function ConflictItem({ conflict, folders, resolving, onResolve }) {
         <ConflictSide heading="This browser" badgeVariant="info" side={local} />
         <ConflictSide heading="Other browser" badgeVariant="secondary" side={remote} />
       </div>
+      {changed && (
+        <Text as="p" variant="error" size="sm" role="alert" DANGEROUS_className="conflict-changed">
+          This conflict changed before your choice was applied. Choose again.
+        </Text>
+      )}
       <div className="row conflict-actions flex flex-wrap justify-end gap-2 border-t border-kumo-hairline pt-3">
         {choices.map(({ choice, label, variant }) => (
           <Button key={choice} type="button" variant={variant} size="sm" data-choice={choice} disabled={resolving} onClick={() => onResolve(conflict, choice)}>
@@ -161,21 +167,36 @@ function ConflictItem({ conflict, folders, resolving, onResolve }) {
   );
 }
 
-// A conflict being resolved: a new one on the same record has another detectedAt.
-const conflictId = (conflict) => `${conflict.key}@${conflict.detectedAt}`;
-
 function ConflictDialog({ dialogRef, entries, folders }) {
+  // Ids of the conflicts being resolved, and of those that replaced one a choice was made for.
   const [resolving, setResolving] = useState(() => new Set());
+  const [changed, setChanged] = useState(() => new Set());
+  const seen = useRef(new Set());
 
   useEffect(() => {
     if (!entries.length && dialogRef.current?.open) dialogRef.current.close();
   }, [dialogRef, entries.length]);
 
+  // Opens the dialogue once for each conflict that replaced the one a choice was made for, waiting for
+  // any other open dialogue to close. Close events don't bubble, so they are captured.
+  useEffect(() => {
+    const showChanged = () => {
+      const unseen = entries.map(conflictId).filter((id) => changed.has(id) && !seen.current.has(id));
+      if (!unseen.length || document.querySelector('dialog[open]:not(#conflict-dialog)')) return;
+      if (!dialogRef.current.open) dialogRef.current.showModal();
+      for (const id of unseen) seen.current.add(id);
+    };
+    showChanged();
+    document.addEventListener('close', showChanged, true);
+    return () => document.removeEventListener('close', showChanged, true);
+  }, [dialogRef, entries, changed]);
+
   async function handleResolve(conflict, choice) {
     const id = conflictId(conflict);
     setResolving((prev) => new Set(prev).add(id));
     try {
-      await resolveConflict(conflict.key, choice);
+      const { current } = await resolveConflict(conflict, choice);
+      if (current) setChanged((prev) => new Set(prev).add(conflictId(current)));
     } finally {
       setResolving((prev) => new Set([...prev].filter((at) => at !== id)));
     }
@@ -207,7 +228,14 @@ function ConflictDialog({ dialogRef, entries, folders }) {
 
       <div id="conflict-list" className="conflict-list flex flex-col gap-4">
         {entries.map((conflict) => (
-          <ConflictItem key={conflict.key} conflict={conflict} folders={folders} resolving={resolving.has(conflictId(conflict))} onResolve={handleResolve} />
+          <ConflictItem
+            key={conflict.key}
+            conflict={conflict}
+            folders={folders}
+            resolving={resolving.has(conflictId(conflict))}
+            changed={changed.has(conflictId(conflict))}
+            onResolve={handleResolve}
+          />
         ))}
       </div>
     </dialog>
