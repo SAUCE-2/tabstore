@@ -27,6 +27,7 @@ import {
 } from '../../lib/sync.js';
 import { CheckboxField, NativeSelect, StatusText, TextField, fieldLabelClass } from '../components/Controls.jsx';
 import { ImportForm } from '../components/ImportForm.jsx';
+import { ReadFailure } from '../components/ReadFailure.jsx';
 import { SyncFields, endpointReady, testConnection } from '../components/SyncFields.jsx';
 
 // Options has no provider presets, so its sync form uses the default preset's placeholders and region.
@@ -61,14 +62,27 @@ function downloadFile(content, type, extension) {
 }
 
 // What `read` resolves to, read again whenever one of the storage `keys` changes, with a setter for
-// changes the page shows before storage has them. Undefined until the first read.
+// changes the page shows before storage has them. Undefined until the first read. When the latest
+// read failed, the value stays as it was and the third item reads it again; else that is null.
+// OptionsContent then says so, above the options if it has them all or else in their place.
 function useStored(read, keys) {
   const [value, setValue] = useState();
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useReducer((n) => n + 1, 0);
   useEffect(() => {
     let active = true;
+    let reads = 0;
     const load = async () => {
-      const next = await read();
-      if (active) setValue(next);
+      const id = ++reads;
+      const isLatest = () => active && id === reads;
+      try {
+        const next = await read();
+        if (!isLatest()) return;
+        setValue(next);
+        setFailed(false);
+      } catch {
+        if (isLatest()) setFailed(true);
+      }
     };
     load();
     const unsubscribe = onStorageChanged((changes) => {
@@ -78,8 +92,8 @@ function useStored(read, keys) {
       active = false;
       unsubscribe();
     };
-  }, [read, keys]);
-  return [value, setValue];
+  }, [read, keys, attempt]);
+  return [value, setValue, failed ? retry : null];
 }
 
 function Card({ title, action, children }) {
@@ -97,21 +111,27 @@ function Card({ title, action, children }) {
 }
 
 export function OptionsContent({ onClose }) {
-  const [settings, setSettings] = useStored(getSettings, SETTINGS_KEYS);
-  const [needsPrivatePerm] = useStored(privateWindowNeedsPermission, NO_KEYS);
-  const [syncConfig, setSyncConfig] = useStored(getSyncConfig, SYNC_CONFIG_KEYS);
-  const [syncMessage, setSyncMessage] = useStored(readSyncStatus, SYNC_STATUS_KEYS);
+  const [settings, setSettings, retrySettings] = useStored(getSettings, SETTINGS_KEYS);
+  const [needsPrivatePerm, , retryPrivatePerm] = useStored(privateWindowNeedsPermission, NO_KEYS);
+  const [syncConfig, setSyncConfig, retrySyncConfig] = useStored(getSyncConfig, SYNC_CONFIG_KEYS);
+  const [syncMessage, setSyncMessage, retrySyncMessage] = useStored(readSyncStatus, SYNC_STATUS_KEYS);
   const loaded = [settings, needsPrivatePerm, syncConfig, syncMessage].every((value) => value !== undefined);
+  const retries = [retrySettings, retryPrivatePerm, retrySyncConfig, retrySyncMessage].filter(Boolean);
+  const failed = retries.length > 0;
 
   useEffect(() => {
-    if (!onClose && loaded) document.documentElement.dataset.ready = 'true';
-  }, [onClose, loaded]);
+    if (!onClose && (loaded || failed)) document.documentElement.dataset.ready = 'true';
+  }, [onClose, loaded, failed]);
 
-  if (!loaded) return null;
+  const unread = failed && (
+    <ReadFailure id="options-unread" message="Couldn’t read your options." onRetry={() => retries.forEach((retry) => retry())} />
+  );
+  if (!loaded) return unread || null;
   const syncReady = syncConfig.enabled && isConfigured(syncConfig);
 
   return (
     <>
+      {unread}
       <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <Text variant="heading" size="lg" as={onClose ? 'h2' : 'h1'}>
           {onClose ? 'Options' : 'TabStore options'}

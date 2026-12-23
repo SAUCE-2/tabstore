@@ -337,6 +337,74 @@ describe('TabStore', { concurrency: POOL_SIZE }, () => {
     assert.equal(await emptyState(page), null);
   });
 
+  // What a page says about a failed read, or null while it says nothing.
+  const unread = (page, id) => page.$eval(id, (el) => el.innerText.split('\n').map((line) => line.trim()).filter(Boolean)).catch(() => null);
+
+  test('a page that lists tabs says when it can’t read a change, keeps the tabs and the offered Undo, and catches up on Retry', async (t) => {
+    const { browser, pageUrl, control } = await setup(t);
+    await seed(control, 'https://example.com/a | a\nhttps://example.com/b | b');
+    const page = await openTabStore(browser, pageUrl);
+    await page.click('.tabs li:nth-child(1) .remove');
+    await until(async () => (await shown(page)).flat().join() === 'b', 'the deletion');
+    await page.waitForSelector('#status .status-undo');
+    assert.equal(await unread(page, '#tabs-unread'), null);
+
+    await page.evaluate(failReads, true);
+    await seed(control, 'https://example.com/c | c');
+    await until(() => unread(page, '#tabs-unread'), 'the failed read');
+    assert.deepEqual(await unread(page, '#tabs-unread'), ['Couldn’t read your saved tabs.', 'Retry']);
+    assert.deepEqual((await shown(page)).flat(), ['b'], 'what was read before stays');
+    assert.equal(await emptyState(page), null);
+    assert.equal(await page.$eval('#status .status-undo', (el) => el.checkVisibility()), true);
+
+    await focus(page);
+    await page.click('#tabs-unread button');
+    await inExtension(control, () => new Promise((r) => setTimeout(r, 100)));
+    assert.notEqual(await unread(page, '#tabs-unread'), null, 'still failing');
+    await page.evaluate(() => globalThis.setReadsFail(false));
+    await page.click('#tabs-unread button');
+    await until(async () => (await unread(page, '#tabs-unread')) === null, 'the message to go');
+    await until(async () => (await tree(page)).length === 2, 'both collections');
+  });
+
+  test('Options that can’t be read say so, and Retry shows them', async (t) => {
+    const { control } = await setup(t);
+    await control.evaluate(failReads, 'settings');
+    await control.click('#options');
+    await until(() => unread(control, '#options-unread'), 'the failed read');
+    assert.deepEqual(await unread(control, '#options-unread'), ['Couldn’t read your options.', 'Retry']);
+    assert.equal(await control.$('#keep-after-restore'), null);
+
+    await control.evaluate(() => globalThis.setReadsFail(false));
+    await control.click('#options-unread button');
+    await control.waitForSelector('#keep-after-restore');
+    assert.equal(await unread(control, '#options-unread'), null);
+
+    // Once they are shown, a later failed read leaves them, and what is typed in the sync form.
+    await control.type('#sync-bucket', 'typed');
+    await control.evaluate(() => globalThis.setReadsFail('settings'));
+    await inExtension(control, ({ api }) => api.storage.local.set({ settings: { keepAfterRestore: true } }));
+    await until(() => unread(control, '#options-unread'), 'the later failed read');
+    await control.evaluate(() => globalThis.setReadsFail(false));
+    await control.click('#options-unread button');
+    await until(() => control.$eval('#keep-after-restore', (el) => el.checked), 'the changed option');
+    assert.equal(await unread(control, '#options-unread'), null);
+    assert.equal(await control.$eval('#sync-bucket', (el) => el.value), 'typed');
+  });
+
+  // Firefox doesn't run evaluateOnNewDocument scripts in extension pages.
+  test('a setup page that can’t read the options says so, and Retry starts it', { skip: kind === 'firefox' }, async (t) => {
+    const { browser, onboardingUrl } = await setup(t);
+    const page = await browser.newPage();
+    await page.evaluateOnNewDocument(failReads, true);
+    await navigateReady(page, onboardingUrl);
+    assert.deepEqual(await unread(page, '#setup-unread'), ['Couldn’t read your options.', 'Retry']);
+    await page.evaluate(() => globalThis.setReadsFail(false));
+    await page.click('#setup-unread button');
+    await page.waitForSelector('#onb-keep-after-restore');
+    assert.equal(await unread(page, '#setup-unread'), null);
+  });
+
   test('search filters tabs by title or URL and hides collections with no match', async (t) => {
     const { control, site } = await setup(t);
     await save(control, await newWindow(control, [site.url('apple'), site.url('banana')]));

@@ -14,6 +14,7 @@ import { CollectionCard } from '../components/CollectionCard.jsx';
 import { FolderCard } from '../components/FolderCard.jsx';
 import { ItemMenu, MoveItemMenu } from '../components/ItemMenu.jsx';
 import { MoveDialog } from '../components/MoveDialog.jsx';
+import { ReadFailure } from '../components/ReadFailure.jsx';
 import { SelectionBar } from '../components/SelectionBar.jsx';
 import { SidebarTree } from '../components/SidebarTree.jsx';
 import { StatusToast } from '../components/StatusToast.jsx';
@@ -198,7 +199,12 @@ export function TabStoreApp() {
         />
       </header>
 
-      <SyncUi onOpenOptions={() => setOptionsOpen(true)} />
+      <div className="app-banners">
+        {page.failed && blank !== 'failed' ? (
+          <ReadFailure id="tabs-unread" message="Couldn’t read your saved tabs." onRetry={page.retry} />
+        ) : null}
+        <SyncUi onOpenOptions={() => setOptionsOpen(true)} />
+      </div>
 
       <SidebarTree
         tree={tree}
