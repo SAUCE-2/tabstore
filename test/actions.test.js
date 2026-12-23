@@ -339,6 +339,59 @@ test('with skip duplicates on, saving during a restore still skips tabs saved in
   assert.deepEqual(await store.getCollections(), [keeping]);
 });
 
+// Opens the only tab of a new collection in the current tab, which stays on its old page until
+// browser.tabs.commit(tabId). `opening` settles once the restore is done.
+async function startReplacing(t) {
+  browser.tabs.commitLater = true;
+  t.after(() => (browser.tabs.commitLater = false));
+  const { windowId, tabIds: [tabId] } = browser.openWindow([tab('old', { active: true }), { url: PAGE }]);
+  const collection = await saved('a');
+  const opening = actions.openTab(collection.id, collection.tabs[0].id, windowId, 'currentTab');
+  await flush();
+  assert.ok(browser.tabs.uncommitted.has(tabId), 'the page is loading');
+  return { windowId, tabId, collection, opening };
+}
+
+test('a saved tab opened in the current tab leaves its collection once the old page is gone', async (t) => {
+  const { tabId, collection, opening } = await startReplacing(t);
+  assert.deepEqual(await store.getCollection(collection.id), collection);
+  browser.tabs.commit(tabId);
+  await opening;
+  assert.equal(await store.getCollection(collection.id), undefined);
+});
+
+test('saving while a saved tab is replacing the current page keeps both', async (t) => {
+  const { windowId, tabId, collection, opening } = await startReplacing(t);
+  assert.deepEqual(urls((await actions.saveWindow(windowId)).tabs), [site('old')], 'the save isn’t ignored');
+  await opening;
+  assert.equal(browser.allTabs().some((x) => x.id === tabId), false);
+  assert.deepEqual(await store.getCollection(collection.id), collection);
+});
+
+test('a saved tab whose page never replaces the current one stays in its collection', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { collection, opening } = await startReplacing(t);
+  t.mock.timers.tick(15_000);
+  await opening;
+  assert.deepEqual(await store.getCollection(collection.id), collection);
+});
+
+test('a saved tab that replaces the current page during a save stays in its collection when the save closes it', async (t) => {
+  const { windowId, tabId, collection, opening } = await startReplacing(t);
+  const set = browser.storage.local.set;
+  t.after(() => (browser.storage.local.set = set));
+  browser.storage.local.set = async (items) => {
+    browser.storage.local.set = set;
+    browser.tabs.commit(tabId);
+    await flush();
+    return set(items);
+  };
+  await actions.saveWindow(windowId);
+  await opening;
+  assert.deepEqual(await store.getCollection(collection.id), collection);
+  assert.ok((await kept()).has(site('old')));
+});
+
 test('a saved tab opened in the current tab during a save isn’t closed as the page that was there', async () => {
   const { windowId } = browser.openWindow([tab('old', { active: true })]);
   const collection = await saved('a');
@@ -407,6 +460,7 @@ test('with "unload restored tabs" on, a background tab is discarded once its fir
   ]);
 
   await browser.tabs.update(d.id, { url: site('d') });
+  browser.tabs.commit(d.id);
   await flush();
   assert.equal((await browser.tabs.get(d.id)).discarded, true, 'a later navigation also counts');
 });

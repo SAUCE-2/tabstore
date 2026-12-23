@@ -138,7 +138,10 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
       async update(tabId, { url, active }) {
         const [w, t] = find(tabId);
         if (active) activate(w, t);
-        if (url !== undefined) {
+        if (url !== undefined && browser.tabs.commitLater) {
+          browser.tabs.uncommitted.set(tabId, url);
+          if (!firefox) t.pendingUrl = url;
+        } else if (url !== undefined) {
           t.url = url;
           t.discarded = false;
           tabsChanged.onUpdated.emit(tabId, { url }, view(w, t));
@@ -160,13 +163,14 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
         t.discarded = true;
         return view(w, t);
       },
-      // Chromium creates a tab before its first navigation commits: with commitLater set, new tabs
-      // stay on about:blank until commit(tabId).
+      // Creating or updating a tab resolves before its navigation commits: with commitLater set, new
+      // tabs stay on about:blank, and updated ones on their old page, until commit(tabId).
       commitLater: false,
       uncommitted: new Map(),
       commit(tabId) {
         const [w, t] = find(tabId);
         t.url = browser.tabs.uncommitted.get(tabId);
+        delete t.pendingUrl;
         browser.tabs.uncommitted.delete(tabId);
         tabsChanged.onUpdated.emit(tabId, { url: t.url }, view(w, t));
       },

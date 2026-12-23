@@ -306,32 +306,49 @@ async function createBackgroundTab(tab, windowId, discard) {
 const OPEN = {
   newBackgroundTab: (tab, windowId, { discard }) => createBackgroundTab(tab, windowId, discard),
   newForegroundTab: (tab, windowId) => api.tabs.create(tabCreateOptions(tab, windowId, { active: true })),
-  currentTab: async (tab, windowId) => {
-    const [current] = await api.tabs.query({ ...windowQuery(windowId), active: true });
-    if (!current || current.url.startsWith(pageUrl())) return OPEN.newForegroundTab(tab, windowId);
-    return api.tabs.update(current.id, { url: tab.url });
-  },
+  currentTab: replaceCurrentTab,
 };
+
+// Resolves once the browser has left the page that was there. Until then the tab reports the old
+// address, so a save would store that and close the tab: if it closes first, or takes too long, this
+// rejects and the saved tab stays in its collection. Starting waits for a running save, which could
+// otherwise close the tab as the page that was there.
+async function replaceCurrentTab(tab, windowId) {
+  const { opened, before } = await queueSaveLock(async () => {
+    const [current] = await api.tabs.query({ ...windowQuery(windowId), active: true });
+    if (!current || current.url.startsWith(pageUrl())) return { opened: await OPEN.newForegroundTab(tab, windowId) };
+    return { opened: await api.tabs.update(current.id, { url: tab.url }), before: current.url };
+  });
+  if (before === undefined || before === tab.url) return opened;
+  const replaced = await tabReady(opened.id, ({ url }) => url !== before);
+  if (!replaced) throw new Error(`Never left ${before}`);
+  return replaced;
+}
 
 // Opens the tabs in order and returns the browser tabs it opened. A URL the browser refuses to open
 // (about:newtab in Firefox, file:, javascript:) is skipped and stays in the collection, so nothing
 // is lost. The tabs that opened leave the collection unless it is locked or "Keep collections after
-// restoring" is on. A tab that replaces the current one waits for a save to finish, or the save could
-// close it as the page that was there before.
+// restoring" is on.
 async function restoreTabs(collection, tabs, windowId, where = 'newBackgroundTab', { activateFirst = false } = {}) {
   const { discardRestoredTabs: discard, keepAfterRestore } = await getSettings();
-  const open = () => openAndRemove(collection, tabs, windowId, { where, activateFirst, discard, keep: collection.locked || keepAfterRestore });
-  return where === 'currentTab' ? queueSaveLock(open) : open();
+  return openAndRemove(collection, tabs, windowId, { where, activateFirst, discard, keep: collection.locked || keepAfterRestore });
 }
 
 async function openAndRemove(collection, tabs, windowId, { keep, ...how }) {
   if (keep) return (await openInOrder(tabs, windowId, how)).created;
   return whileRestoring(collection.id, async () => {
     const { created, opened } = await openInOrder(tabs, windowId, how);
-    if (opened.size) await updateCollection(collection.id, (c) => removeTabs(c, opened));
+    const remove = () => updateCollection(collection.id, (c) => removeTabs(c, opened));
+    if (opened.size) await (how.where === 'currentTab' ? removeIfStillOpen(created, remove) : remove());
     return created;
   });
 }
+
+// A save that read the browser tabs before one was replaced stores the old page and closes it.
+const removeIfStillOpen = ([replaced], remove) =>
+  queueSaveLock(async () => {
+    if (await api.tabs.get(replaced.id).catch(() => null)) await remove();
+  });
 
 // Resolves to the browser tabs it `created` and the ids of the saved tabs that `opened`.
 async function openInOrder(tabs, windowId, { where, activateFirst, discard }) {
