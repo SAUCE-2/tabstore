@@ -1,6 +1,13 @@
 # Security
 
-TabStore keeps your tab collections and settings in your browser's extension storage, and makes no network requests of its own. Anything that lets a web page or another extension read or change that data, sends tab data anywhere, or makes TabStore open pages you didn't ask for, is a security problem. So is a release that doesn't match the source in this repository.
+TabStore keeps your tab collections, folders and settings in your browser's extension storage. It makes network requests only for sync, which is off by default, and only to the endpoint you enter:
+
+- **With sync on**, it uploads your collections, folders and settings to your bucket and downloads changes from it: when you save the sync settings, press "Sync now" or "Retry", or resolve a conflict; a few seconds after a change; when the browser starts; and every 15 minutes, or the interval you choose. They are encrypted first if you set a passphrase, and plain JSON if you don't. Setting a passphrase (in the setup guide, just before sync turns on) and opening Options also contact the bucket, to read or write its encryption details.
+- **"Test connection"** lists the bucket folder, even with sync off. It sends no tab data.
+
+Every request carries your access key ID and a signature made with your secret access key, never the secret itself. [PRIVACY.md](PRIVACY.md) has the details.
+
+Anything that lets a web page or another extension read or change what TabStore stores (including your bucket keys and encryption key), sends tab data anywhere other than your bucket, uploads it unencrypted to a folder you set a passphrase for, or makes TabStore open pages you didn't ask for, is a security problem. So is a release that doesn't match the source in this repository.
 
 ## Reporting
 
