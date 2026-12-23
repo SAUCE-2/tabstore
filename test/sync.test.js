@@ -586,6 +586,26 @@ test('a failed pass reports what went wrong, and a missing endpoint permission s
   });
 });
 
+test('a server that answers everything with a web page is never taken for a bucket', async (t) => {
+  const page = async () => new Response('<!doctype html><title>Console</title>', { headers: { etag: '"page"' } });
+  const error = 'The endpoint didn’t answer like S3 storage. Check the endpoint address.';
+  await local.set({ 'list:a': collection('a') });
+  await sync.saveSyncConfig(s3.config);
+  const { fetch } = globalThis;
+  t.after(() => (globalThis.fetch = fetch));
+  globalThis.fetch = page;
+  await assert.rejects(sync.testSyncConnection(s3.config), { message: error });
+  globalThis.fetch = fetch;
+  assert.deepEqual(await sync.syncNow(page), { ok: false, error });
+  assert.deepEqual(await sync.getSyncStatus(), { state: 'error', lastSyncAt: null, error });
+
+  // One that lists like S3 but doesn't store what it is sent.
+  const noEtag = async (url, init) => new Response(init.method === 'GET' ? '<ListBucketResult/>' : '');
+  assert.deepEqual(await sync.syncNow(noEtag), { ok: false, error });
+  assert.equal((await sync.syncNow()).ok, true);
+  assert.ok(s3.objects.has('tabstore/collections/a.json'), 'the record still counts as never uploaded');
+});
+
 test('preparing the endpoint checks the settings and asks for permission', async () => {
   const unset = { ok: false, error: 'Enter an endpoint, bucket, access key ID and secret access key.' };
   assert.deepEqual(await sync.prepareSyncEndpoint({ ...s3.config, bucket: '' }), unset);

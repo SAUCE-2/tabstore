@@ -60,6 +60,23 @@ test('list follows continuation tokens and unescapes keys and ETags', async () =
   assert.equal(calls[0].cache, 'no-store');
 });
 
+const NOT_S3 = /didn’t answer like S3 storage/;
+const webPage = () => new Response('<!doctype html><title>Console</title>', { headers: { 'content-type': 'text/html' } });
+
+test('list fails on a 200 that isn’t a listing, and takes an empty one in any form', async () => {
+  await assert.rejects(s3Client(config, fakeFetch(webPage()).fn).list('p/'), NOT_S3);
+  await assert.rejects(s3Client(config, fakeFetch(new Response('')).fn).list('p/'), NOT_S3);
+  await assert.rejects(s3Client(config, fakeFetch(new Response('<ListBucketResultX></ListBucketResultX>')).fn).list('p/'), NOT_S3);
+  for (const empty of ['<ListBucketResult/>', '<ListBucketResult />', '<?xml version="1.0"?>\n<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><KeyCount>0</KeyCount></ListBucketResult>']) {
+    assert.deepEqual(await s3Client(config, fakeFetch(new Response(empty)).fn).list('p/'), []);
+  }
+});
+
+test('put fails on a 200 without an ETag', async () => {
+  await assert.rejects(s3Client(config, fakeFetch(webPage()).fn).put('k.json', '{}', null), NOT_S3);
+  await assert.rejects(s3Client(config, fakeFetch(new Response('', { headers: { etag: '""' } })).fn).put('k.json', '{}', 'old'), NOT_S3);
+});
+
 test('put is conditional, and resolves to null when someone else wrote first', async () => {
   const { fn, calls } = fakeFetch(
     new Response('', { headers: { etag: '"new"' } }),

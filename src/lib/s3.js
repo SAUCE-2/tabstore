@@ -2,6 +2,9 @@
 // works with any S3-compatible service (Cloudflare R2, AWS S3, Backblaze B2, MinIO) through
 // path-style URLs (<endpoint>/<bucket>/<key>), which every one of them accepts. The extension has
 // host permission for the endpoint, so the bucket needs no CORS rules.
+//
+// A 200 alone doesn't make an answer S3's: a web page served at the address sends one too. A listing
+// has to be a <ListBucketResult>, and a write has to come back with an ETag, or the call fails.
 
 const encoder = new TextEncoder();
 const hex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -44,6 +47,8 @@ class S3Error extends Error {
     this.status = status;
   }
 }
+
+const notS3 = (status) => new S3Error(status, null, 'The endpoint didn’t answer like S3 storage. Check the endpoint address.');
 
 const unescapeXml = (s) => s.replace(/&(quot|amp|lt|gt|apos|#\d+|#x[\da-f]+);/gi, (_, e) =>
   ({ quot: '"', amp: '&', lt: '<', gt: '>', apos: "'" })[e.toLowerCase()] ??
@@ -97,7 +102,9 @@ async function list(bucket, prefix) {
   do {
     const response = await request(bucket, 'GET', '', { query: { 'list-type': '2', prefix, ...(token && { 'continuation-token': token }) } });
     if (response.status === 404) throw new S3Error(404, 'NoSuchBucket', 'The bucket doesn’t exist');
-    const page = listPage(await response.text());
+    const xml = await response.text();
+    if (!/<ListBucketResult[\s>/]/.test(xml)) throw notS3(response.status);
+    const page = listPage(xml);
     objects.push(...page.objects);
     token = page.token;
   } while (token);
@@ -122,7 +129,11 @@ async function put(bucket, key, body, etag) {
     if (error.status === 412) return null;
     throw error;
   }
-  if (response.status !== 404) return { etag: bareEtag(response.headers.get('etag')) };
+  if (response.status !== 404) {
+    const written = bareEtag(response.headers.get('etag'));
+    if (!written) throw notS3(response.status);
+    return { etag: written };
+  }
   // AWS answers If-Match on a missing object with 404 NoSuchKey; R2 with 412. Both mean someone
   // else changed it first.
   const code = tag(await response.text(), 'Code');
