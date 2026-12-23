@@ -437,7 +437,7 @@ async function applyResolution(key, choice) {
   if (!conflict) return;
   const synced = { etag: conflict.remoteEtag, hash: await recordHash(conflict.remote), keyId: conflict.remoteKeyId };
   await api.storage.local.set({
-    ...resolution(key, choice, conflict, local, crypto.randomUUID()),
+    ...resolution(key, choice, conflict, local),
     [SYNC_STATE_KEY]: { ...state, [key]: synced },
     [SYNC_CONFLICTS_KEY]: conflicts,
   });

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { md5, startS3Mock } from './s3-mock.js';
-import { createMarker, sealRecord, unlockMarker } from '../src/lib/encryption.js';
+import { createMarker, openRecord, sealRecord, unlockMarker } from '../src/lib/encryption.js';
 import { lookupFavicon } from '../src/lib/favicons.js';
 import { encodeRecord } from '../src/lib/sync-plan.js';
 
@@ -268,6 +268,84 @@ test('a paused record waits for the user to keep this browser’s copy, the othe
   requests.length = 0;
   assert.equal((await sync.resolveConflict('list:none', 'local')).ok, true);
   assert.equal(lists(), 1, 'with no such conflict it only syncs');
+});
+
+// A collection without its tabs' ids, to compare copies of it.
+const withoutTabIds = ({ tabs, ...record }) => ({ ...record, tabs: tabs.map(({ url, title }) => ({ url, title })) });
+const listsHere = () => Object.entries(local.items()).filter(([k]) => k.startsWith('list:')).map(([, c]) => c);
+
+test('keeping this browser’s copy of a paused record puts it back here and in the bucket once deleted here', async () => {
+  for (const key of ['list:a', 'folder:f']) {
+    await conflictOn(key);
+    const shown = conflicts()[key].local;
+    await local.remove(key);
+
+    assert.equal((await sync.resolveConflict(key, 'local')).ok, true);
+    const kept = local.items()[key];
+    assert.equal(kept?.name, 'Here', key);
+    if (key === 'list:a') assert.deepEqual(withoutTabIds(kept), withoutTabIds(shown));
+    else assert.deepEqual(kept, shown);
+    assert.deepEqual(remoteRecord(key).data, kept);
+    assert.deepEqual(conflicts(), {});
+  }
+
+  requests.length = 0;
+  const settled = await snapshot();
+  assert.equal((await sync.resolveConflict('list:a', 'local')).ok, true);
+  assert.deepEqual(await snapshot(), settled);
+  assert.deepEqual(requests, ['GET '], 'resolving again only looks for changes');
+});
+
+test('a kept copy that was deleted here reaches the bucket on a later pass, sealed, when the first one fails', async () => {
+  assert.equal(await sync.enterPassphrase('correct horse'), true);
+  await local.set({ 'list:a': collection('a') });
+  assert.equal((await sync.syncNow()).ok, true);
+  const key = await unlockMarker(s3.objects.get(MARKER).body, 'correct horse');
+  await local.set({ 'list:a': collection('a', 'Here') });
+  putRemote('list:a', null, await sealRecord(key, 'list:a', encodeRecord(collection('a', 'There'))));
+  assert.equal((await sync.syncNow()).ok, true);
+  await local.remove('list:a');
+
+  beforeRequest = () => Promise.reject(new Error('Offline'));
+  assert.deepEqual(await sync.resolveConflict('list:a', 'local'), { ok: false, error: 'Offline' });
+  beforeRequest = () => {};
+  assert.equal(local.items()['list:a'].name, 'Here');
+  assert.equal((await sync.syncNow()).ok, true);
+  assert.equal(remoteRecord('list:a').v, 2);
+  assert.deepEqual((await openRecord(key, 'list:a', remoteBody('list:a'))).record, local.items()['list:a']);
+});
+
+test('a kept copy that was deleted here meets what the other browser did since: a deletion loses to it, an edit pauses it again', async () => {
+  await conflictOn('list:a');
+  await local.remove('list:a');
+  putRemote('list:a', null);
+  assert.equal((await sync.resolveConflict('list:a', 'local')).ok, true);
+  assert.equal(local.items()['list:a'].name, 'Here');
+  assert.equal(remoteRecord('list:a').data.name, 'Here');
+
+  // As when a third browser resolved the same conflict its own way first.
+  await conflictOn('list:b');
+  await local.remove('list:b');
+  putRemote('list:b', collection('b', 'There again'));
+  assert.equal((await sync.resolveConflict('list:b', 'local')).ok, true);
+  assert.equal(local.items()['list:b'].name, 'Here');
+  assert.equal(remoteRecord('list:b').data.name, 'There again');
+  assert.deepEqual([conflicts()['list:b'].local.name, conflicts()['list:b'].remote.name], ['Here', 'There again']);
+});
+
+test('keeping both copies of a collection uploads one copy, once, with tab ids of its own', async () => {
+  await conflictOn('list:a');
+  requests.length = 0;
+  assert.equal((await sync.resolveConflict('list:a', 'both')).ok, true);
+  const copy = listsHere().find((c) => c.name === 'Here (copy)');
+  assert.deepEqual(requests, ['GET ', `PUT ${objectName(`list:${copy.id}`)}`], 'the other browser’s copy is not written again');
+  assert.deepEqual(remoteRecord(`list:${copy.id}`).data, copy);
+  assert.deepEqual(local.items()['list:a'], collection('a', 'There'));
+  assert.notEqual(copy.tabs[0].id, local.items()['list:a'].tabs[0].id);
+
+  const settled = await snapshot();
+  assert.equal((await sync.resolveConflict('list:a', 'both')).ok, true);
+  assert.deepEqual(await snapshot(), settled, 'resolving again makes no second copy');
 });
 
 test('a passphrase seals every record, and the folder then needs it', async () => {

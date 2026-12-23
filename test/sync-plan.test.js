@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { deleteTabs, moveTabs } from '../src/lib/collections.js';
 import {
   DELETED,
   canonicalJson,
@@ -20,6 +21,12 @@ import {
   resolution,
   resolve,
 } from '../src/lib/sync-plan.js';
+
+// Predictable ids: n1, n2, ...
+const ids = () => {
+  let n = 0;
+  return () => `n${++n}`;
+};
 
 test('folderPrefix normalises slashes and empty values', () => {
   assert.equal(folderPrefix(''), '');
@@ -74,23 +81,24 @@ test('remoteKey and localKey round-trip synced keys and ignore unrelated objects
   assert.equal(localKey('settings.json', 'tabstore'), null);
 });
 
-test('copyRecord copies collections and folders under a new key of the same kind', () => {
-  const collection = { id: 'c1', name: 'Reading', folderId: 'f1', createdAt: 1, updatedAt: 2, tabs: [{ id: 't1', url: 'https://a.test/', title: 'A' }] };
-  assert.deepEqual(copyRecord('list:c1', collection, 'c2', 10), {
-    key: 'list:c2',
-    record: { ...collection, id: 'c2', name: 'Reading (copy)', updatedAt: 10 },
+test('copyRecord copies collections, with new tab ids, and folders under a new key of the same kind', () => {
+  const tabs = [{ id: 't1', url: 'https://a.test/', title: 'A' }, { id: 't2', url: 'https://b.test/', title: 'B' }];
+  const collection = { id: 'c1', name: 'Reading', folderId: 'f1', createdAt: 1, updatedAt: 2, locked: true, tabs };
+  assert.deepEqual(copyRecord('list:c1', collection, { now: 10, id: ids() }), {
+    key: 'list:n1',
+    record: { ...collection, id: 'n1', name: 'Reading (copy)', updatedAt: 10, tabs: [{ ...tabs[0], id: 'n2' }, { ...tabs[1], id: 'n3' }] },
   });
-  assert.equal(copyRecord('list:c1', { ...collection, name: '' }, 'c2', 10).record.name, 'Conflict copy');
+  assert.equal(copyRecord('list:c1', { ...collection, name: '' }).record.name, 'Conflict copy');
 
   const folder = { id: 'f1', name: 'Work', parentId: 'p1', createdAt: 1, updatedAt: 2 };
-  assert.deepEqual(copyRecord('folder:f1', folder, 'f2', 20), {
-    key: 'folder:f2',
-    record: { id: 'f2', name: 'Work (copy)', parentId: 'p1', createdAt: 1, updatedAt: 20 },
+  assert.deepEqual(copyRecord('folder:f1', folder, { now: 20, id: ids() }), {
+    key: 'folder:n1',
+    record: { id: 'n1', name: 'Work (copy)', parentId: 'p1', createdAt: 1, updatedAt: 20 },
   });
-  assert.equal(copyRecord('folder:f1', { ...folder, name: '' }, 'f2', 20).record.name, 'Conflict copy');
+  assert.equal(copyRecord('folder:f1', { ...folder, name: '' }).record.name, 'Conflict copy');
 
-  assert.throws(() => copyRecord('syncConfig', {}, 'x'), /Unknown synced key/);
-  assert.throws(() => copyRecord('settings', {}, 'x'), /Cannot copy synced key/);
+  assert.throws(() => copyRecord('syncConfig', {}), /Unknown synced key/);
+  assert.throws(() => copyRecord('settings', {}), /Cannot copy synced key/);
 });
 
 test('canonicalJson produces identical output regardless of key order', () => {
@@ -174,14 +182,45 @@ test('resolve picks same, remote, local (edit beats delete) or conflict', () => 
 test('resolution writes the copies the user kept of a paused record', () => {
   const conflict = { key: 'list:c', local: { id: 'c', name: 'Here', tabs: [] }, remote: { id: 'c', name: 'There', tabs: [] } };
   const current = { id: 'c', name: 'Here again', tabs: [] };
-  assert.deepEqual(resolution('list:c', 'local', conflict, current, 'n', 5), {});
-  assert.deepEqual(resolution('list:c', 'remote', conflict, current, 'n', 5), { 'list:c': conflict.remote });
-  assert.deepEqual(resolution('list:c', 'both', conflict, current, 'n', 5), {
+  const resolved = (choice, local) => resolution('list:c', choice, conflict, local, { now: 5, id: ids() });
+  assert.deepEqual(resolved('local', current), {});
+  assert.deepEqual(resolved('remote', current), { 'list:c': conflict.remote });
+  assert.deepEqual(resolved('both', current), {
     'list:c': conflict.remote,
-    'list:n': { id: 'n', name: 'Here again (copy)', tabs: [], updatedAt: 5 },
+    'list:n1': { id: 'n1', name: 'Here again (copy)', tabs: [], updatedAt: 5 },
   });
-  assert.equal(resolution('list:c', 'both', conflict, undefined, 'n', 5)['list:n'].name, 'Here (copy)');
-  assert.throws(() => resolution('list:c', 'neither', conflict, current, 'n'), /Unknown conflict resolution choice: neither/);
+  assert.throws(() => resolved('neither', current), /Unknown conflict resolution choice: neither/);
+});
+
+test('resolution keeps this browser’s copy from the conflict once it is deleted here', () => {
+  const tab = (id) => ({ id, url: `https://${id}.test/`, title: id });
+  const conflict = {
+    key: 'list:c',
+    local: { id: 'c', name: 'Here', locked: true, updatedAt: 2, tabs: [tab('t1'), tab('t2')] },
+    remote: { id: 'c', name: 'There', updatedAt: 3, tabs: [tab('t1')] },
+  };
+  const resolved = (choice) => resolution('list:c', choice, conflict, undefined, { now: 5, id: ids() });
+  // New tab ids: the old tabs may since have moved to another collection.
+  assert.deepEqual(resolved('local'), { 'list:c': { ...conflict.local, tabs: [{ ...tab('t1'), id: 'n1' }, { ...tab('t2'), id: 'n2' }] } });
+  assert.deepEqual(resolved('remote'), { 'list:c': conflict.remote });
+  assert.equal(resolved('both')['list:n1'].name, 'Here (copy)');
+
+  const folders = { key: 'folder:f', local: { id: 'f', name: 'Here', parentId: null }, remote: { id: 'f', name: 'There', parentId: null } };
+  assert.deepEqual(resolution('folder:f', 'local', folders, undefined), { 'folder:f': folders.local });
+});
+
+test('deleting or moving a tab in one of the collections "Keep both" leaves doesn’t touch the other', () => {
+  const tabs = ['t1', 't2'].map((id) => ({ id, url: `https://${id}.test/`, title: id }));
+  const conflict = { key: 'list:c', local: { id: 'c', name: 'Here', tabs }, remote: { id: 'c', name: 'There', tabs } };
+  const [there, copy] = Object.values(resolution('list:c', 'both', conflict, conflict.local, { id: ids() }));
+  const target = { id: 'q', name: 'Target', tabs: [] };
+  assert.equal(new Set([...there.tabs, ...copy.tabs].map((t) => t.id)).size, 4, 'no tab id is in both');
+
+  const picked = new Set([there.tabs[0].id]);
+  const deleted = deleteTabs([there, copy], picked);
+  assert.deepEqual(deleted.changed.map((c) => [c.id, c.tabs.length]), [['c', 1]]);
+  const moved = moveTabs([there, copy, target], picked, 'q');
+  assert.deepEqual(moved.changed.map((c) => [c.id, c.tabs.length]), [['c', 1], ['q', 1]]);
 });
 
 test('hashes are of the canonical JSON, and listings and storage are keyed by storage key', async () => {
