@@ -53,6 +53,21 @@ const trySaveLock = (fn, fallback = null) =>
   navigator.locks.request(SAVE_LOCK, { ifAvailable: true }, (lock) => (lock ? fn() : fallback));
 const queueSaveLock = (fn) => navigator.locks.request(SAVE_LOCK, fn);
 
+// A restore takes its tabs out of the collection only once they have all opened, and holds this lock
+// on the collection until then. Meanwhile the collection doesn't count as having its tabs saved: a
+// save that skipped them as duplicates would close the only copy the restore leaves.
+const RESTORE_LOCK = 'tabstore-restore:';
+const whileRestoring = (collectionId, fn) => navigator.locks.request(RESTORE_LOCK + collectionId, { mode: 'shared' }, fn);
+
+// The collections whose tabs are saved for good, for skipping duplicates. The locks are read before
+// the collections, so a restore that ends in between has already taken its tabs out. Read the browser
+// tabs to save before calling this, so a restore that starts later can't have opened any of them.
+async function settledCollections() {
+  const { held } = await navigator.locks.query();
+  const restoring = new Set(held.map(({ name }) => name));
+  return (await getCollections()).filter((c) => !restoring.has(RESTORE_LOCK + c.id));
+}
+
 // Firefox for Android does not support pinned tabs.
 async function createPage(windowId, url) {
   const options = { ...windowQuery(windowId), url, active: true };
@@ -96,7 +111,7 @@ async function chooseTabs(tabs, settings) {
     savePinnedTabs: resolved.savePinnedTabs,
     isFirefox,
   });
-  return { eligible, toSave: resolved.skipDuplicates ? skipSavedDuplicates(eligible, await getCollections()) : eligible };
+  return { eligible, toSave: resolved.skipDuplicates ? skipSavedDuplicates(eligible, await settledCollections()) : eligible };
 }
 
 // Writes `tabs` as a new collection, or nothing when there are none.
@@ -171,7 +186,7 @@ export function saveAllWindows(windowId) {
         savePinnedTabs: settings.savePinnedTabs,
         isFirefox,
         skipDuplicates: settings.skipDuplicates,
-        existing: settings.skipDuplicates ? await getCollections() : [],
+        existing: settings.skipDuplicates ? await settledCollections() : [],
       },
     );
     if (!tabIds.length) {
@@ -301,9 +316,25 @@ const OPEN = {
 // Opens the tabs in order and returns the browser tabs it opened. A URL the browser refuses to open
 // (about:newtab in Firefox, file:, javascript:) is skipped and stays in the collection, so nothing
 // is lost. The tabs that opened leave the collection unless it is locked or "Keep collections after
-// restoring" is on.
+// restoring" is on. A tab that replaces the current one waits for a save to finish, or the save could
+// close it as the page that was there before.
 async function restoreTabs(collection, tabs, windowId, where = 'newBackgroundTab', { activateFirst = false } = {}) {
   const { discardRestoredTabs: discard, keepAfterRestore } = await getSettings();
+  const open = () => openAndRemove(collection, tabs, windowId, { where, activateFirst, discard, keep: collection.locked || keepAfterRestore });
+  return where === 'currentTab' ? queueSaveLock(open) : open();
+}
+
+async function openAndRemove(collection, tabs, windowId, { keep, ...how }) {
+  if (keep) return (await openInOrder(tabs, windowId, how)).created;
+  return whileRestoring(collection.id, async () => {
+    const { created, opened } = await openInOrder(tabs, windowId, how);
+    if (opened.size) await updateCollection(collection.id, (c) => removeTabs(c, opened));
+    return created;
+  });
+}
+
+// Resolves to the browser tabs it `created` and the ids of the saved tabs that `opened`.
+async function openInOrder(tabs, windowId, { where, activateFirst, discard }) {
   const opened = new Set();
   const created = [];
   for (const tab of tabs) {
@@ -315,10 +346,7 @@ async function restoreTabs(collection, tabs, windowId, where = 'newBackgroundTab
       // Refused by the browser: leave it in the collection.
     }
   }
-  if (opened.size && !collection.locked && !keepAfterRestore) {
-    await updateCollection(collection.id, (c) => removeTabs(c, opened));
-  }
-  return created;
+  return { created, opened };
 }
 
 export async function restoreCollection(collectionId, windowId) {
@@ -341,7 +369,8 @@ export async function restoreCollectionInNewWindow(collectionId) {
   if (!collection) return;
   const { id, tabs: [start] } = await api.windows.create({ focused: true });
   const [first] = await restoreTabs(collection, collection.tabs, id, 'newBackgroundTab', { activateFirst: true });
-  if (first) await api.tabs.remove(start.id);
+  // A save made meanwhile may have closed it already.
+  if (first) await api.tabs.remove(start.id).catch(() => {});
 }
 
 // Firefox opens a private window for an extension only if the user allowed it to run in private

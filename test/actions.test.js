@@ -274,6 +274,93 @@ test('restoring opens the tabs in the background in order and takes them out of 
   assert.deepEqual(await store.getCollections(), [], 'an emptied collection is deleted');
 });
 
+// Runs `during` once, while the restore started by `restore` is opening the tab for `url`.
+async function whileOpening(url, restore, during) {
+  const create = browser.tabs.create;
+  let result;
+  browser.tabs.create = async (options) => {
+    if (options.url === url) {
+      browser.tabs.create = create;
+      result = await during();
+    }
+    return create(options);
+  };
+  try {
+    await restore();
+  } finally {
+    browser.tabs.create = create;
+  }
+  return result;
+}
+
+// Every address that is open in a tab or in a collection.
+const kept = async () => new Set([...urls(browser.allTabs()), ...(await store.getCollections()).flatMap((c) => urls(c.tabs))]);
+
+test('with skip duplicates on, saving during a restore leaves every restored tab open or saved', async () => {
+  const saves = {
+    window: (windowId) => actions.saveWindow(windowId),
+    'all windows': (windowId) => actions.saveAllWindows(windowId),
+    'other tabs': async (windowId) => actions.saveTabs('others', tabsIn(windowId)[0]),
+    popup: (windowId) => actions.saveChosenTabs(windowId, tabsIn(windowId).map((t) => t.id)),
+  };
+  const restores = {
+    collection: (id, windowId) => actions.restoreCollection(id, windowId),
+    'some tabs': async (id, windowId) => actions.openTabs(id, new Set((await store.getCollection(id)).tabs.map((t) => t.id)), windowId),
+    'new window': (id) => actions.restoreCollectionInNewWindow(id),
+  };
+  for (const [how, save] of Object.entries(saves)) {
+    for (const [what, restore] of Object.entries(restores)) {
+      browser.reset();
+      await store.updateSettings(() => ({ skipDuplicates: true }));
+      const { windowId } = browser.openWindow([{ url: PAGE, active: true }]);
+      const collection = await saved('a', 'b', 'c');
+      await whileOpening(site('c'), () => restore(collection.id, windowId), () => save(browser.windows.focusedId()));
+      const all = await kept();
+      for (const name of ['a', 'b', 'c']) assert.ok(all.has(site(name)), `${name}: saving ${how} while restoring ${what}`);
+      assert.equal(await store.getCollection(collection.id), undefined, 'the restore still empties its collection');
+    }
+  }
+});
+
+test('with skip duplicates on, saving during a restore still skips tabs saved in other collections, or kept in this one', async () => {
+  await store.updateSettings(() => ({ skipDuplicates: true }));
+  const { windowId } = browser.openWindow([{ url: PAGE, active: true }, tab('other')]);
+  await saved('other');
+  const collection = await saved('a', 'b');
+  const result = await whileOpening(site('b'), () => actions.restoreCollection(collection.id, windowId), () => actions.saveWindow(windowId));
+  assert.deepEqual(urls(result.tabs), [site('a')]);
+
+  browser.reset();
+  await store.updateSettings(() => ({ skipDuplicates: true, keepAfterRestore: true }));
+  const again = browser.openWindow([{ url: PAGE, active: true }]);
+  const keeping = await saved('a', 'b');
+  const nothing = await whileOpening(site('b'), () => actions.restoreCollection(keeping.id, again.windowId), () => actions.saveWindow(again.windowId));
+  assert.equal(nothing, null);
+  assert.deepEqual(await store.getCollections(), [keeping]);
+});
+
+test('a saved tab opened in the current tab during a save isn’t closed as the page that was there', async () => {
+  const { windowId } = browser.openWindow([tab('old', { active: true })]);
+  const collection = await saved('a');
+  const set = browser.storage.local.set;
+  let opening;
+  browser.storage.local.set = async (items) => {
+    browser.storage.local.set = set;
+    opening = actions.openTab(collection.id, collection.tabs[0].id, windowId, 'currentTab');
+    await flush();
+    return set(items);
+  };
+  try {
+    await actions.saveWindow(windowId);
+    await opening;
+  } finally {
+    browser.storage.local.set = set;
+  }
+  const all = await kept();
+  assert.ok(all.has(site('a')), 'the opened tab');
+  assert.ok(all.has(site('old')), 'the page it would have replaced');
+});
+
 test('a URL the browser refuses stays in the collection; locked collections and "keep" keep everything', async () => {
   const { windowId } = browser.openWindow([{ url: PAGE, active: true }]);
   const refused = newCollection([tab('a'), { url: 'javascript:void(0)', title: 'js' }]);
