@@ -853,6 +853,38 @@ describe('TabStore', { concurrency: POOL_SIZE }, () => {
     assert.deepEqual(await pickedTitles(control), ['A', 'B', 'C', 'D'], 'Ctrl/Cmd+A picks every tab on screen');
   });
 
+  test('with one tab id in two collections, as sync can leave, picking or moving either tab leaves the other alone', async (t) => {
+    const { control } = await setup(t);
+    const [left, right] = await inExtension(control, async ({ store }) => {
+      const { importText } = await import('/lib/collections.js');
+      const [left, right] = importText('https://a.test/ | Left\nhttps://b.test/ | Alpha\n\nhttps://a.test/ | Right\nhttps://c.test/ | Beta');
+      right.tabs[0].id = left.tabs[0].id;
+      await store.putCollections([left, right]);
+      return [left.id, right.id];
+    });
+    const tabsIn = async (id) => (await collectionsOf(control)).find((c) => c.id === id)?.tabs.map((x) => x.title);
+    await control.type('#search', 'test');
+    await until(async () => (await picks(control)).length === 4);
+
+    await clickRow(control, 'Right');
+    assert.deepEqual(await pickedTitles(control), ['Right']);
+    assert.equal(await control.$eval('#selection-count', (el) => el.textContent), '1 selected');
+
+    await control.click('#move-selected');
+    await control.waitForSelector('#move-menu:popover-open');
+    await control.click(`#move-menu [data-target="${left}"]`);
+    await until(async () => (await tabsIn(left)).length === 3, 'the moved tab');
+    assert.deepEqual([await tabsIn(left), await tabsIn(right)], [['Left', 'Alpha', 'Right'], ['Beta']]);
+
+    await until(async () => (await picks(control)).length === 4);
+    await clickRow(control, 'Left');
+    assert.deepEqual(await pickedTitles(control), ['Left'], 'the moved tab has an id of its own');
+    await control.click('#delete-selected');
+    await control.click('#delete-selected');
+    await until(async () => (await tabsIn(left)).length === 2, 'the deletion');
+    assert.deepEqual([await tabsIn(left), await tabsIn(right)], [['Alpha', 'Right'], ['Beta']]);
+  });
+
   test('picked tabs from several collections, found by search, are copied, moved and deleted together', async (t) => {
     const { control } = await setup(t);
     await seed(control, 'https://a.test/ | Apple\nhttps://b.test/ | Banana\n\nhttps://c.test/ | Avocado\nhttps://d.test/ | Cherry\n\nhttps://e.test/ | Elder\n');

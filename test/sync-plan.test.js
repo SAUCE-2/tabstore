@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deleteTabs, moveTabs } from '../src/lib/collections.js';
+import { deleteTabs, moveTabs, tabKey } from '../src/lib/collections.js';
 import {
   DELETED,
   canonicalJson,
@@ -216,7 +216,7 @@ test('deleting or moving a tab in one of the collections "Keep both" leaves does
   const target = { id: 'q', name: 'Target', tabs: [] };
   assert.equal(new Set([...there.tabs, ...copy.tabs].map((t) => t.id)).size, 4, 'no tab id is in both');
 
-  const picked = new Set([there.tabs[0].id]);
+  const picked = new Set([tabKey(there.id, there.tabs[0].id)]);
   const deleted = deleteTabs([there, copy], picked);
   assert.deepEqual(deleted.changed.map((c) => [c.id, c.tabs.length]), [['c', 1]]);
   const moved = moveTabs([there, copy, target], picked, 'q');

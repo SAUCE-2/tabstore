@@ -5,8 +5,10 @@
 // means the top level. Functions never mutate; they return new objects, or the same one when
 // nothing changes.
 //
-// Tab ids are unique across all collections, so whatever copies a saved tab gives the copy a new id:
-// the page selects, deletes and moves tabs by id alone.
+// A tab id is unique within its collection. Whatever copies a saved tab gives the copy a new id, but
+// two collections can still hold the same one: sync merges each collection by itself, so a tab moved
+// in one browser while its old collection is edited in another ends up in both. Picked tabs are
+// therefore named by collection and tab (see tabKey), never by tab id alone.
 //
 // A locked collection can't be renamed, deleted or have tabs added, moved or removed, by hand, by
 // removing duplicates or by restoring it: restoring a locked collection always keeps its tabs.
@@ -292,17 +294,28 @@ function insertTabs(collection, tabs, beforeId, now) {
 // left empty is deleted.
 const toUpdate = (changed) => ({ changed: changed.filter((c) => c.tabs.length), deleted: changed.filter((c) => !c.tabs.length).map((c) => c.id) });
 
+// Tabs to add to a collection that holds `present`, with a new id for each whose id is taken there.
+function withFreeIds(tabs, present, id) {
+  const taken = new Set(present.map((t) => t.id));
+  return tabs.map((t) => {
+    const free = taken.has(t.id) ? { ...t, id: id() } : t;
+    taken.add(free.id);
+    return free;
+  });
+}
+
 // Moves a saved tab to just before `beforeId` in collection `toId`, which may be the one it is
 // in. A collection the move empties is deleted.
-export function moveTab(collections, fromId, tabId, toId, beforeId = null, now = Date.now()) {
+export function moveTab(collections, fromId, tabId, toId, beforeId = null, now = Date.now(), id = randomId) {
   const [from, to] = [fromId, toId].map((id) => collections.find((c) => c.id === id && !c.locked));
   const tab = from?.tabs.find((t) => t.id === tabId);
-  if (!tab || !to || tabId === beforeId) return toUpdate([]);
+  if (!tab || !to) return toUpdate([]);
   if (from === to) {
+    if (tabId === beforeId) return toUpdate([]);
     const after = insertTabs(from, [tab], beforeId, now);
     return toUpdate(after.tabs.every((t, i) => t === from.tabs[i]) ? [] : [after]);
   }
-  return toUpdate([insertTabs(to, [tab], beforeId, now), removeTab(from, tabId, now)]);
+  return toUpdate([insertTabs(to, withFreeIds([tab], to.tabs, id), beforeId, now), removeTab(from, tabId, now)]);
 }
 
 // Adds tabs that are open in the browser, as new saved tabs, just before `beforeId`.
@@ -553,8 +566,11 @@ export function formatImportSummary({ tabs, collections, folders }) {
   return imported ? `Imported ${imported}.` : '';
 }
 
-// Selecting saved tabs on the TabStore page. A selection is { selected: Set of tab ids, anchor },
-// and `order` is the ids of the tabs on screen, top to bottom, across every collection shown.
+// Names one saved tab across all collections.
+export const tabKey = (collectionId, tabId) => `${collectionId}/${tabId}`;
+
+// Selecting saved tabs on the TabStore page. A selection is { selected: Set of tab keys, anchor },
+// and `order` is the keys of the tabs on screen, top to bottom, across every collection shown.
 // A plain click selects only that tab, `toggle` (Ctrl/Cmd+click, or the checkbox) adds or removes
 // it, and `range` (Shift+click) selects from the anchor, the last tab clicked without Shift, to it.
 // A range with toggle adds to the selection; without, it replaces it.
@@ -576,28 +592,30 @@ export function limitSelection({ selected, anchor }, order) {
   return { selected: new Set([...selected].filter((id) => shown.has(id))), anchor: shown.has(anchor) ? anchor : null };
 }
 
-// The collections that hold any of the tabs, each cut down to those tabs.
-export function pickTabs(collections, tabIds) {
-  return collections.map((c) => ({ ...c, tabs: c.tabs.filter((t) => tabIds.has(t.id)) })).filter((c) => c.tabs.length);
+// The collections that hold any of the picked tabs (a Set of tab keys), each cut down to those tabs.
+export function pickTabs(collections, picked) {
+  return collections.map((c) => ({ ...c, tabs: c.tabs.filter((t) => picked.has(tabKey(c.id, t.id))) })).filter((c) => c.tabs.length);
 }
 
-// Removes the tabs from every unlocked collection. Collections left empty are deleted.
-export function deleteTabs(collections, tabIds, now = Date.now()) {
-  const holding = collections.filter((c) => !c.locked && c.tabs.some((t) => tabIds.has(t.id)));
-  return toUpdate(holding.map((c) => removeTabs(c, tabIds, now)));
+// Removes the picked tabs from unlocked collections. Collections left empty are deleted.
+export function deleteTabs(collections, picked, now = Date.now()) {
+  const unlocked = new Map(collections.filter((c) => !c.locked).map((c) => [c.id, c]));
+  const holding = pickTabs([...unlocked.values()], picked);
+  return toUpdate(holding.map(({ id, tabs }) => removeTabs(unlocked.get(id), new Set(tabs.map((t) => t.id)), now)));
 }
 
-// Moves the tabs from unlocked collections to the end of unlocked collection `targetId`, in the
+// Moves the picked tabs from unlocked collections to the end of unlocked collection `targetId`, in the
 // order of `collections`, or into a new collection when `targetId` is null. Tabs already in the
 // target stay where they are. Collections left empty are deleted.
-export function moveTabs(collections, tabIds, targetId, { now = Date.now(), id = randomId } = {}) {
+export function moveTabs(collections, picked, targetId, { now = Date.now(), id = randomId } = {}) {
   const target = collections.find((c) => c.id === targetId && !c.locked);
   if (targetId !== null && !target) return toUpdate([]);
   const sources = collections.filter((c) => c.id !== targetId && !c.locked);
-  const moving = pickTabs(sources, tabIds).flatMap((c) => c.tabs);
+  const moving = pickTabs(sources, picked).flatMap((c) => c.tabs);
   if (!moving.length) return toUpdate([]);
-  const { changed, deleted } = deleteTabs(sources, tabIds, now);
-  return { changed: [...changed, insertTabs(target || newCollection([], { now, id }), moving, null, now)], deleted };
+  const { changed, deleted } = deleteTabs(sources, picked, now);
+  const to = target || newCollection([], { now, id });
+  return { changed: [...changed, insertTabs(to, withFreeIds(moving, to.tabs, id), null, now)], deleted };
 }
 
 // Folders. Each folder and each collection only records its own parent, so moving something

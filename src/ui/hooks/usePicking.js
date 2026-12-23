@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentWindowId, openTabs } from '../../lib/actions.js';
-import { clickSelection, deleteTabs, limitSelection, moveTabs, pickTabs, singleTabDisposition } from '../../lib/collections.js';
+import { clickSelection, deleteTabs, limitSelection, moveTabs, pickTabs, singleTabDisposition, tabKey } from '../../lib/collections.js';
 import { getSettings, updateTree } from '../../lib/store.js';
 import { deletedTabsMessage, editableCount, movedMessage, pickingKey, rowClick, samePicked } from '../../lib/tabstore-page.js';
 import { hidePopoverSafe } from '../dom.js';
@@ -19,7 +19,7 @@ async function clickRow(event, collection, tab, { shown, order }, pick) {
   if (click === 'open') {
     await openTabs(collection.id, new Set([tab.id]), await currentWindowId(), singleTabDisposition(await getSettings()));
   } else {
-    pick(clickSelection(shown, order, tab.id, click));
+    pick(clickSelection(shown, order, tabKey(collection.id, tab.id), click));
   }
 }
 
@@ -42,7 +42,7 @@ async function openGroups(groups, clear) {
   for (const c of groups) await openTabs(c.id, new Set(c.tabs.map((t) => t.id)), win);
 }
 
-// The saved tabs picked on the page, limited to those shown (`order`, top to bottom), and what the
+// The saved tabs picked on the page (tab keys), limited to those shown (`order`, top to bottom), and what the
 // selection bar does with them. Delete takes two clicks; picking other tabs disarms it.
 export function usePicking(order, collections, { disabled = false, moveMenuRef, moveDialogRef, copy, applyDestructive, showStatus }) {
   const [picked, setPicked] = useState(nothing);
@@ -89,19 +89,19 @@ export function usePicking(order, collections, { disabled = false, moveMenuRef, 
       setArmed(true);
       return;
     }
-    const ids = new Set(latest.current.shown.selected);
+    const { selected } = latest.current.shown;
     clear();
-    await applyDestructive(({ collections: cols }) => deleteTabs(cols, ids), { done: deletedTabsMessage });
+    await applyDestructive(({ collections: cols }) => deleteTabs(cols, selected), { done: deletedTabsMessage });
   }, [applyDestructive, clear]);
 
   const moveTo = useCallback(
     async (targetId) => {
-      const ids = latest.current.shown.selected;
-      const message = movedMessage(collections, ids, targetId);
+      const { selected } = latest.current.shown;
+      const message = movedMessage(collections, selected, targetId);
       if (!message) return;
       hidePopoverSafe(moveMenuRef.current);
       clear();
-      await updateTree(({ collections: cols }) => moveTabs(cols, ids, targetId));
+      await updateTree(({ collections: cols }) => moveTabs(cols, selected, targetId));
       showStatus(message);
     },
     [clear, collections, moveMenuRef, showStatus],

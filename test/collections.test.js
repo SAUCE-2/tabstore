@@ -32,6 +32,7 @@ import {
   clickSelection,
   limitSelection,
   pickTabs,
+  tabKey,
   deleteTabs,
   moveTabs,
   newFolder,
@@ -802,35 +803,65 @@ test('limiting a selection to the tabs on screen drops hidden tabs and a hidden 
 });
 
 test('picking tabs keeps only collections that hold them, cut down to those tabs', () => {
-  const picked = pickTabs([stored('one', ['a', 'b']), stored('two', ['c']), stored('three', ['d', 'e'])], new Set(['b', 'd', 'e']));
+  const picked = pickTabs([stored('one', ['a', 'b']), stored('two', ['c']), stored('three', ['d', 'e'])], new Set(['one/b', 'three/d', 'three/e']));
   assert.deepEqual(picked.map((c) => [c.id, tabIdsOf(c)]), [['one', ['b']], ['three', ['d', 'e']]]);
 });
 
 test('deleting tabs across collections changes the ones that hold them and deletes emptied ones', () => {
-  const { changed, deleted } = deleteTabs([stored('one', ['a', 'b']), stored('two', ['c']), stored('three', ['d'])], new Set(['a', 'c']), 5);
+  const { changed, deleted } = deleteTabs([stored('one', ['a', 'b']), stored('two', ['c']), stored('three', ['d'])], new Set(['one/a', 'two/c']), 5);
   assert.deepEqual(changed.map((c) => [c.id, tabIdsOf(c), c.updatedAt]), [['one', ['b'], 5]]);
   assert.deepEqual(deleted, ['two']);
 });
 
 test('moving tabs appends them to the target in order, leaves tabs already there, and deletes emptied sources', () => {
   const collections = [stored('one', ['a', 'b']), stored('two', ['c', 'd']), stored('three', ['e'])];
-  const { changed, deleted } = moveTabs(collections, new Set(['b', 'c', 'e']), 'two', { now: 9 });
+  const { changed, deleted } = moveTabs(collections, new Set(['one/b', 'two/c', 'three/e']), 'two', { now: 9 });
   assert.deepEqual(changed.map((c) => [c.id, tabIdsOf(c)]), [['one', ['a']], ['two', ['c', 'd', 'b', 'e']]]);
   assert.equal(changed[1].updatedAt, 9);
   assert.deepEqual(deleted, ['three']);
 });
 
 test('moving tabs into a new collection keeps their ids and order', () => {
-  const { changed, deleted } = moveTabs([stored('one', ['a', 'b']), stored('two', ['c'])], new Set(['b', 'c']), null, { now: 7, id: () => 'new' });
+  const { changed, deleted } = moveTabs([stored('one', ['a', 'b']), stored('two', ['c'])], new Set(['one/b', 'two/c']), null, { now: 7, id: () => 'new' });
   assert.deepEqual(changed.map((c) => [c.id, tabIdsOf(c)]), [['one', ['a']], ['new', ['b', 'c']]]);
   assert.equal(changed[1].createdAt, 7);
   assert.deepEqual(deleted, ['two']);
 });
 
+// Two collections can hold the same tab id: sync merges each by itself, so a tab moved in one browser
+// while its old collection is edited in another ends up in both.
+test('picking, deleting and moving a tab leaves one with its id in another collection alone', () => {
+  const collections = [stored('one', ['x', 'a']), stored('two', ['x', 'b']), stored('three', ['c'])];
+  const picked = new Set(['two/x']);
+  assert.deepEqual(pickTabs(collections, picked).map((c) => [c.id, tabIdsOf(c)]), [['two', ['x']]]);
+  assert.deepEqual(deleteTabs(collections, picked).changed.map((c) => [c.id, tabIdsOf(c)]), [['two', ['b']]]);
+  assert.deepEqual(moveTabs(collections, picked, 'three').changed.map((c) => [c.id, tabIdsOf(c)]), [['two', ['b']], ['three', ['c', 'x']]]);
+});
+
+test('moving a tab to a collection that has its id keeps both tabs, the moved one with a new id', () => {
+  const other = { id: 'x', url: 'https://other.test/', title: 'Other' };
+  const collections = [stored('one', ['a', 'x']), { ...stored('two', ['b']), tabs: [other, ...stored('two', ['b']).tabs] }];
+  const [, x] = collections[0].tabs;
+  const id = () => 'new';
+  const expected = (tabs) => ({ changed: [{ ...collections[0], tabs: [collections[0].tabs[0]], updatedAt: 9 }, { ...collections[1], tabs, updatedAt: 9 }], deleted: [] });
+  const [, b] = collections[1].tabs;
+  assert.deepEqual(moveTabs(collections, new Set(['one/x']), 'two', { now: 9, id }), expected([other, b, { ...x, id: 'new' }]));
+  const byId = ({ changed, deleted }) => ({ changed: changed.toSorted((c, d) => c.id.localeCompare(d.id)), deleted });
+  assert.deepEqual(byId(moveTab(collections, 'one', 'x', 'two', 'b', 9, id)), expected([other, { ...x, id: 'new' }, b]));
+  assert.deepEqual(byId(moveTab(collections, 'one', 'x', 'two', 'x', 9, id)), expected([{ ...x, id: 'new' }, other, b]), 'to just before the tab with its id');
+});
+
+test('moving two tabs that share an id keeps both', () => {
+  let n = 0;
+  const { changed, deleted } = moveTabs([stored('one', ['x']), stored('two', ['x', 'a'])], new Set(['one/x', 'two/x']), null, { id: () => `n${++n}` });
+  assert.deepEqual(changed.map((c) => [c.id, tabIdsOf(c)]), [['two', ['a']], ['n1', ['x', 'n2']]]);
+  assert.deepEqual(deleted, ['one']);
+});
+
 test('moving nothing, or into a collection that is gone, changes nothing', () => {
   const collections = [stored('one', ['a']), stored('two', ['b'])];
-  assert.deepEqual(moveTabs(collections, new Set(['b']), 'two'), { changed: [], deleted: [] });
-  assert.deepEqual(moveTabs(collections, new Set(['a']), 'gone'), { changed: [], deleted: [] });
+  assert.deepEqual(moveTabs(collections, new Set(['two/b']), 'two'), { changed: [], deleted: [] });
+  assert.deepEqual(moveTabs(collections, new Set(['one/a']), 'gone'), { changed: [], deleted: [] });
 });
 
 test('a new folder has a trimmed name and a parent, and a rename never empties it', () => {
@@ -1129,10 +1160,10 @@ test('a locked collection can\'t be renamed, deleted or have tabs added, moved o
   assert.equal(renameCollection(locked, 'Reading', 3), locked);
   assert.equal(dedupeCollection(locked, 3), locked);
   assert.equal(deleteCollection(locked), locked);
-  assert.deepEqual(deleteTabs([locked], new Set([locked.tabs[0].id]), 3), { changed: [], deleted: [] });
+  assert.deepEqual(deleteTabs([locked], new Set([tabKey(locked.id, locked.tabs[0].id)]), 3), { changed: [], deleted: [] });
   const other = newCollection([tab('https://b.test/')], { now: 2, id: ids });
-  assert.deepEqual(moveTabs([locked, other], new Set([locked.tabs[0].id]), other.id, { now: 3 }), { changed: [], deleted: [] });
-  assert.deepEqual(moveTabs([locked, other], new Set([other.tabs[0].id]), locked.id, { now: 3 }), { changed: [], deleted: [] });
+  assert.deepEqual(moveTabs([locked, other], new Set([tabKey(locked.id, locked.tabs[0].id)]), other.id, { now: 3 }), { changed: [], deleted: [] });
+  assert.deepEqual(moveTabs([locked, other], new Set([tabKey(other.id, other.tabs[0].id)]), locked.id, { now: 3 }), { changed: [], deleted: [] });
   assert.deepEqual(moveTab([locked, other], locked.id, locked.tabs[0].id, other.id, null, 3), { changed: [], deleted: [] });
   assert.deepEqual(moveTab([locked, other], other.id, other.tabs[0].id, locked.id, null, 3), { changed: [], deleted: [] });
   const unlocked = setLocked(locked, false, 4);

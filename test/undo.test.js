@@ -15,6 +15,7 @@ import {
   reorderCollection,
   setLocked,
   setStarred,
+  tabKey,
 } from '../src/lib/collections.js';
 import { placeTab } from '../src/lib/placement.js';
 import { applyUndo, captureUndo, removedTabCount } from '../src/lib/undo.js';
@@ -64,7 +65,7 @@ test('captureUndo and applyUndo restore modified and deleted collections after d
   const locked = { ...newCollection([{ url: 'https://d.test/', title: 'D' }], { now: 300, id }), locked: true };
   const before = { collections: [c1, c2, locked], folders: [] };
 
-  const patch = deleteTabs(before.collections, new Set([c1.tabs[0].id, c2.tabs[0].id, locked.tabs[0].id]), 400);
+  const patch = deleteTabs(before.collections, new Set([c1, c2, locked].map((c) => tabKey(c.id, c.tabs[0].id))), 400);
   const snapshot = captureUndo(before, patch);
   assert.equal(removedTabCount(before, patch), 2);
 
@@ -153,7 +154,7 @@ test('applyUndo always advances updatedAt past both the snapshot and the current
     { now: 1000, id },
   );
   const before = { collections: [c], folders: [] };
-  const patch = deleteTabs(before.collections, new Set([c.tabs[0].id]), 1000);
+  const patch = deleteTabs(before.collections, new Set([tabKey(c.id, c.tabs[0].id)]), 1000);
   const snapshot = captureUndo(before, patch);
   const after = applyPatch(before, patch);
 
@@ -218,7 +219,7 @@ const contents = ({ collections }) =>
       return [c.id, letters];
     }),
   );
-const deleting = (id, letters) => (t) => deleteTabs(t.collections.filter((c) => c.id === id), new Set(letters.split('').map(idOf)), 200);
+const deleting = (id, letters) => (t) => deleteTabs(t.collections, new Set(letters.split('').map((letter) => tabKey(id, idOf(letter)))), 200);
 const moving = (letter, from, to, before) => (t) => placeTab(t.collections, { collectionId: from, tabId: idOf(letter) }, to, before && idOf(before));
 const editing = (id, change) => (t) => ({ changed: t.collections.filter((c) => c.id === id).map(change) });
 
@@ -251,7 +252,7 @@ test('undo keeps tabs added to the collection since, and puts the deleted ones b
 test('undo leaves a tab moved out since where it is now', () => {
   const before = tree(named('A', 'xyv'), named('B', 'z'));
   assert.deepEqual(contents(undoAfter(before, deleting('A', 'x'), moving('y', 'A', 'B'))), { A: 'xv', B: 'zy' });
-  const toNew = (t) => moveTabs(t.collections, new Set([idOf('y')]), null, { id: () => 'C' });
+  const toNew = (t) => moveTabs(t.collections, new Set([tabKey('A', idOf('y'))]), null, { id: () => 'C' });
   assert.deepEqual(contents(undoAfter(before, deleting('A', 'x'), toNew)), { A: 'xv', B: 'z', C: 'y' });
   // Moving every other tab out deletes the collection.
   const emptied = undoAfter(before, deleting('A', 'x'), moving('y', 'A', 'B'), moving('v', 'A', 'B'));
@@ -374,7 +375,7 @@ test('undo leaves every tab, moved or put back, complete', () => {
   const a = { id: 'a', name: 'Work', createdAt: 100, updatedAt: 100, tabs: [x, y, v] };
   const b = { id: 'b', name: 'Home', createdAt: 110, updatedAt: 110, tabs: [z, w] };
   const move = (from, to, { id }, now) => (t) => moveTab(t.collections, from, id, to, null, now);
-  const after = undoAfter(tree(a, b), (t) => deleteTabs(t.collections, new Set([x.id]), 200), move('b', 'a', z, 300), move('a', 'b', y, 400));
+  const after = undoAfter(tree(a, b), (t) => deleteTabs(t.collections, new Set([tabKey('a', x.id)]), 200), move('b', 'a', z, 300), move('a', 'b', y, 400));
   assert.deepEqual(after, tree({ ...a, updatedAt: 900, tabs: [x, v, z] }, { ...b, updatedAt: 400, tabs: [w, y] }));
 });
 
