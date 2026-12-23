@@ -460,8 +460,9 @@ test('conflicting folder edits show side-by-side in the dialogue and resolve cle
   assert.equal((await runSync(pageA)).ok, true);
   assert.equal((await runSync(pageB)).ok, true);
 
-  await pageB.waitForSelector('#sync-banner:not([hidden])');
-  assert.match(await pageB.$eval('#sync-banner', (el) => el.textContent), /1 collection and 1 folder paused with a sync conflict/);
+  // Sync stores each conflict as it finds it, so the banner names one before it names both.
+  const bothPaused = /1 collection and 1 folder paused with a sync conflict/;
+  await until(async () => bothPaused.test(await pageB.$eval('#sync-banner', (el) => el.textContent)), 'both conflicts in the banner');
 
   await pageB.click('#open-conflicts');
   await pageB.waitForSelector('#conflict-dialog[open]');
