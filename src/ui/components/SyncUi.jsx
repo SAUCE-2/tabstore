@@ -176,6 +176,13 @@ function ConflictDialog({ dialogRef, entries, folders }) {
     if (!entries.length && dialogRef.current?.open) dialogRef.current.close();
   }, [dialogRef, entries.length]);
 
+  // The dialogue closes while no conflict is paused, so it opens again to show one that replaced the
+  // one a choice was made for.
+  const hasChanged = entries.some((conflict) => changed.has(conflictId(conflict)));
+  useEffect(() => {
+    if (hasChanged && !dialogRef.current?.open) dialogRef.current?.showModal();
+  }, [dialogRef, hasChanged]);
+
   async function handleResolve(conflict, choice) {
     const id = conflictId(conflict);
     setResolving((prev) => new Set(prev).add(id));

@@ -608,7 +608,12 @@ test('a choice in a second TabStore page waits for the conflict to be shown agai
 
   const secondA = await openTabStore(a.browser, a.pageUrl);
   const pages = [pageA, secondA];
-  const click = (page, selector) => page.$eval(selector, (el) => el.click());
+  // A real click, which a closed dialogue can't take, on the page brought to the front.
+  const click = async (page, selector) => {
+    await inExtension(page, async ({ api }) => api.tabs.update((await api.tabs.getCurrent()).id, { active: true }));
+    await page.waitForSelector(selector, { visible: true });
+    await page.click(selector);
+  };
   for (const page of pages) {
     await until(async () => page.$('#open-conflicts'), 'conflict banner');
     await click(page, '#open-conflicts');
@@ -630,8 +635,8 @@ test('a choice in a second TabStore page waits for the conflict to be shown agai
   }
   await inExtension(pageA, () => globalThis.releaseSync());
 
-  await until(async () => secondA.$('.conflict-changed'), 'the second page to say the conflict changed');
-  assert.match(await secondA.$eval('#conflict-dialog', (el) => el.textContent), /From B · 2 tabs/, 'it shows the current conflict');
+  await secondA.waitForSelector('#conflict-dialog[open] .conflict-changed', { visible: true, timeout: 5000 });
+  assert.match(await secondA.$eval('#conflict-dialog', (el) => el.innerText), /From B · 2 tabs/, 'it shows the current conflict');
   assert.equal(await pageA.$('.conflict-changed'), null);
   assert.equal((await runSync(pageB)).ok, true);
   assert.deepEqual(await getCollections(pageB), [newer], 'B keeps its new tab');

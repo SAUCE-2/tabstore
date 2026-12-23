@@ -122,7 +122,10 @@ function otherBrowser() {
 async function snapshot() {
   const items = structuredClone(local.items());
   delete items.syncStatus;
-  for (const conflict of Object.values(items.syncConflicts ?? {})) delete conflict.detectedAt;
+  for (const conflict of Object.values(items.syncConflicts ?? {})) {
+    delete conflict.id;
+    delete conflict.detectedAt;
+  }
   return { items, bucket: Object.fromEntries([...s3.objects].map(([k, { body }]) => [k, body])) };
 }
 
@@ -354,7 +357,9 @@ test('keeping both copies of a collection uploads one copy, once, with tab ids o
   assert.notEqual(copy.tabs[0].id, local.items()['list:a'].tabs[0].id);
 });
 
-test('a choice applies only to the conflict it was made for, not to one paused on the same record since', async () => {
+test('a choice applies only to the conflict it was made for, not to one paused on the same record since', async (t) => {
+  // Every conflict is found at the same moment, so the time can't tell them apart.
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
   const there = { ...collection('a', 'There'), tabs: [{ id: 't1', url: 'https://example.com/a', title: 'a' }] };
   const newer = { ...there, tabs: [...there.tabs, { id: 't2', url: 'https://example.com/new', title: 'New' }] };
   const choices = ['local', 'remote', 'both'];
@@ -406,6 +411,19 @@ test('a choice applies only to the conflict it was made for, not to one paused o
       assert.deepEqual(conflicts(), {});
     }
   }
+});
+
+test('a conflict paused by a version that gave it no id is told apart by when it was found', async () => {
+  await conflictOn('list:a');
+  const shown = conflicts()['list:a'];
+  delete shown.id;
+  await local.set({ syncConflicts: { 'list:a': shown } });
+  putRemote('list:a', collection('a', 'There again'));
+  assert.deepEqual(await sync.resolveConflict({ ...shown, detectedAt: shown.detectedAt - 1 }, 'local'), { ok: false, current: shown });
+  assert.equal((await sync.resolveConflict(shown, 'local')).ok, true);
+  const current = conflicts()['list:a'];
+  assert.equal(current.remote.name, 'There again');
+  assert.deepEqual(await sync.resolveConflict(shown, 'local'), { ok: false, current });
 });
 
 test('a passphrase seals every record, and the folder then needs it', async () => {
@@ -517,6 +535,7 @@ test('turning encryption on seals a paused conflict’s bucket copy without reso
   // The other browser changes b again after this browser paused it.
   putRemote('list:b', collection('b', 'There again'));
   const pausedB = conflicts()['list:b'];
+  const { id } = conflicts()['list:a'];
 
   assert.equal(await sync.enterPassphrase('correct horse'), true);
   assert.equal((await sync.syncNow()).ok, true);
@@ -525,6 +544,8 @@ test('turning encryption on seals a paused conflict’s bucket copy without reso
   assert.deepEqual(Object.keys(conflicts()), ['list:a', 'list:b']);
   assert.equal(conflicts()['list:a'].remoteEtag, s3.objects.get(objectName('list:a')).etag);
   assert.equal(conflicts()['list:a'].remoteKeyId, keyId);
+  assert.ok(id);
+  assert.equal(conflicts()['list:a'].id, id, 'a is still the same conflict');
   assert.deepEqual(conflicts()['list:b'], pausedB, 'b still remembers the copy it paused on');
 
   // Sealed once; b's bucket copy is only read again, as it isn't the one b paused on.

@@ -3,6 +3,7 @@
 // every pass across all extension contexts. What each step decides lives in sync-plan.js and
 // encryption.js; this file reads and writes storage, the bucket, alarms and permissions.
 
+import { randomId } from './collections.js';
 import { SETTINGS_LOCK, TREE_LOCK, api, isFirefox, pruneStoredFavicons } from './store.js';
 import { endpointOrigin, originPattern, s3Client } from './s3.js';
 import { MARKER_NAME, MissingMarkerError, createMarker, markerKeyId, openRecord, sealRecord, sealingKey, unlockMarker } from './encryption.js';
@@ -332,7 +333,7 @@ async function settle(pass, key, remote) {
   const outcome = resolve({ localHash: await recordHash(record), remoteHash: remote.hash, syncedHash: pass.state[key]?.hash });
   if (outcome === 'local') return { record };
   if (outcome === 'conflict') {
-    pass.conflicts[key] = { key, local: record, remote: remote.record, remoteEtag: remote.etag, remoteKeyId: remote.keyId, detectedAt: Date.now() };
+    pass.conflicts[key] = { id: randomId(), key, local: record, remote: remote.record, remoteEtag: remote.etag, remoteKeyId: remote.keyId, detectedAt: Date.now() };
   } else {
     pass.state[key] = { etag: remote.etag, hash: remote.hash, keyId: remote.keyId };
   }
