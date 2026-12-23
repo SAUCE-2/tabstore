@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { Banner } from '@cloudflare/kumo/components/banner';
 import { Button } from '@cloudflare/kumo/components/button';
 import { LayerCard } from '@cloudflare/kumo/components/layer-card';
@@ -21,6 +21,7 @@ import { firstSyncMessage, passphraseMismatch, readSyncForm } from '../../lib/sy
 import { enterPassphrase, getSyncConfig, isConfigured, saveSyncConfig, syncNow } from '../../lib/sync.js';
 import { CheckboxField, StatusText, TextField } from '../components/Controls.jsx';
 import { ImportForm } from '../components/ImportForm.jsx';
+import { ReadFailure } from '../components/ReadFailure.jsx';
 import { SyncFields, endpointReady, testConnection } from '../components/SyncFields.jsx';
 
 const STEP_LABELS = { preferences: 'Preferences', sync: 'S3 sync', done: 'Ready' };
@@ -56,16 +57,20 @@ export function OnboardingApp() {
   const [imports, setImports] = useState([]);
   const [sync, setSync] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [unread, setUnread] = useState(false);
+  const [attempt, retry] = useReducer((n) => n + 1, 0);
   const importRef = useRef(null);
 
   useEffect(() => {
     let active = true;
-    Promise.all([getSettings(), getSyncConfig()]).then(([settings, config]) => {
-      if (!active) return;
-      setKeepAfterRestore(settings.keepAfterRestore);
-      setSync(syncedTo(config, false));
-      setSavedConfig(config);
-    });
+    Promise.all([getSettings(), getSyncConfig()])
+      .then(([settings, config]) => {
+        if (!active) return;
+        setKeepAfterRestore(settings.keepAfterRestore);
+        setSync(syncedTo(config, false));
+        setSavedConfig(config);
+      })
+      .catch(() => active && setUnread(true));
     const unsubscribe = onStorageChanged((changes) => {
       if (changes.settings) getSettings().then((s) => active && setKeepAfterRestore(s.keepAfterRestore));
     });
@@ -73,13 +78,13 @@ export function OnboardingApp() {
       active = false;
       unsubscribe();
     };
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
-    if (savedConfig) document.documentElement.dataset.ready = 'true';
-  }, [savedConfig]);
+    if (savedConfig || unread) document.documentElement.dataset.ready = 'true';
+  }, [savedConfig, unread]);
 
-  if (!savedConfig) return null;
+  if (!savedConfig) return unread ? <ReadFailure id="setup-unread" message="Couldn’t read your options." onRetry={retry} /> : null;
 
   const toggleKeep = (event) => {
     const checked = event.target.checked;

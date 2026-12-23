@@ -22,7 +22,8 @@ async function follow(changes, { setUrlDisplay, setFavicons, loadTree }) {
 // The saved collections and folders, the URL display setting and cached favicons, kept up to date
 // as storage changes. `onLoad` (stable) gets the first { collections, folders } in the render that
 // sets `initialised`, and html[data-ready] marks that render for the browser tests. While the tree
-// can't be read, `failed` is set, so the page never shows it as empty, and `retry` reads it all again.
+// can't be read, `failed` is set, so the page never shows it as empty or passes an old one off as
+// current, and `retry` reads it all again.
 export function useTabStoreData(onLoad) {
   const [initialised, setInitialised] = useState(false);
   const [failed, setFailed] = useState(false);

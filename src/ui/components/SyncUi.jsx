@@ -67,7 +67,7 @@ function SyncBanner({ banner, onOpenConflicts, onOpenOptions }) {
       role="alert"
       hidden={!banner}
       className={[
-        'app-banner sync-banner flex flex-wrap items-center gap-3 border-b border-kumo-line px-4 py-2 text-sm',
+        'sync-banner flex flex-wrap items-center gap-3 border-b border-kumo-line px-4 py-2 text-sm',
         isError ? 'is-error bg-kumo-danger-tint' : 'bg-kumo-warning-tint',
       ].join(' ')}
     >
