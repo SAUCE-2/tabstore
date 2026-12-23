@@ -1113,9 +1113,10 @@ describe('TabStore', { concurrency: POOL_SIZE }, () => {
 
     await omnibox(control, (o, url) => o.enter(url, 'currentTab'), site.url('banana'));
     await until(async () => (await windowState(control, win)).tabs[0]?.url === site.url('banana'), 'currentTab to navigate');
+    // It leaves its collection once the browser has left the old page.
+    await until(async () => (await collectionsOf(control)).length === 0, 'the opened tab to leave its collection');
     state = await windowState(control, win);
     assert.deepEqual(state.tabs.map((x) => [x.url, x.active]), [[site.url('banana'), true], [site.url('apple'), false]], 'currentTab replaces the active tab');
-    assert.deepEqual(state.collections, []);
   });
 
   test('pressing Enter on typed words opens the TabStore page searching for them', async (t) => {
