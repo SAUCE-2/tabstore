@@ -1186,22 +1186,15 @@ test('tabCreateOptions sets discarded and title only for background tabs on Fire
   assert.deepEqual(tabCreateOptions(saved, undefined), { url: 'https://a.test/', active: false });
 });
 
-test('defaultPopupSelection picks all tabs unless multiple tabs are highlighted', () => {
-  const oneHighlighted = [
-    { id: 1, highlighted: true },
-    { id: 2, highlighted: false },
-    { id: 3, highlighted: false },
-  ];
-  assert.deepEqual([...defaultPopupSelection(oneHighlighted)], [1, 2, 3]);
-
-  const multiHighlighted = [
-    { id: 1, highlighted: true },
-    { id: 2, highlighted: false },
-    { id: 3, highlighted: true },
-  ];
-  assert.deepEqual([...defaultPopupSelection(multiHighlighted)], [1, 3]);
-
-  assert.deepEqual([...defaultPopupSelection([])], []);
+test('the popup starts with every saveable tab checked, or only the highlighted ones when several tabs are highlighted', () => {
+  const open = (...highlighted) => ['https://a.test/', 'https://excluded.test/', 'about:blank', PAGE, 'https://c.test/'].map((url, id) => tab(url, { id, highlighted: highlighted.includes(id) }));
+  const checked = (tabs) => [...defaultPopupSelection(tabs, tabsToSave(tabs, EXTENSION, ['excluded.test']))];
+  assert.deepEqual(checked(open(0)), [0, 4]);
+  assert.deepEqual(checked(open(1)), [0, 4], 'one highlighted tab is only the active one');
+  assert.deepEqual(checked(open(0, 4)), [0, 4]);
+  for (const unsaveable of [1, 2, 3]) assert.deepEqual(checked(open(0, unsaveable)), [0], 'a highlighted tab that can\'t be saved still counts');
+  assert.deepEqual(checked(open(1, 2)), [], 'nothing the user highlighted can be saved');
+  assert.deepEqual(checked([]), []);
 });
 
 test('unlockedCollections excludes locked collections and sorts starred first, then by position', () => {

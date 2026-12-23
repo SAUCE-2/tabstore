@@ -168,6 +168,25 @@ describe('Action popup', () => {
     assert.equal(await popup.$eval('#tab-count', (el) => el.textContent), '2 of 3 tabs');
   });
 
+  test('leaves unhighlighted tabs unchecked when only one of the highlighted tabs can be saved', async (t) => {
+    const { browser, popupUrl, control, site } = await setup(t);
+    const popup = await browser.newPage();
+    const win = await newWindow(control, [site.url('a'), site.url('c')]);
+    await inExtension(
+      control,
+      async ({ api }, windowId) => {
+        await api.tabs.create({ windowId, url: 'about:blank', index: 1, active: false });
+        await api.tabs.highlight({ windowId, tabs: [0, 1] });
+      },
+      win,
+    );
+    await navigateReady(popup, `${popupUrl}?windowId=${win}`);
+    const checked = await popup.$$eval('#tab-list li', (els) =>
+      els.map((li) => [li.querySelector('.popup-tab-title').textContent, li.querySelector('.pick').checked]),
+    );
+    assert.deepEqual(checked, [['a', true], ['c', false]]);
+  });
+
   test('unchecking "Close saved tabs" saves tabs without closing them or opening TabStore', async (t) => {
     const { browser, popupUrl, control, site } = await setup(t);
     const popup = await browser.newPage();

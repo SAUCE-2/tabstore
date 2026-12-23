@@ -43,7 +43,7 @@ async function placeTabOrLinks(page, item, toId, beforeId = null) {
   const saved = item.links.length ? await saveInto(item.links, toId, beforeId) : [];
   if (!saved.length) {
     page.showStatus(
-      'Nothing saved: the drop had only TabStore pages, never-saved sites or pages the browser won’t reopen, or the collection is locked.',
+      'Nothing saved: the drop had only TabStore pages, never-saved sites, blank pages or pages the browser won’t reopen, or the collection is locked.',
     );
   }
 }

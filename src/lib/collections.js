@@ -17,12 +17,11 @@ export function newCollection(tabs, { name = '', now = Date.now(), id = randomId
   return { id: id(), name: name.trim(), createdAt: now, updatedAt: now, tabs: tabs.map((t) => toTab(t, id)) };
 }
 
-// Which saveable open tabs start checked in the popup: if more than one is highlighted in the
-// browser, only the highlighted ones; otherwise all of them.
-export function defaultPopupSelection(tabs) {
-  const highlighted = tabs.filter((t) => t.highlighted);
-  const picked = highlighted.length > 1 ? highlighted : tabs;
-  return new Set(picked.map((t) => t.id));
+// Which of a window's `saveable` tabs start checked in the popup: if more than one of `windowTabs` is
+// highlighted, saveable or not, only the highlighted ones; otherwise all of them.
+export function defaultPopupSelection(windowTabs, saveable) {
+  const several = windowTabs.filter((t) => t.highlighted).length > 1;
+  return new Set(saveable.filter((t) => t.highlighted || !several).map((t) => t.id));
 }
 
 // Until a new tab's first page arrives, Chromium reports its URL as '' (or about:blank) and where it
