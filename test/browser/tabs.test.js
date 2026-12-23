@@ -3,7 +3,7 @@
 import { availableParallelism } from 'node:os';
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBrowserPool, inExtension, kind, newWindow, openTabStore, retryDetached, startSite, until } from './harness.js';
+import { createBrowserPool, inExtension, kind, navigateReady, newWindow, openTabStore, retryDetached, startSite, until } from './harness.js';
 
 const POOL_SIZE = Math.min(3, availableParallelism());
 const pool = createBrowserPool(POOL_SIZE);
@@ -47,6 +47,24 @@ const shown = (page) => page.$$eval('.collection', (els) => els.map((el) => [...
 const tree = (page) =>
   page.$$eval('#tree [role="treeitem"] > .node', (els) => els.map((el) => [el.querySelector('.label').textContent, Number(el.querySelector('.count').textContent)]));
 const titles = (collections) => collections.map((c) => c.tabs.map((x) => x.title));
+// What the page says when it lists nothing, as [message, link or button], or null while it is hidden.
+const emptyState = (page) =>
+  page.$eval('#empty', (el) => (el.hidden ? null : el.innerText.split('\n').map((line) => line.trim()).filter(Boolean)));
+// Runs inside a TabStore page: setReadsFail(which) makes its storage reads reject from then on, all of
+// them (true), none (false) or those of one key.
+function failReads(which) {
+  const local = (globalThis.browser ?? globalThis.chrome)?.storage?.local;
+  if (!local) return;
+  globalThis.setReadsFail = (next) => (which = next);
+  for (const name of ['get', 'getKeys']) {
+    const read = local[name]?.bind(local);
+    if (!read) continue;
+    local[name] = async (...args) => {
+      if (which === true || (which && args[0] === which)) throw new Error('storage read failed');
+      return read(...args);
+    };
+  }
+}
 // Picks an action from the selected sidebar item’s menu.
 async function menu(page, action) {
   await page.click('#tree [aria-selected="true"] > .node .node-menu');
@@ -273,6 +291,50 @@ describe('TabStore', { concurrency: POOL_SIZE }, () => {
     await control.click('#item-menu [data-action="delete"]');
     await until(async () => (await collectionsOf(control)).length === 0);
     await until(() => other.$eval('#empty', (el) => !el.hidden));
+  });
+
+  // Firefox doesn't run evaluateOnNewDocument scripts in extension pages.
+  test('saved tabs that can’t be read as the page opens are never shown as none', { skip: kind === 'firefox' }, async (t) => {
+    const { browser, pageUrl, control } = await setup(t);
+    await seed(control, 'https://example.com/a | a\n\nhttps://example.com/b | b');
+    const [, second] = await collectionsOf(control);
+    const everything = () => inExtension(control, ({ api }) => api.storage.local.get(null));
+    const before = await everything();
+
+    const page = await browser.newPage();
+    await page.evaluateOnNewDocument(failReads, true);
+    await navigateReady(page, `${pageUrl}#${second.id}`);
+    assert.deepEqual(await emptyState(page), ['Couldn’t read your saved tabs.', 'Retry']);
+    assert.equal(await page.$eval('#total-tabs', (el) => el.checkVisibility()), false, 'the sidebar doesn’t say 0 tabs');
+    assert.deepEqual(await everything(), before, 'nothing was written');
+
+    await page.evaluate(() => globalThis.setReadsFail(false));
+    await focus(page);
+    await page.click('#retry-read');
+    await until(async () => (await shown(page)).length === 1, 'the collection in the address');
+    assert.deepEqual(await shown(page), [second.tabs.map((x) => x.title)]);
+    assert.equal(await emptyState(page), null);
+    assert.equal(await page.$eval('#total-tabs', (el) => el.checkVisibility() && el.textContent), '2 tabs');
+  });
+
+  test('an empty page that can’t read tabs saved since says so, and Retry shows them even without the icons', async (t) => {
+    const { browser, pageUrl, control } = await setup(t);
+    const page = await openTabStore(browser, pageUrl);
+    assert.deepEqual(await emptyState(page), ['No saved tabs.', 'Setup guide']);
+    await page.evaluate(failReads, true);
+    await seed(control, 'https://example.com/a | a');
+    const failed = async () => (await emptyState(page))?.[0] === 'Couldn’t read your saved tabs.';
+    await until(failed, 'the failed read');
+
+    await focus(page);
+    await page.click('#retry-read');
+    await inExtension(control, () => new Promise((r) => setTimeout(r, 100)));
+    assert.equal(await failed(), true, 'still failing');
+    // Only Firefox keeps the icons in storage.
+    await page.evaluate(() => globalThis.setReadsFail('favicons'));
+    await page.click('#retry-read');
+    await until(async () => (await shown(page)).flat().join() === 'a', 'the saved tab');
+    assert.equal(await emptyState(page), null);
   });
 
   test('search filters tabs by title or URL and hides collections with no match', async (t) => {

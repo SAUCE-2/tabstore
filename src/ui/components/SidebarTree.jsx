@@ -157,6 +157,7 @@ function TreeLevel({
 export function SidebarTree({
   tree,
   treeRef,
+  countKnown,
   showAll,
   selectedId,
   tabStopId,
@@ -193,7 +194,7 @@ export function SidebarTree({
               Collections
             </button>
           </h2>
-          <span id="total-tabs" className="count inline-flex items-center">
+          <span id="total-tabs" className="count inline-flex items-center" hidden={!countKnown}>
             <Badge variant="secondary" className="tabular-nums">
               {plural(tree.tabCount, 'tab')}
             </Badge>

@@ -4,12 +4,12 @@ import { Button } from '@cloudflare/kumo/components/button';
 import { Empty } from '@cloudflare/kumo/components/empty';
 import { Input } from '@cloudflare/kumo/components/input';
 import { Text } from '@cloudflare/kumo/components/text';
-import { MagnifyingGlass, SlidersHorizontal, Tray } from '@phosphor-icons/react';
+import { MagnifyingGlass, SlidersHorizontal, Tray, WarningCircle } from '@phosphor-icons/react';
 import { currentWindowId, isFirefox, restoreCollectionDefault } from '../../lib/actions.js';
 import { deleteTabs, newFolder, renameCollection, renameFolder } from '../../lib/collections.js';
 import { faviconSrc } from '../../lib/favicons.js';
 import { api, updateCollection, updateTree } from '../../lib/store.js';
-import { ALL, deletedTabsMessage, newFolderParentId, pageView } from '../../lib/tabstore-page.js';
+import { ALL, blankState, deletedTabsMessage, newFolderParentId, pageView } from '../../lib/tabstore-page.js';
 import { CollectionCard } from '../components/CollectionCard.jsx';
 import { FolderCard } from '../components/FolderCard.jsx';
 import { ItemMenu, MoveItemMenu } from '../components/ItemMenu.jsx';
@@ -64,7 +64,7 @@ export function TabStoreApp() {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const search = useSearch();
   const page = useSelectedItem();
-  const { initialised, collections, folders, tree, selectedId, favicons, urlDisplay, loadTree, select } = page;
+  const { collections, folders, tree, selectedId, favicons, urlDisplay, loadTree, select } = page;
   const { status, show: showStatus, showUndo, clear: clearStatus, pause: pauseStatus, resume: resumeStatus, undo } = useStatus();
   const treeRef = useRef(null);
   const moveMenuRef = useRef(null);
@@ -143,6 +143,7 @@ export function TabStoreApp() {
   const handleRemoveTab = useCallback((collection, tab) => removeTab(applyDestructive, collection, tab), [applyDestructive]);
   const getFaviconUrl = useCallback((url) => faviconSrc(url, { isFirefox, extensionUrl, cache: favicons }), [favicons]);
   const hasContent = collections.length + (showAll ? 0 : folders.length) > 0;
+  const blank = blankState({ initialised: page.initialised, failed: page.failed, hasContent });
 
   return (
     <div className="app app-shell bg-kumo-canvas text-kumo-default">
@@ -202,6 +203,7 @@ export function TabStoreApp() {
       <SidebarTree
         tree={tree}
         treeRef={treeRef}
+        countKnown={blank !== 'failed'}
         showAll={showAll}
         selectedId={selectedId}
         tabStopId={page.tabStopId}
@@ -259,24 +261,38 @@ export function TabStoreApp() {
         <div
           id="empty"
           className="app-main flex flex-col items-center justify-center p-8"
-          hidden={!initialised || hasContent}
+          hidden={!blank}
           data-drop="new"
         >
-          <Empty
-            size="base"
-            className="max-w-md border-dashed bg-kumo-base/70"
-            icon={<Tray size={40} weight="light" className="text-kumo-subtle" aria-hidden="true" />}
-            title="No saved tabs."
-            contents={
-              <a
-                id="open-onboarding"
-                href="onboarding.html"
-                className="text-sm font-medium text-kumo-link no-underline hover:underline"
-              >
-                Setup guide
-              </a>
-            }
-          />
+          {blank === 'failed' ? (
+            <Empty
+              size="base"
+              className="max-w-md border-dashed bg-kumo-base/70"
+              icon={<WarningCircle size={40} weight="light" className="text-kumo-danger" aria-hidden="true" />}
+              title="Couldn’t read your saved tabs."
+              contents={
+                <Button id="retry-read" type="button" size="sm" onClick={page.retry}>
+                  Retry
+                </Button>
+              }
+            />
+          ) : (
+            <Empty
+              size="base"
+              className="max-w-md border-dashed bg-kumo-base/70"
+              icon={<Tray size={40} weight="light" className="text-kumo-subtle" aria-hidden="true" />}
+              title="No saved tabs."
+              contents={
+                <a
+                  id="open-onboarding"
+                  href="onboarding.html"
+                  className="text-sm font-medium text-kumo-link no-underline hover:underline"
+                >
+                  Setup guide
+                </a>
+              }
+            />
+          )}
         </div>
       )}
 

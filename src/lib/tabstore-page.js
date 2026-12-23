@@ -30,6 +30,14 @@ export function shownId(selectedId, collections, folders, tree) {
   return isKnown(selectedId, collections, folders) ? selectedId : (collections[0]?.id ?? tree.folders[0]?.folder.id ?? '');
 }
 
+// What the main pane says when it lists nothing: 'failed' when the saved tabs couldn't be read, 'empty'
+// only once they were read and there are none, or '' while they load or there is something to list.
+export function blankState({ initialised, failed, hasContent }) {
+  if (initialised && hasContent) return '';
+  if (failed) return 'failed';
+  return initialised ? 'empty' : '';
+}
+
 const whole = (collection) => ({ collection, tabs: collection.tabs });
 
 // The collections in the main pane, each { collection, tabs } with the tabs to show: the search

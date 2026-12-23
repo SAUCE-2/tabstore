@@ -179,6 +179,30 @@ test('touchesTree is true only for collection and folder keys', () => {
   assert.equal(store.touchesTree({ settings: {}, favicons: {} }), false);
 });
 
+test('no change to saved tabs writes anything while storage can’t be read', async () => {
+  const c = collection('https://a.test/', 'https://b.test/');
+  await store.putCollections([c]);
+  const before = structuredClone(data);
+  const { get, getKeys } = browser.storage.local;
+  const refuse = async () => {
+    throw new Error('storage read failed');
+  };
+  Object.assign(browser.storage.local, { get: refuse, getKeys: refuse });
+  try {
+    const changes = [
+      () => store.updateCollection(c.id, () => null),
+      () => store.updateCollection('new', () => c),
+      () => store.updateTree(() => ({ changed: [{ ...c, tabs: [] }], deleted: [c.id] })),
+      () => store.updateSettings(() => ({ skipDuplicates: true })),
+      () => store.pruneStoredFavicons(),
+    ];
+    for (const change of changes) await assert.rejects(change, /storage read failed/);
+  } finally {
+    Object.assign(browser.storage.local, { get, getKeys });
+  }
+  assert.deepEqual(data, before);
+});
+
 test('getCollections and getTree skip unrelated storage keys when getKeys is available, and fall back without it', async () => {
   const c = collection('https://a.test/');
   const f = newFolder('Work');
