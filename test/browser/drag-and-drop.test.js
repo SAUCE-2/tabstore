@@ -191,6 +191,13 @@ test('dropping a nested folder or collection on the sidebar heading or empty spa
   assert.equal(topLevelDrag.dropPlace, null, 'something already at the top level has nowhere to go');
 });
 
+test('dropping a blank page from outside saves nothing and says why', async (t) => {
+  const { control } = await setup(t);
+  await dropFromOutside(control, '#empty', { 'text/uri-list': 'about:blank' });
+  await until(async () => /^Nothing saved: .*\bblank pages\b/.test(await control.$eval('#status', (el) => el.textContent)), 'the message to name blank pages');
+  assert.deepEqual(await collectionsOf(control), []);
+});
+
 test('dropping a link from outside saves it into a new collection or before a saved tab, and closes nothing', async (t) => {
   const { control, site } = await setup(t);
   await openPageTab(control, site.url('alpha'));

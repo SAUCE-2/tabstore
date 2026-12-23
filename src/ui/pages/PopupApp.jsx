@@ -26,7 +26,7 @@ async function loadTabs() {
     savePinnedTabs: settings.savePinnedTabs,
     isFirefox,
   });
-  return { windowId, saveable, targets: unlockedCollections(collections), error: '' };
+  return { windowId, saveable, checked: defaultPopupSelection(windowTabs, saveable), targets: unlockedCollections(collections), error: '' };
 }
 
 async function sendSave(message) {
@@ -45,10 +45,10 @@ export function PopupApp() {
 
   useEffect(() => {
     loadTabs()
-      .catch((err) => ({ windowId: undefined, saveable: [], targets: [], error: err.message || 'Could not load tabs.' }))
+      .catch((err) => ({ windowId: undefined, saveable: [], checked: new Set(), targets: [], error: err.message || 'Could not load tabs.' }))
       .then((next) => {
         setChoices(next);
-        setSelected(defaultPopupSelection(next.saveable));
+        setSelected(next.checked);
         setError(next.error);
       });
   }, []);

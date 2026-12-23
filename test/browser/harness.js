@@ -176,9 +176,11 @@ const escapeHtml = (text) =>
   text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // A local site with one page per path, titled after the path, so saved titles are predictable.
-// The path is escaped before it goes into the page.
+// The path is escaped before it goes into the page. A path starting with "never" gets no answer, so
+// its tab keeps loading.
 export async function startSite() {
   const server = createServer((req, res) => {
+    if (req.url.startsWith('/never')) return;
     const path = escapeHtml(req.url);
     res.setHeader('content-type', 'text/html');
     res.end(`<!doctype html><title>${path.slice(1)}</title><p>${path}</p>`);

@@ -4,6 +4,7 @@ import {
   newCollection,
   defaultPopupSelection,
   tabsToSave,
+  canReopen,
   droppedLinks,
   skipSavedDuplicates,
   tabsInScope,
@@ -102,12 +103,50 @@ test('saving skips TabStore\'s own pages and pinned tabs, unless savePinnedTabs 
 });
 
 test('saving skips pages the browser won\'t let TabStore reopen: privileged and local pages in Firefox, javascript: everywhere', () => {
-  const tabs = ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'about:blank', 'about:BLANK#x', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'JavaScript:void(0)', 'not a url'].map((url) => tab(url));
-  assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { isFirefox: true }).map((t) => t.url), ['https://a.test/', 'about:blank', 'about:BLANK#x', 'not a url']);
+  const tabs = ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'JavaScript:void(0)', 'not a url'].map((url) => tab(url));
+  assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { isFirefox: true }).map((t) => t.url), ['https://a.test/', 'not a url']);
   assert.deepEqual(
     tabsToSave(tabs, EXTENSION).map((t) => t.url),
-    ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'about:blank', 'about:BLANK#x', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'not a url'],
+    ['https://a.test/', 'about:addons', 'ABOUT:CONFIG', 'about:newtab', 'chrome://settings/', 'file:///etc/hosts', 'data:text/html,hi', 'not a url'],
   );
+});
+
+test('saving takes a loading tab at the address it is going to, judged by every other rule, and keeps a committed address', () => {
+  const pending = (url, pendingUrl, title = '') => tab(url, { pendingUrl, title });
+  const tabs = [
+    tab('https://a.test/'),
+    pending('', 'https://new.test/'),
+    pending('about:blank', 'https://from-blank.test/', 'about:blank'),
+    pending('https://old.test/', 'https://next.test/', 'Old'),
+    pending('', PAGE),
+    pending('', 'https://excluded.test/'),
+    pending('', 'javascript:void(0)'),
+  ];
+  assert.deepEqual(
+    tabsToSave(tabs, EXTENSION, ['excluded.test']).map((t) => [t.url, t.title]),
+    [
+      ['https://a.test/', 'HTTPS://A.TEST/'],
+      ['https://new.test/', ''],
+      ['https://from-blank.test/', ''],
+      ['https://old.test/', 'Old'],
+    ],
+  );
+});
+
+test('saving skips a tab with no address yet, in every browser', () => {
+  const tabs = ['', 'about:blank', 'about:BLANK#x', 'about:blank?x'].map((url) => tab(url));
+  tabs.push(tab('', { pendingUrl: '' }), tab('', { pendingUrl: 'about:blank' }), tab('https://a.test/about:blank'));
+  for (const isFirefox of [false, true]) {
+    assert.deepEqual(tabsToSave(tabs, EXTENSION, [], { isFirefox }).map((t) => t.url), ['https://a.test/about:blank']);
+  }
+});
+
+test('about:blank can be reopened in every browser, though saving never takes it', () => {
+  for (const url of ['about:blank', 'about:BLANK#x']) {
+    assert.equal(canReopen(url, { isFirefox: true }), true);
+    assert.equal(canReopen(url), true);
+  }
+  assert.equal(canReopen('about:config', { isFirefox: true }), false);
 });
 
 test('saving skips tabs from excluded sites, matched by exact host name', () => {
@@ -1156,22 +1195,15 @@ test('tabCreateOptions sets discarded and title only for background tabs on Fire
   assert.deepEqual(tabCreateOptions(saved, undefined), { url: 'https://a.test/', active: false });
 });
 
-test('defaultPopupSelection picks all tabs unless multiple tabs are highlighted', () => {
-  const oneHighlighted = [
-    { id: 1, highlighted: true },
-    { id: 2, highlighted: false },
-    { id: 3, highlighted: false },
-  ];
-  assert.deepEqual([...defaultPopupSelection(oneHighlighted)], [1, 2, 3]);
-
-  const multiHighlighted = [
-    { id: 1, highlighted: true },
-    { id: 2, highlighted: false },
-    { id: 3, highlighted: true },
-  ];
-  assert.deepEqual([...defaultPopupSelection(multiHighlighted)], [1, 3]);
-
-  assert.deepEqual([...defaultPopupSelection([])], []);
+test('the popup starts with every saveable tab checked, or only the highlighted ones when several tabs are highlighted', () => {
+  const open = (...highlighted) => ['https://a.test/', 'https://excluded.test/', 'about:blank', PAGE, 'https://c.test/'].map((url, id) => tab(url, { id, highlighted: highlighted.includes(id) }));
+  const checked = (tabs) => [...defaultPopupSelection(tabs, tabsToSave(tabs, EXTENSION, ['excluded.test']))];
+  assert.deepEqual(checked(open(0)), [0, 4]);
+  assert.deepEqual(checked(open(1)), [0, 4], 'one highlighted tab is only the active one');
+  assert.deepEqual(checked(open(0, 4)), [0, 4]);
+  for (const unsaveable of [1, 2, 3]) assert.deepEqual(checked(open(0, unsaveable)), [0], 'a highlighted tab that can\'t be saved still counts');
+  assert.deepEqual(checked(open(1, 2)), [], 'nothing the user highlighted can be saved');
+  assert.deepEqual(checked([]), []);
 });
 
 test('unlockedCollections excludes locked collections and sorts starred first, then by position', () => {

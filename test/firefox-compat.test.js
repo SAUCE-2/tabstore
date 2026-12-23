@@ -45,6 +45,23 @@ test('Firefox creates restored background tabs already discarded, and a URL it r
   assert.deepEqual((await store.getCollection(collection.id)).tabs.map((t) => t.url), ['about:config']);
 });
 
+test('Firefox leaves a loading tab open, since it reports only about:blank for it, however tabs are saved', async () => {
+  const a = { url: 'https://a.test/' };
+  const loading = { url: 'about:blank', status: 'loading', title: 'slow.test/article' };
+  const saves = [
+    ({ windowId }) => actions.saveWindow(windowId),
+    async ({ windowId }) => (await actions.saveAllWindows(windowId))[0],
+    async ({ windowId, tabIds }) => (await actions.saveChosenTabs(windowId, tabIds)).collection,
+  ];
+  for (const save of saves) {
+    browser.reset();
+    const opened = browser.openWindow([a, loading]);
+    const collection = await save(opened);
+    assert.deepEqual(collection.tabs.map((t) => t.url), ['https://a.test/']);
+    assert.deepEqual(browser.allTabs().map((t) => t.id).slice(1), [opened.tabIds[1]]);
+  }
+});
+
 test('Firefox caches the favicons of every tab it saves, however it saves them', async () => {
   const one = browser.openWindow([{ url: 'https://a.test/', favIconUrl: ICON, active: true }]);
   const collection = await actions.saveWindow(one.windowId);
