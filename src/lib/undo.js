@@ -1,9 +1,10 @@
-// Undo for destructive actions on the TabStore page. It takes back what a change did, not the whole
-// record: a collection or folder keeps whatever has been added, moved or edited since.
+// Undo for destructive actions on the TabStore page. It puts back the tabs and records its own change
+// removed and nothing else: a collection or folder keeps whatever has been added, moved or edited
+// since.
 //
-// Tab ids are not unique: two collections, or one, can hold the same id. So Undo counts the tabs
-// with an id rather than looking for the one deleted. When there are more now than the change left,
-// that many have come back by another route, such as a sync, and it puts back that many fewer.
+// Tab ids are not unique: two collections, or one, can hold the same id. So a removed tab counts as
+// already back only when its own collection holds an identical one again. One that turned up in
+// another collection may be a different tab, so it is put back too: too much rather than too little.
 //
 // Pure functions only: no browser APIs, so node:test covers all of it.
 
@@ -12,26 +13,15 @@ const byId = (records) => new Map(records.map((r) => [r.id, r]));
 const tabsOf = (record) => record?.tabs ?? [];
 const withTabs = (record, tabs) => (record.tabs ? { ...record, tabs } : record);
 const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-// Counts of tabs by id: `counts` with each of `tabs` added `by` times.
-function count(tabs, counts = new Map(), by = 1) {
-  for (const { id } of tabs) counts.set(id, (counts.get(id) ?? 0) + by);
-  return counts;
-}
-
-// Whether `counts` has any of this id left, taking one off if so.
-function take(counts, id) {
-  const left = counts.get(id) ?? 0;
-  if (left > 0) counts.set(id, left - 1);
-  return left > 0;
-}
+// Equal for identical tabs.
+const contentOf = ({ id, title, url }) => JSON.stringify([id, title, url]);
 
 // Where each of `tabs` is in `others`, for those that are there. Tabs that share an id are matched
 // one to one: identical ones first, then in order.
 function match(tabs, others) {
   const found = new Map();
   const free = new Set(others.keys());
-  for (const key of [(t) => JSON.stringify(t), (t) => t.id]) {
+  for (const key of [contentOf, (t) => t.id]) {
     const places = new Map();
     for (const i of free) places.set(key(others[i]), [...(places.get(key(others[i])) ?? []), i]);
     for (const tab of tabs.filter((t) => !found.has(t))) {
@@ -64,34 +54,26 @@ function restoredAt(record, stored, now) {
   return Math.max(now, latest + 1);
 }
 
-// The captured tabs to put back into `current`, given how many tabs with each id the change `left`.
-function tabsToPutBack(changes, left, current) {
-  const stored = byId(current);
-  const returned = count(current.flatMap(tabsOf));
-  for (const [id, n] of left) returned.set(id, (returned.get(id) ?? 0) - n);
-  const lost = changes.flatMap(({ before, after }) => {
-    const now = stored.get(before.id);
-    if (!now) {
-      // Gone since, so it has lost the tabs the change left in it too.
-      count(tabsOf(after), returned);
-      return tabsOf(before);
-    }
-    const kept = match(tabsOf(before), tabsOf(after));
-    const again = count(tabsOf(after), count(now.tabs), -1);
-    return tabsOf(before).filter((tab) => {
-      if (kept.has(tab)) return false;
-      // This collection holds the id again, so it doesn't get it twice.
-      const isBack = take(again, tab.id);
-      if (isBack) take(returned, tab.id);
-      return !isBack;
-    });
+// The tabs the change removed from a record, less those `stored` holds again: as many as it has more
+// identical ones than the change left.
+function tabsToPutBack({ before, after }, stored) {
+  const kept = match(tabsOf(before), tabsOf(after));
+  const again = new Map();
+  const count = (tabs, by) => tabs.forEach((t) => again.set(contentOf(t), (again.get(contentOf(t)) ?? 0) + by));
+  count(tabsOf(stored), 1);
+  count(tabsOf(after), -1);
+  const removed = tabsOf(before).filter((t) => !kept.has(t));
+  return removed.filter((tab) => {
+    const isBack = again.get(contentOf(tab)) > 0;
+    if (isBack) count([tab], -1);
+    return !isBack;
   });
-  return new Set(lost.filter((tab) => !take(returned, tab.id)));
 }
 
-// `tabs` with the `missing` ones among `was` put back: each run of them after the tab it followed, or
-// before the tab it preceded when none of those ahead of it is still here.
-function putBack(tabs, was, missing) {
+// `tabs` with `back`, some of those in `was`, put back: each run of them after the tab it followed,
+// or before the tab it preceded when none of those ahead of it is still here.
+function putBack(tabs, was, back) {
+  const missing = new Set(back);
   const places = match(was.filter((t) => !missing.has(t)), tabs);
   const leading = [];
   const following = new Map();
@@ -113,22 +95,22 @@ function fieldsBack({ before, after }, stored) {
 }
 
 // The record to store to undo its change, given the one stored now (undefined when gone), or null
-// when there is nothing to put back. `missing` holds the tabs to put back.
-function undone(change, stored, missing) {
+// when there is nothing to put back.
+function undone(change, stored) {
   const { before, after } = change;
-  const back = tabsOf(before).filter((t) => missing.has(t));
-  if (!stored) return tabsOf(before).length && !back.length ? null : withTabs(before, back);
-  const isWhole = back.length === tabsOf(before).length - tabsOf(after).length;
-  if (isWhole && isSame(stored, after)) return before;
+  const back = tabsToPutBack(change, stored);
+  // One the change left without taking any tabs has been deleted separately since.
+  if (!stored) return after && !back.length ? null : withTabs(before, back);
+  if (isSame(stored, after)) return before;
   const fields = fieldsBack(change, stored);
   if (!back.length && !Object.keys(fields).length) return null;
-  return withTabs({ ...stored, ...fields }, putBack(tabsOf(stored), tabsOf(before), missing));
+  return withTabs({ ...stored, ...fields }, putBack(tabsOf(stored), tabsOf(before), back));
 }
 
-function restore({ restore, remove }, current, now, missing = new Set()) {
+function restore({ restore, remove }, current, now) {
   const stored = byId(current);
   const changed = restore.flatMap((change) => {
-    const record = undone(change, stored.get(change.before.id), missing);
+    const record = undone(change, stored.get(change.before.id));
     return record ? [{ ...structuredClone(record), updatedAt: restoredAt(change.before, stored.get(record.id), now) }] : [];
   });
   return { changed, deleted: [...remove] };
@@ -137,19 +119,17 @@ function restore({ restore, remove }, current, now, missing = new Set()) {
 // Captures what an updateTree patch is about to change, from the tree it is applied to.
 // Returns null when the patch changes nothing.
 export function captureUndo(before, patch) {
-  const collections = capture(before.collections, patch.changed, patch.deleted);
-  const folders = capture(before.folders, patch.changedFolders, patch.deletedFolders);
-  const empty = [collections, folders].every(({ restore, remove }) => !restore.length && !remove.length);
-  if (empty) return null;
-  const after = new Map([...byId(before.collections), ...byId(patch.changed ?? [])]);
-  for (const id of patch.deleted ?? []) after.delete(id);
-  return { collections, folders, left: count([...after.values()].flatMap(tabsOf)) };
+  const snapshot = {
+    collections: capture(before.collections, patch.changed, patch.deleted),
+    folders: capture(before.folders, patch.changedFolders, patch.deletedFolders),
+  };
+  const empty = Object.values(snapshot).every(({ restore, remove }) => !restore.length && !remove.length);
+  return empty ? null : snapshot;
 }
 
 // Turns what captureUndo captured into the updateTree patch that takes the change back in `current`.
 export function applyUndo(snapshot, current, now = Date.now()) {
-  const missing = tabsToPutBack(snapshot.collections.restore, snapshot.left, current.collections);
-  const collections = restore(snapshot.collections, current.collections, now, missing);
+  const collections = restore(snapshot.collections, current.collections, now);
   const folders = restore(snapshot.folders, current.folders, now);
   return { ...collections, changedFolders: folders.changed, deletedFolders: folders.deleted };
 }
