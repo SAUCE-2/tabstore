@@ -172,6 +172,10 @@ export function resolve({ localHash, remoteHash, syncedHash = DELETED }) {
   return 'conflict';
 }
 
+// Which conflict a paused one is: a later one on the same record has another detectedAt. Sealing its
+// bucket copy leaves it the same conflict.
+export const conflictId = ({ key, detectedAt }) => `${key}@${detectedAt}`;
+
 // The records to write to resolve the paused conflict on `key`, given this browser's copy now
 // (undefined once deleted here, when the conflict's copy of it is kept instead):
 //   'local'  — keep this browser's copy, for the next pass to upload over the bucket's copy. A

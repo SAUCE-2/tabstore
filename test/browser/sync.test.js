@@ -593,6 +593,54 @@ test('the banner offers Retry after a failed sync, and a conflict being resolved
   assert.equal((await getCollections(pageB))[0].name, 'From A');
 });
 
+test('a choice in a second TabStore page waits for the conflict to be shown again when it has changed', async (t) => {
+  const { s3, a, pageA, pageB } = await setupPair(t);
+  await configureSync(pageA, s3.config);
+  await configureSync(pageB, s3.config);
+  const base = { id: 'col-twice', name: 'Base', createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, tabs: [{ id: 't1', url: 'https://example.com/1', title: 'One' }] };
+  await putCollection(pageA, base);
+  assert.equal((await runSync(pageA)).ok, true);
+  assert.equal((await runSync(pageB)).ok, true);
+  await putCollection(pageB, { ...base, name: 'From B' });
+  await putCollection(pageA, { ...base, name: 'From A' });
+  assert.equal((await runSync(pageB)).ok, true);
+  assert.equal((await runSync(pageA)).ok, true);
+
+  const secondA = await openTabStore(a.browser, a.pageUrl);
+  const pages = [pageA, secondA];
+  const click = (page, selector) => page.$eval(selector, (el) => el.click());
+  for (const page of pages) {
+    await until(async () => page.$('#open-conflicts'), 'conflict banner');
+    await click(page, '#open-conflicts');
+    await page.waitForSelector('#conflict-dialog[open]');
+  }
+  // B adds a tab to its copy, which neither page of A shows.
+  const newer = { ...base, name: 'From B', tabs: [...base.tabs, { id: 't2', url: 'https://example.com/2', title: 'Two' }] };
+  await putCollection(pageB, newer);
+  assert.equal((await runSync(pageB)).ok, true);
+
+  // Both pages choose while a pass in progress holds the sync lock.
+  await inExtension(pageA, () => new Promise((granted) => navigator.locks.request('tabstore-sync', () => {
+    granted();
+    return new Promise((release) => (globalThis.releaseSync = release));
+  })));
+  for (const page of pages) {
+    await click(page, '#conflict-dialog [data-choice="local"]');
+    await until(async () => page.$eval('#conflict-dialog [data-choice="local"]', (el) => el.disabled), 'the choice to wait for the lock');
+  }
+  await inExtension(pageA, () => globalThis.releaseSync());
+
+  await until(async () => secondA.$('.conflict-changed'), 'the second page to say the conflict changed');
+  assert.match(await secondA.$eval('#conflict-dialog', (el) => el.textContent), /From B · 2 tabs/, 'it shows the current conflict');
+  assert.equal(await pageA.$('.conflict-changed'), null);
+  assert.equal((await runSync(pageB)).ok, true);
+  assert.deepEqual(await getCollections(pageB), [newer], 'B keeps its new tab');
+
+  await click(secondA, '#conflict-dialog [data-choice="remote"]');
+  await until(async () => secondA.$eval('#sync-banner', (el) => el.hidden), 'conflict resolved');
+  assert.deepEqual(await getCollections(pageA), [newer]);
+});
+
 test('settings sync between browsers and conflicts show only differing options without Keep both', async (t) => {
   const { s3, pageA, pageB } = await setupPair(t);
   await configureSync(pageA, s3.config);
