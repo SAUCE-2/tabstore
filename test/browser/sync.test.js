@@ -593,6 +593,13 @@ test('the banner offers Retry after a failed sync, and a conflict being resolved
   assert.equal((await getCollections(pageB))[0].name, 'From A');
 });
 
+// A real click, which a closed dialogue can't take, on the page brought to the front.
+async function click(page, selector) {
+  await inExtension(page, async ({ api }) => api.tabs.update((await api.tabs.getCurrent()).id, { active: true }));
+  await page.waitForSelector(selector, { visible: true });
+  await page.click(selector);
+}
+
 test('a choice in a second TabStore page waits for the conflict to be shown again when it has changed', async (t) => {
   const { s3, a, pageA, pageB } = await setupPair(t);
   await configureSync(pageA, s3.config);
@@ -608,12 +615,6 @@ test('a choice in a second TabStore page waits for the conflict to be shown agai
 
   const secondA = await openTabStore(a.browser, a.pageUrl);
   const pages = [pageA, secondA];
-  // A real click, which a closed dialogue can't take, on the page brought to the front.
-  const click = async (page, selector) => {
-    await inExtension(page, async ({ api }) => api.tabs.update((await api.tabs.getCurrent()).id, { active: true }));
-    await page.waitForSelector(selector, { visible: true });
-    await page.click(selector);
-  };
   for (const page of pages) {
     await until(async () => page.$('#open-conflicts'), 'conflict banner');
     await click(page, '#open-conflicts');
@@ -644,6 +645,89 @@ test('a choice in a second TabStore page waits for the conflict to be shown agai
   await click(secondA, '#conflict-dialog [data-choice="remote"]');
   await until(async () => secondA.$eval('#sync-banner', (el) => el.hidden), 'conflict resolved');
   assert.deepEqual(await getCollections(pageA), [newer]);
+});
+
+// Pauses these collections on A, each edited differently on B, and opens the conflict dialogue there.
+async function pauseCollections({ s3, pageA, pageB }, ids) {
+  await configureSync(pageA, s3.config);
+  await configureSync(pageB, s3.config);
+  const make = (id, name) => ({ id, name, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, tabs: [{ id: `${id}-t`, url: `https://example.com/${id}`, title: id }] });
+  for (const id of ids) await putCollection(pageA, make(id, 'Base'));
+  for (const page of [pageA, pageB]) assert.equal((await runSync(page)).ok, true);
+  for (const id of ids) {
+    await putCollection(pageB, make(id, `${id} from B`));
+    await putCollection(pageA, make(id, `${id} from A`));
+  }
+  for (const page of [pageB, pageA]) assert.equal((await runSync(page)).ok, true);
+  await click(pageA, '#open-conflicts');
+}
+
+// Makes a choice for `id` on A that is refused, as B has changed its copy and another choice for the
+// same conflict comes first. `meanwhile` runs while the choice waits for the sync lock.
+async function refuseChoice({ pageA, pageB }, id, meanwhile) {
+  const [there] = (await getCollections(pageB)).filter((c) => c.id === id);
+  await putCollection(pageB, { ...there, name: `${id} from B again` });
+  assert.equal((await runSync(pageB)).ok, true);
+  await inExtension(
+    pageA,
+    async (_, key) => {
+      const { getSyncConflicts, resolveConflict } = await import('/lib/sync.js');
+      const { [key]: conflict } = await getSyncConflicts();
+      await new Promise((granted) => {
+        navigator.locks.request('tabstore-sync', () => {
+          granted();
+          return new Promise((release) => (globalThis.releaseSync = release));
+        });
+      });
+      resolveConflict(conflict, 'local');
+    },
+    `list:${id}`,
+  );
+  const choice = `#conflict-dialog [data-key="list:${id}"] [data-choice="local"]`;
+  await click(pageA, choice);
+  await until(async () => pageA.$eval(choice, (el) => el.disabled), 'the choice to wait for the lock');
+  await meanwhile();
+  await inExtension(pageA, () => globalThis.releaseSync());
+}
+
+const refusedIn = (page, id, options) => page.waitForSelector(`#conflict-dialog [data-key="list:${id}"] .conflict-changed`, { timeout: 5000, ...options });
+
+test('a refused choice is shown once an open Move to dialogue closes, not over it', async (t) => {
+  const env = await setupPair(t);
+  const { pageA } = env;
+  await pauseCollections(env, ['x']);
+  await refuseChoice(env, 'x', async () => {
+    await click(pageA, '#conflict-dialog .conflict-close');
+    await click(pageA, '#tree [data-id="x"] .node-menu');
+    await click(pageA, '#item-menu [data-action="move"]');
+    await pageA.waitForSelector('#move-dialog[open]');
+  });
+
+  await refusedIn(pageA, 'x');
+  const open = () => pageA.$$eval('dialog[open]', (els) => els.map((el) => el.id));
+  assert.deepEqual(await open(), ['move-dialog']);
+  await click(pageA, '#move-dialog button[value="cancel"]');
+  await refusedIn(pageA, 'x', { visible: true });
+  assert.deepEqual(await open(), ['conflict-dialog']);
+
+  await click(pageA, '#conflict-dialog .conflict-close');
+  await click(pageA, '#tree [data-id="x"] .node-menu');
+  await click(pageA, '#item-menu [data-action="move"]');
+  await click(pageA, '#move-dialog button[value="cancel"]');
+  await until(async () => !(await pageA.$('#move-dialog[open]')), 'Move to closed');
+  assert.deepEqual(await open(), [], 'once closed, it stays closed');
+});
+
+test('a second refused choice is shown while an earlier one is still unresolved', async (t) => {
+  const env = await setupPair(t);
+  const { pageA } = env;
+  await pauseCollections(env, ['x', 'y']);
+  await refuseChoice(env, 'x', async () => {});
+  await refusedIn(pageA, 'x', { visible: true });
+
+  await refuseChoice(env, 'y', () => click(pageA, '#conflict-dialog .conflict-close'));
+  await refusedIn(pageA, 'y', { visible: true });
+  assert.ok(await pageA.$('#conflict-dialog[open]'));
 });
 
 test('settings sync between browsers and conflicts show only differing options without Keep both', async (t) => {

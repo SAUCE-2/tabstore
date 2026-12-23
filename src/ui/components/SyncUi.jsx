@@ -171,17 +171,25 @@ function ConflictDialog({ dialogRef, entries, folders }) {
   // Ids of the conflicts being resolved, and of those that replaced one a choice was made for.
   const [resolving, setResolving] = useState(() => new Set());
   const [changed, setChanged] = useState(() => new Set());
+  const seen = useRef(new Set());
 
   useEffect(() => {
     if (!entries.length && dialogRef.current?.open) dialogRef.current.close();
   }, [dialogRef, entries.length]);
 
-  // The dialogue closes while no conflict is paused, so it opens again to show one that replaced the
-  // one a choice was made for.
-  const hasChanged = entries.some((conflict) => changed.has(conflictId(conflict)));
+  // Opens the dialogue once for each conflict that replaced the one a choice was made for, waiting for
+  // any other open dialogue to close. Close events don't bubble, so they are captured.
   useEffect(() => {
-    if (hasChanged && !dialogRef.current?.open) dialogRef.current?.showModal();
-  }, [dialogRef, hasChanged]);
+    const showChanged = () => {
+      const unseen = entries.map(conflictId).filter((id) => changed.has(id) && !seen.current.has(id));
+      if (!unseen.length || document.querySelector('dialog[open]:not(#conflict-dialog)')) return;
+      if (!dialogRef.current.open) dialogRef.current.showModal();
+      for (const id of unseen) seen.current.add(id);
+    };
+    showChanged();
+    document.addEventListener('close', showChanged, true);
+    return () => document.removeEventListener('close', showChanged, true);
+  }, [dialogRef, entries, changed]);
 
   async function handleResolve(conflict, choice) {
     const id = conflictId(conflict);
