@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@cloudflare/kumo/components/badge';
 import { Button } from '@cloudflare/kumo/components/button';
 import { ArrowSquareOut, LockSimple, StackMinus } from '@phosphor-icons/react';
+import { tabKey } from '../../lib/collections.js';
 import { plural, savedAt } from '../../lib/tabstore-page.js';
 import { TabRow } from './TabRow.jsx';
 
@@ -116,7 +117,7 @@ export function CollectionCard({
             collection={collection}
             tab={tab}
             locked={Boolean(collection.locked)}
-            picked={pickedSet.has(tab.id)}
+            picked={pickedSet.has(tabKey(collection.id, tab.id))}
             urlDisplay={urlDisplay}
             faviconUrl={getFaviconUrl(tab.url)}
             onRowClick={onRowClick}

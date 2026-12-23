@@ -172,7 +172,7 @@ function reorder(event, collections, pendingFocus) {
   if (beforeId === undefined) return;
   const focus =
     item.kind === 'tab'
-      ? () => document.querySelector(`.collection li[data-id="${CSS.escape(item.tabId)}"] .open`)
+      ? () => document.querySelector(`.collection[data-id="${CSS.escape(item.collectionId)}"] li[data-id="${CSS.escape(item.tabId)}"] .open`)
       : () => treeItemIn(document, item.id);
   pendingFocus.current = focus;
   const moved = item.kind === 'tab' ? moveTabTo(item, item.collectionId, beforeId) : moveCollectionTo(item.id, beforeId);

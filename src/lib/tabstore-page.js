@@ -64,7 +64,7 @@ export function pageView(collections, folders, tree, id, query) {
   };
 }
 
-// Picked tabs are { selected: Set of tab ids, anchor }, as clickSelection makes them, and arrive
+// Picked tabs are { selected: Set of tab keys, anchor }, as clickSelection makes them, and arrive
 // here grouped by collection, as pickTabs groups them.
 
 // How many picked tabs an action can change: those in unlocked collections.
@@ -76,14 +76,14 @@ export const deletedTabsMessage = (before, patch) => `Deleted ${plural(removedTa
 
 // Whether every one of the picked tabs (at least one) is already in this collection, so moving
 // them there would change nothing.
-export const holdsAll = (collection, tabIds) => tabIds.size > 0 && [...tabIds].every((id) => collection.tabs.some((t) => t.id === id));
+export const holdsAll = (collection, picked) => picked.size > 0 && picked.size === pickTabs([collection], picked).flatMap((c) => c.tabs).length;
 
 // What moving the picked tabs to collection `targetId` (null for a new one) says it did, or '' when
 // that collection is gone.
-export function movedMessage(collections, tabIds, targetId) {
+export function movedMessage(collections, picked, targetId) {
   const target = collections.find((c) => c.id === targetId);
   if (targetId && !target) return '';
-  const moved = editableCount(pickTabs(collections.filter((c) => c !== target), tabIds));
+  const moved = editableCount(pickTabs(collections.filter((c) => c !== target), picked));
   return `Moved ${plural(moved, 'tab')} to ${target ? formatLabel(target) : 'a new collection'}.`;
 }
 

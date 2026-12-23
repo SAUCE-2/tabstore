@@ -6,7 +6,7 @@ import { Input } from '@cloudflare/kumo/components/input';
 import { Text } from '@cloudflare/kumo/components/text';
 import { MagnifyingGlass, SlidersHorizontal, Tray, WarningCircle } from '@phosphor-icons/react';
 import { currentWindowId, isFirefox, restoreCollectionDefault } from '../../lib/actions.js';
-import { deleteTabs, newFolder, renameCollection, renameFolder } from '../../lib/collections.js';
+import { deleteTabs, newFolder, renameCollection, renameFolder, tabKey } from '../../lib/collections.js';
 import { faviconSrc } from '../../lib/favicons.js';
 import { api, updateCollection, updateTree } from '../../lib/store.js';
 import { ALL, blankState, deletedTabsMessage, newFolderParentId, pageView } from '../../lib/tabstore-page.js';
@@ -47,7 +47,7 @@ const renameFolderTo = (id, name) =>
   });
 
 const removeTab = (applyDestructive, collection, tab) =>
-  applyDestructive(({ collections }) => deleteTabs(collections.filter((c) => c.id === collection.id), new Set([tab.id])), {
+  applyDestructive(({ collections }) => deleteTabs(collections, new Set([tabKey(collection.id, tab.id)])), {
     done: deletedTabsMessage,
   });
 
@@ -76,7 +76,7 @@ export function TabStoreApp() {
     () => pageView(collections, folders, tree, selectedId, search.query),
     [collections, folders, tree, selectedId, search.query],
   );
-  const shownTabIds = useMemo(() => shown.flatMap(({ tabs }) => tabs.map((t) => t.id)), [shown]);
+  const shownTabKeys = useMemo(() => shown.flatMap(({ collection, tabs }) => tabs.map((t) => tabKey(collection.id, t.id))), [shown]);
   const showAll = selectedId === ALL;
 
   const { clear: clearSearch } = search;
@@ -92,7 +92,7 @@ export function TabStoreApp() {
   const applyDestructive = useUndoable({ selectedId, loadTree, select, showStatus, showUndo });
   const copy = useCallback((groups) => copyCollections(groups, showStatus), [showStatus]);
   const moveDialog = useMoveDialog({ collections, folders, tree, selectedId, loadTree, select });
-  const picking = usePicking(shownTabIds, collections, {
+  const picking = usePicking(shownTabKeys, collections, {
     disabled: optionsOpen,
     moveMenuRef,
     moveDialogRef: moveDialog.dialogRef,

@@ -127,7 +127,7 @@ test('deletedTabsMessage counts the tabs a patch removed', () => {
 
 test('movedMessage says how many tabs move where, leaving out locked ones and those already there', () => {
   const cols = [...collections, { id: 'safe', name: 'Safe', locked: true, tabs: tabs('kiwi'), createdAt: 4 }];
-  const ids = new Set(['t-apple', 't-plum', 't-kiwi']);
+  const ids = new Set(['top/t-apple', 'work/t-plum', 'safe/t-kiwi']);
   assert.equal(movedMessage(cols, ids, 'work'), 'Moved 1 tab to Desk.', 'plum is already in Desk and kiwi is locked');
   assert.equal(movedMessage(cols, ids, null), 'Moved 2 tabs to a new collection.');
   assert.equal(movedMessage(cols, ids, 'in'), `Moved 2 tabs to ${savedAt(collections[2])}.`);
@@ -270,9 +270,10 @@ test('blankState says there are no saved tabs only once they were read and there
 
 test('holdsAll is whether a collection already has every picked tab', () => {
   const [top] = collections;
-  assert.equal(holdsAll(top, new Set(['t-apple', 't-pear'])), true);
-  assert.equal(holdsAll(top, new Set(['t-apple'])), true);
-  assert.equal(holdsAll(top, new Set(['t-apple', 't-plum'])), false);
+  assert.equal(holdsAll(top, new Set(['top/t-apple', 'top/t-pear'])), true);
+  assert.equal(holdsAll(top, new Set(['top/t-apple'])), true);
+  assert.equal(holdsAll(top, new Set(['top/t-apple', 'work/t-plum'])), false);
+  assert.equal(holdsAll(top, new Set(['work/t-apple'])), false, 'a tab with its id in another collection');
   assert.equal(holdsAll(top, new Set()), false, 'nothing picked');
 });
 
