@@ -51,10 +51,8 @@ const REFUSES = /^javascript:/;
 const FIREFOX_REFUSES = /^(about:(?!blank$)|chrome:|file:|data:|javascript:)/;
 
 // Browsers validate options against a schema, where a windowId must be a number if present.
-// Firefox for Android has no windows API and rejects windowId filters.
-function checkWindowId(options, android) {
+function checkWindowId(options) {
   if (!('windowId' in options)) return;
-  if (android) throw new Error('unexpected windowId on Firefox for Android');
   if (typeof options.windowId !== 'number') throw new TypeError(`Invalid windowId: ${options.windowId}`);
 }
 
@@ -65,7 +63,10 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
   let focused = null;
 
   const tabsChanged = { onUpdated: event(), onRemoved: event() };
-  const view = (w, t) => ({ ...t, windowId: w.id, index: w.tabs.indexOf(t), incognito: w.incognito });
+  // In Firefox for Android every tab is a window of its own, with an id that tabs.query accepts and
+  // tabs.create ignores (mobile/shared/components/extensions in Firefox's source).
+  const windowIdOf = (w, t) => (android ? 10000 + t.id : w.id);
+  const view = (w, t) => ({ ...t, windowId: windowIdOf(w, t), index: w.tabs.indexOf(t), incognito: t.incognito ?? w.incognito });
   const windowOf = (id) => windows.find((w) => w.id === id);
   const find = (tabId) => {
     for (const w of windows) {
@@ -113,23 +114,23 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
     tabs: {
       ...tabsChanged,
       async query(filter) {
-        checkWindowId(filter, android);
+        checkWindowId(filter);
         const { windowId, active, lastFocusedWindow } = filter;
         return windows
-          .filter((w) => (windowId === undefined || w.id === windowId) && (!lastFocusedWindow || w === focused))
-          .flatMap((w) => w.tabs.filter((t) => active === undefined || t.active === active).map((t) => view(w, t)));
+          .filter((w) => !lastFocusedWindow || w === focused)
+          .flatMap((w) => w.tabs.filter((t) => (windowId === undefined || windowIdOf(w, t) === windowId) && (active === undefined || t.active === active)).map((t) => view(w, t)));
       },
       async get(tabId) {
         return view(...find(tabId));
       },
       async create(options) {
-        checkWindowId(options, android);
+        checkWindowId(options);
         const { windowId, ...fields } = options;
         const { url } = fields;
         if (!firefox && ('discarded' in options || 'title' in options)) throw new TypeError('Unexpected property: discarded');
         if (android && options.pinned) throw new Error('pinned is not supported');
         if ((firefox ? FIREFOX_REFUSES : REFUSES).test(url)) throw new Error(`Illegal URL: ${url}`);
-        const w = windowId === undefined ? focused : windowOf(windowId);
+        const w = windowId === undefined || android ? focused : windowOf(windowId);
         if (!w) throw new Error(`No window with id: ${windowId}.`);
         const t = addTab(w, { ...fields, url: browser.tabs.commitLater ? 'about:blank' : url });
         if (browser.tabs.commitLater) browser.tabs.uncommitted.set(t.id, url);
@@ -154,7 +155,7 @@ export function fakeBrowser({ firefox = false, android = false } = {}) {
           w.tabs.splice(w.tabs.indexOf(t), 1);
           if (t.active && w.tabs.length) activate(w, w.tabs[0]);
           if (!w.tabs.length) windows.splice(windows.indexOf(w), 1);
-          tabsChanged.onRemoved.emit(tabId, { windowId: w.id, isWindowClosing: !w.tabs.length });
+          tabsChanged.onRemoved.emit(tabId, { windowId: windowIdOf(w, t), isWindowClosing: !android && !w.tabs.length });
         }
       },
       async discard(tabId) {

@@ -135,6 +135,28 @@ test('background startup and tab actions work on Firefox for Android without con
   ]);
 });
 
+test('the toolbar button on Firefox for Android saves every tab, though each has a windowId of its own', async () => {
+  const result = await runInIsolatedBrowser(`
+    const root = process.env.TABSTORE_ROOT;
+    const { fakeBrowser } = await import(root + 'test/fake-browser.js');
+    const browser = (globalThis.browser = fakeBrowser({ firefox: true, android: true }));
+    browser.openWindow([
+      { url: 'https://a.test/', title: 'A', active: true },
+      { url: 'https://b.test/', title: 'B' },
+      { url: 'https://private.test/', title: 'Private', incognito: true },
+    ]);
+    const actions = await import(root + 'src/lib/actions.js');
+    const pressButton = () => actions.runToolbarAction(browser.allTabs().find((t) => t.active));
+    const saved = await pressButton();
+    const afterSave = browser.allTabs().map((t) => t.url);
+    await pressButton();
+    console.log(JSON.stringify({ saved: saved.tabs.map((t) => t.url), id: saved.id, afterSave, afterSecond: browser.allTabs().length }));
+  `);
+  assert.deepEqual(result.saved, ['https://a.test/', 'https://b.test/']);
+  assert.deepEqual(result.afterSave, ['https://private.test/', `moz-extension://fake/tabstore.html#${result.id}`]);
+  assert.equal(result.afterSecond, 2, 'the open TabStore page is used again');
+});
+
 test('Firefox sync requests browsingActivity synchronously, handles denial/fallback and stops sync on revocation', async () => {
   const result = await runInIsolatedBrowser(`
     const root = process.env.TABSTORE_ROOT;
