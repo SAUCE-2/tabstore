@@ -657,7 +657,8 @@ test('importJson strictly validates schema, rejects unsupported versions, saniti
     ],
   });
 
-  const { folders, collections } = importJson(crafted, { now: 500, id: ids });
+  const { folders, collections, skipped } = importJson(crafted, { now: 500, id: ids });
+  assert.equal(skipped, 6, 'every tab left out is counted');
   assert.deepEqual(
     folders.map((f) => f.name),
     ['Child', 'Root', 'Loop A', 'Loop B'],
@@ -684,6 +685,7 @@ test('importJson strictly validates schema, rejects unsupported versions, saniti
   assert.deepEqual(
     mixed.tabs.map(({ url, title }) => [url, title]),
     [
+      ['file:///etc/hosts', 'File'],
       ['https://ok.test/', 'OK'],
       ['https://notitle.test/', ''],
     ],
@@ -693,6 +695,26 @@ test('importJson strictly validates schema, rejects unsupported versions, saniti
   assert.equal(orphan.name, '');
   assert.equal(orphan.folderId, undefined, 'dangling folderId lands at top level');
   assert.equal(orphan.createdAt, 501);
+});
+
+test('a JSON backup brings back every kind of page that can be saved, and text import only web pages', () => {
+  const urls = [
+    'file:///docs/a.pdf',
+    'chrome://settings/',
+    'edge://settings/',
+    'about:version',
+    'view-source:https://a.test/',
+    'chrome-extension://abc/page.html',
+    'moz-extension://abc/page.html',
+    'https://a.test/',
+  ];
+  const saved = tabsToSave(urls.map((url) => tab(url)), 'chrome-extension://fake/').map((t) => t.url);
+  const backup = exportJson({ collections: [newCollection(saved.map((url) => ({ url, title: '' })))], folders: [] });
+  const { collections, skipped } = importJson(backup);
+  assert.deepEqual(collections[0].tabs.map((t) => t.url), saved);
+  assert.equal(skipped, 0);
+  assert.equal(importJson(JSON.stringify({ v: 1, collections: [{ tabs: [{ url: 'view-source:javascript:alert(1)' }] }] })).skipped, 1);
+  assert.deepEqual(importText(urls.join('\n'))[0].tabs.map((t) => t.url), ['https://a.test/']);
 });
 
 test('importJson keeps timestamps and positions of zero', () => {

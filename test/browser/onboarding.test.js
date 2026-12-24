@@ -157,7 +157,7 @@ test('onboarding imports a JSON backup file with folders and metadata and summar
   }, backup);
 
   await until(
-    async () => (await page.$eval('#onb-import-result', (el) => el.textContent)) === 'Imported 1 tab in 1 collection and 1 folder.',
+    async () => (await page.$eval('#onb-import-result', (el) => el.textContent)) === 'Imported 1 tab in 1 collection and 1 folder. Left out 1 unsupported tab.',
   );
 
   // Jump straight to Ready and verify summary.
