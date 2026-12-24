@@ -12,7 +12,7 @@ const ALL_SYNC_FIELDS = ['endpoint', 'region', 'bucket', 'folder', 'accessKeyId'
 export const SYNC_GUIDE_URL = 'https://github.com/SAUCE-2/tabstore/blob/main/docs/sync-setup.md';
 
 // The first preset is the default. `domains` are the hostnames (and their subdomains) of the
-// provider's endpoints.
+// provider's endpoints. Only list providers that support conditional writes: see docs/sync-setup.md.
 export const S3_PROVIDERS = [
   {
     id: 'r2',
@@ -29,14 +29,6 @@ export const S3_PROVIDERS = [
     endpointPlaceholder: 'https://s3.us-east-1.amazonaws.com',
     domains: ['amazonaws.com', 'amazonaws.com.cn'],
     guideHash: '#aws-s3',
-  },
-  {
-    id: 'b2',
-    name: 'Backblaze B2',
-    region: 'us-west-004',
-    endpointPlaceholder: 'https://s3.us-west-004.backblazeb2.com',
-    domains: ['backblazeb2.com'],
-    guideHash: '#backblaze-b2',
   },
   {
     id: 'custom',

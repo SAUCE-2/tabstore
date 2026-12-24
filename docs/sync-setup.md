@@ -6,7 +6,8 @@ Before you start:
 
 - **Keep the bucket private** (block all public access).
 - **No CORS rules are needed.** TabStore asks your browser for host permission to the endpoint you enter, so it doesn't need bucket CORS configuration.
-- **Path-style URLs are always used** (`<endpoint>/<bucket>/<key>`), which Cloudflare R2, AWS S3, Backblaze B2 and MinIO all accept without extra settings.
+- **Path-style URLs are always used** (`<endpoint>/<bucket>/<key>`), which Cloudflare R2, AWS S3 and MinIO all accept without extra settings.
+- **Conditional writes are required.** The storage must support `If-None-Match` and `If-Match` on `PutObject`, which stop one browser overwriting another's changes. Only providers that do are listed here. **Test connection** checks `If-None-Match`, and leaves a small object named `tabstore-connection-test` in the folder.
 - **Minimal permissions:** TabStore only uses `ListBucket`, `GetObject` and `PutObject`.
 - **Encryption:** without a passphrase, collections, folders and settings are uploaded as plain JSON. Set an encryption passphrase in TabStore to encrypt them in your browser (AES-256-GCM) before upload.
 
@@ -69,22 +70,6 @@ Official docs: [Creating a bucket](https://docs.aws.amazon.com/AmazonS3/latest/u
 
 ---
 
-## Backblaze B2
-
-Backblaze B2 provides an S3-compatible API and a free storage tier (watch API request caps if you sync very frequently).
-
-Official docs: [S3-compatible API](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api)
-
-1. In the Backblaze dashboard, open **Buckets → Create a Bucket**, set **Files in Bucket are** to **Private**, and create the bucket.
-2. Copy the bucket name and its **Endpoint** (for example `s3.us-west-004.backblazeb2.com`). The region is the middle segment (for example `us-west-004`).
-3. Open **Application Keys → Add a New Application Key**:
-   - **Allow access to Bucket(s):** select your TabStore bucket
-   - **Type of Access:** Read and Write
-4. Copy `keyID` (Access key ID) and `applicationKey` (Secret access key).
-5. In TabStore, choose **Backblaze B2**, enter `https://<endpoint>` (for example `https://s3.us-west-004.backblazeb2.com`), set **Region** to match the endpoint (for example `us-west-004`), enter the bucket and keys, and click **Test connection**.
-
----
-
 ## MinIO / Other
 
 Official docs: [MinIO documentation](https://min.io/docs/minio/linux/index.html)
@@ -108,4 +93,5 @@ Official docs: [MinIO documentation](https://min.io/docs/minio/linux/index.html)
 
 - **`NoSuchBucket`:** check the bucket name and confirm the endpoint matches the account or region where the bucket lives.
 - **`AccessDenied` / `403`:** check that the key has `ListBucket` on the bucket and `GetObject` / `PutObject` on `bucket/*`, and that the region matches the endpoint.
+- **“This storage doesn’t support conditional writes”:** sync can't work with this provider. Use one that supports them, such as Cloudflare R2, AWS S3 or MinIO.
 - **Permission prompt dismissed:** click **Test connection** or **Save** again so the browser can prompt for host permission to your endpoint.

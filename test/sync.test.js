@@ -639,6 +639,29 @@ test('a server that answers everything with a web page is never taken for a buck
   assert.ok(s3.objects.has('tabstore/collections/a.json'), 'the record still counts as never uploaded');
 });
 
+test('testing the connection checks that the bucket supports conditional writes', async (t) => {
+  t.after(() => (s3.conditionalWrites = 'supported'));
+  const error = 'This storage doesn’t support conditional writes, which sync needs.';
+  for (const support of ['refused', 'ignored']) {
+    s3.objects.clear();
+    s3.conditionalWrites = support;
+    await assert.rejects(sync.testSyncConnection(s3.config), { message: error }, support);
+  }
+
+  s3.objects.clear();
+  s3.conditionalWrites = 'supported';
+  putRemote('list:a', collection('a'));
+  assert.deepEqual(await sync.testSyncConnection(s3.config), { count: 1 });
+  assert.deepEqual(await sync.testSyncConnection(s3.config), { count: 1 }, 'the object the test leaves behind isn’t counted');
+  await sync.saveSyncConfig(s3.config);
+  assert.equal((await sync.syncNow()).ok, true);
+  assert.deepEqual(Object.keys(local.items()).filter((k) => k.startsWith('list:')), ['list:a'], 'nor synced');
+
+  s3.conditionalWrites = 'refused';
+  await local.set({ 'list:b': collection('b') });
+  assert.deepEqual(await sync.syncNow(), { ok: false, error });
+});
+
 test('preparing the endpoint checks the settings and asks for permission', async () => {
   const unset = { ok: false, error: 'Enter an endpoint, bucket, access key ID and secret access key.' };
   assert.deepEqual(await sync.prepareSyncEndpoint({ ...s3.config, bucket: '' }), unset);

@@ -282,7 +282,7 @@ function SyncStep({ config, onSynced, onBack, onNext }) {
         description="Without a passphrase, collections, folders and settings are uploaded unencrypted."
       />
 
-      <div id="onb-providers" className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="S3-compatible provider">
+      <div id="onb-providers" className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label="S3-compatible provider">
         {S3_PROVIDERS.map((preset) => (
           <Button
             key={preset.id}

@@ -1,5 +1,6 @@
 // Minimal S3-compatible server for the sync tests, supporting ListObjectsV2, GET, and conditional
-// PUT (If-None-Match / If-Match). Sends CORS headers because headless Puppeteer cannot click native
+// PUT (If-None-Match / If-Match). Set `conditionalWrites` to 'refused' (501) or 'ignored' to play a
+// provider without them. Sends CORS headers because headless Puppeteer cannot click native
 // host-permission prompts; real S3 buckets need no CORS because the extension requests host permission.
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -9,6 +10,7 @@ const escapeXml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 
 export async function startS3Mock(bucket = 'tabstore-test') {
   const objects = new Map();
+  const mock = { conditionalWrites: 'supported' };
   const server = createServer((req, res) => {
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader('access-control-allow-methods', 'GET, PUT, OPTIONS');
@@ -66,8 +68,15 @@ export async function startS3Mock(bucket = 'tabstore-test') {
       req.on('end', () => {
         const body = Buffer.concat(chunks).toString('utf8');
         const existing = objects.get(key);
-        const ifNoneMatch = req.headers['if-none-match'];
-        const ifMatch = req.headers['if-match'];
+        const conditional = mock.conditionalWrites !== 'ignored';
+        const ifNoneMatch = conditional && req.headers['if-none-match'];
+        const ifMatch = conditional && req.headers['if-match'];
+
+        if (mock.conditionalWrites === 'refused' && (ifNoneMatch || ifMatch)) {
+          res.writeHead(501, { 'content-type': 'application/xml' });
+          res.end('<Error><Code>NotImplemented</Code><Message>A header you provided implies functionality that is not implemented</Message></Error>');
+          return;
+        }
 
         if (ifNoneMatch === '*' && existing) {
           res.writeHead(412, { 'content-type': 'application/xml' });
@@ -94,7 +103,7 @@ export async function startS3Mock(bucket = 'tabstore-test') {
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const endpoint = `http://127.0.0.1:${server.address().port}`;
-  return {
+  return Object.assign(mock, {
     config: {
       enabled: true,
       endpoint,
@@ -107,5 +116,5 @@ export async function startS3Mock(bucket = 'tabstore-test') {
     },
     objects,
     close: () => server.close(),
-  };
+  });
 }
