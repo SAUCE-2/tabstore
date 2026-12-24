@@ -5,7 +5,7 @@
 
 import { randomId } from './collections.js';
 import { SETTINGS_LOCK, TREE_LOCK, api, isFirefox, pruneStoredFavicons } from './store.js';
-import { endpointOrigin, originPattern, s3Client } from './s3.js';
+import { endpointOrigin, noConditionalWrites, originPattern, s3Client } from './s3.js';
 import { MARKER_NAME, MissingMarkerError, createMarker, markerKeyId, openRecord, sealRecord, sealingKey, unlockMarker } from './encryption.js';
 import {
   conflictId,
@@ -180,10 +180,20 @@ export async function prepareSyncEndpoint(config) {
   return { ok: true };
 }
 
+// The object testSyncConnection leaves in the bucket folder, under a name sync ignores.
+const CONNECTION_TEST_NAME = 'tabstore-connection-test';
+
+// Lists the bucket folder, and checks that the storage refuses to create an object that already
+// exists: sync relies on that to never overwrite another browser's changes. TabStore asks for no
+// permission to delete, so the object stays and later tests find it there.
 export async function testSyncConnection(config) {
   const client = s3Client(config);
-  const objects = await client.list(folderPrefix(config.folder));
-  return { count: objects.length };
+  const folder = folderPrefix(config.folder);
+  const objects = await client.list(folder);
+  const name = folder + CONNECTION_TEST_NAME;
+  const createsIt = () => client.put(name, '{}', null);
+  if ((await createsIt()) && (await createsIt())) throw noConditionalWrites();
+  return { count: objects.filter((o) => o.key !== name).length };
 }
 
 // The message for a failed pass. A request that failed outright (TypeError) to an endpoint this

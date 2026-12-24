@@ -1,6 +1,6 @@
 // A minimal S3 client: list, get and conditional put, signed with AWS Signature Version 4. It
-// works with any S3-compatible service (Cloudflare R2, AWS S3, Backblaze B2, MinIO) through
-// path-style URLs (<endpoint>/<bucket>/<key>), which every one of them accepts. The extension has
+// works with any S3-compatible service that supports conditional writes (Cloudflare R2, AWS S3,
+// MinIO) through path-style URLs (<endpoint>/<bucket>/<key>), which every one of them accepts. The extension has
 // host permission for the endpoint, so the bucket needs no CORS rules.
 //
 // A 200 alone doesn't make an answer S3's: a web page served at the address sends one too. A listing
@@ -49,6 +49,8 @@ class S3Error extends Error {
 }
 
 const notS3 = (status) => new S3Error(status, null, 'The endpoint didn’t answer like S3 storage. Check the endpoint address.');
+
+export const noConditionalWrites = () => new S3Error(501, 'NotImplemented', 'This storage doesn’t support conditional writes, which sync needs.');
 
 const unescapeXml = (s) => s.replace(/&(quot|amp|lt|gt|apos|#\d+|#x[\da-f]+);/gi, (_, e) =>
   ({ quot: '"', amp: '&', lt: '<', gt: '>', apos: "'" })[e.toLowerCase()] ??
@@ -127,6 +129,7 @@ async function put(bucket, key, body, etag) {
     response = await request(bucket, 'PUT', key, { headers, body });
   } catch (error) {
     if (error.status === 412) return null;
+    if (error.status === 501) throw noConditionalWrites();
     throw error;
   }
   if (response.status !== 404) {

@@ -11,4 +11,4 @@ body:
   - type: input
     attributes: { label: TabStore version }
   - type: input
-    attributes: { label: Storage provider, placeholder: "Cloudflare R2, AWS S3, MinIO, Backblaze B2" }
+    attributes: { label: Storage provider, placeholder: "Cloudflare R2, AWS S3, MinIO" }

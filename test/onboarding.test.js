@@ -35,28 +35,28 @@ test('detectProvider recognises common S3 endpoints and defaults cleanly', () =>
   assert.equal(detectProvider('  '), provider('r2'));
   assert.equal(detectProvider('https://abc123.r2.cloudflarestorage.com'), provider('r2'));
   assert.equal(detectProvider('https://s3.eu-west-1.amazonaws.com'), provider('aws'));
-  assert.equal(detectProvider('https://s3.us-west-004.backblazeb2.com'), provider('b2'));
+  assert.equal(detectProvider('https://s3.us-west-004.backblazeb2.com'), provider('custom'));
   assert.equal(detectProvider('https://minio.local:9000'), provider('custom'));
   assert.equal(detectProvider('S3.EU-WEST-1.AMAZONAWS.COM'), provider('aws'));
   assert.equal(detectProvider('https://s3.cn-north-1.amazonaws.com.cn'), provider('aws'));
-  assert.equal(detectProvider('https://backblazeb2.com'), provider('b2'));
+  assert.equal(detectProvider('https://amazonaws.com'), provider('aws'));
 });
 
 test('detectProvider matches on the hostname, not anywhere in the URL', () => {
   assert.equal(detectProvider('https://evil.example/?r2.cloudflarestorage.com'), provider('custom'));
   assert.equal(detectProvider('https://amazonaws.com.evil.example'), provider('custom'));
-  assert.equal(detectProvider('https://notbackblazeb2.com'), provider('custom'));
+  assert.equal(detectProvider('https://notamazonaws.com'), provider('custom'));
   assert.equal(detectProvider('not a url'), provider('custom'));
 });
 
 test('switching provider moves the region to the new preset’s, unless one was typed', () => {
-  const [r2, aws, b2] = ['r2', 'aws', 'b2'].map(provider);
+  const [r2, aws, custom] = ['r2', 'aws', 'custom'].map(provider);
   assert.equal(switchRegion('auto', r2, aws), 'us-east-1');
-  assert.equal(switchRegion(' auto ', r2, b2), 'us-west-004');
+  assert.equal(switchRegion(' auto ', r2, aws), 'us-east-1');
   assert.equal(switchRegion('', aws, r2), 'auto');
   assert.equal(switchRegion('  ', aws, r2), 'auto');
   assert.equal(switchRegion('eu-central-1', r2, aws), 'eu-central-1');
-  assert.equal(switchRegion('us-east-1', r2, b2), 'us-east-1');
+  assert.equal(switchRegion('us-east-1', r2, custom), 'us-east-1');
 });
 
 test('summariseSetup reflects restore preference, imports and sync state', () => {
