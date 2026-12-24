@@ -330,7 +330,8 @@ async function applyRemote(pass, key, record) {
 // browser's copy ({ record }) when it should replace the bucket's, or null.
 async function settle(pass, key, remote) {
   const { [key]: record } = await api.storage.local.get(key);
-  const outcome = resolve({ localHash: await recordHash(record), remoteHash: remote.hash, syncedHash: pass.state[key]?.hash });
+  const synced = pass.state[key];
+  const outcome = resolve({ localHash: await recordHash(record), remoteHash: remote.hash, syncedHash: synced?.hash, justChosen: Boolean(synced && !synced.etag) });
   if (outcome === 'local') return { record };
   if (outcome === 'conflict') {
     pass.conflicts[key] = { id: randomId(), key, local: record, remote: remote.record, remoteEtag: remote.etag, remoteKeyId: remote.keyId, detectedAt: Date.now() };
@@ -430,9 +431,10 @@ export function syncNow(fetchFn) {
   return navigator.locks.request(SYNC_LOCK, () => runSyncPass(fetchFn));
 }
 
-// Writes what resolving a paused conflict writes (see resolution), and remembers the bucket copy
-// as last synced, so the next pass uploads this browser's copy conditionally on conflict.remoteEtag,
-// and a bucket copy rewritten with the same contents meanwhile (re-encrypted) still counts as unchanged.
+// Writes what resolving a paused conflict writes (see resolution), and remembers the contents of the
+// bucket copy as last synced, but no ETag: the bucket may have changed while the conflict was paused.
+// The next pass therefore reads the bucket's copy again, where a deletion loses to the choice and an
+// edit doesn't (see resolve); one rewritten with the same contents (re-encrypted) is unchanged.
 // When `shown` is no longer the conflict paused on its record, it writes nothing and resolves to
 // { ok: false, current }, with the one that is, if any.
 async function applyResolution(shown, choice) {
@@ -440,7 +442,7 @@ async function applyResolution(shown, choice) {
   const { [SYNC_STATE_KEY]: state, [SYNC_CONFLICTS_KEY]: paused = {}, [key]: local } = await api.storage.local.get([SYNC_STATE_KEY, SYNC_CONFLICTS_KEY, key]);
   const { [key]: conflict, ...conflicts } = paused;
   if (!conflict || conflictId(conflict) !== conflictId(shown)) return { ok: false, current: conflict };
-  const synced = { etag: conflict.remoteEtag, hash: await recordHash(conflict.remote), keyId: conflict.remoteKeyId };
+  const synced = { hash: await recordHash(conflict.remote), keyId: conflict.remoteKeyId };
   await api.storage.local.set({
     ...resolution(key, choice, conflict, local),
     [SYNC_STATE_KEY]: { ...state, [key]: synced },

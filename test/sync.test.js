@@ -346,12 +346,45 @@ test('a kept copy that was deleted here meets what the other browser did since: 
   assert.deepEqual([conflicts()['list:b'].local.name, conflicts()['list:b'].remote.name], ['Here', 'There again']);
 });
 
+test('the other browser’s copy, once chosen, outlives a deletion made there before the choice, but not one made after', async () => {
+  for (const [key, choice] of [['list:a', 'remote'], ['list:b', 'both'], ['folder:f', 'remote']]) {
+    await conflictOn(key);
+    putRemote(key, null);
+    assert.equal((await resolve(key, choice)).ok, true);
+    assert.equal(local.items()[key]?.name, 'There', `${key} is kept here`);
+    assert.deepEqual(remoteRecord(key).data, local.items()[key], `${key} is back in the bucket`);
+
+    putRemote(key, null);
+    assert.equal((await sync.syncNow()).ok, true);
+    assert.equal(local.items()[key], undefined, `${key} is deleted here by a later deletion`);
+  }
+});
+
+test('the other browser’s copy, once chosen, follows an edit made there before the choice', async () => {
+  await conflictOn('list:a');
+  putRemote('list:a', collection('a', 'There again'));
+  assert.equal((await resolve('list:a', 'remote')).ok, true);
+  assert.equal(local.items()['list:a'].name, 'There again');
+  assert.deepEqual(conflicts(), {});
+});
+
+test('the other browser’s copy, once chosen, still outlives the deletion when the first sync fails', async () => {
+  await conflictOn('list:a');
+  putRemote('list:a', null);
+  beforeRequest = () => Promise.reject(new Error('Offline'));
+  assert.deepEqual(await resolve('list:a', 'remote'), { ok: false, error: 'Offline' });
+  beforeRequest = () => {};
+  assert.equal((await sync.syncNow()).ok, true);
+  assert.equal(local.items()['list:a']?.name, 'There');
+  assert.equal(remoteRecord('list:a').data.name, 'There');
+});
+
 test('keeping both copies of a collection uploads one copy, once, with tab ids of its own', async () => {
   await conflictOn('list:a');
   requests.length = 0;
   assert.equal((await resolve('list:a', 'both')).ok, true);
   const copy = listsHere().find((c) => c.name === 'Here (copy)');
-  assert.deepEqual(requests, ['GET ', `PUT ${objectName(`list:${copy.id}`)}`], 'the other browser’s copy is not written again');
+  assert.deepEqual(requests.toSorted(), ['GET ', `GET ${objectName('list:a')}`, `PUT ${objectName(`list:${copy.id}`)}`], 'the other browser’s copy is not written again');
   assert.deepEqual(remoteRecord(`list:${copy.id}`).data, copy);
   assert.deepEqual(local.items()['list:a'], collection('a', 'There'));
   assert.notEqual(copy.tabs[0].id, local.items()['list:a'].tabs[0].id);

@@ -121,7 +121,7 @@ export function decodeRecord(body) {
 // The steps for one pass. Inputs:
 //   local:  Map of storage key -> content hash, for each record that exists here
 //   remote: Map of storage key -> ETag, for each object in the bucket (tombstones included)
-//   state:  { [key]: { etag, hash, keyId } } as last synced
+//   state:  { [key]: { etag, hash, keyId } } as last synced; no etag right after a conflict was resolved
 //   paused: Set of keys waiting for the user to resolve a conflict
 //   keyId:  the id of the key records are sealed with now, or null when the folder isn't encrypted.
 //           A record last synced under another key (or none) is uploaded again, so turning
@@ -163,10 +163,11 @@ function step(key, hash, etag, last, keyId) {
 //   local:  this browser's copy replaces the bucket's
 //   conflict: both changed differently; the record pauses until the user picks
 // An edit always beats a deletion, so a record is never lost to a race. A bucket copy rewritten
-// with the same contents (as when another browser turns encryption on) isn't a change.
-export function resolve({ localHash, remoteHash, syncedHash = DELETED }) {
+// with the same contents (as when another browser turns encryption on) isn't a change. A copy the
+// user has `justChosen` in a conflict counts as an edit against a deletion, as they saw it still there.
+export function resolve({ localHash, remoteHash, syncedHash = DELETED, justChosen = false }) {
   if (localHash === remoteHash) return 'same';
-  if (localHash === syncedHash) return 'remote';
+  if (localHash === syncedHash && !(justChosen && remoteHash === DELETED)) return 'remote';
   if (remoteHash === syncedHash || remoteHash === DELETED) return 'local';
   if (localHash === DELETED) return 'remote';
   return 'conflict';
