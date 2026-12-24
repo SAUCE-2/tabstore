@@ -2,7 +2,7 @@
 //   npm run store-images
 // Screenshots are of the TabStore and options pages in Chromium with sample collections. Every image is an opaque
 // page screenshot, which Chrome writes as a 24-bit PNG with no alpha channel, as the stores need.
-// The store icon is a copy of src/icons/icon-128.png and keeps its transparent corners.
+// The store icon is a copy of src/icons/icon-128.png and keeps its transparent background.
 /* global document -- used in callbacks Puppeteer runs inside the page */
 import { copyFile, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';

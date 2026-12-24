@@ -1,6 +1,6 @@
 # Privacy policy
 
-_Last updated: 9 December 2026_
+_Last updated: 24 December 2026_
 
 TabStore is a browser extension that saves your open tabs into collections. This policy covers the extension as published on the Chrome Web Store, Firefox Add-ons and Microsoft Edge Add-ons.
 

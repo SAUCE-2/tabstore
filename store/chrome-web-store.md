@@ -2,6 +2,8 @@
 
 Copy these into the Chrome Web Store developer dashboard. The same text works for Firefox Add-ons (AMO) and Microsoft Edge Add-ons; differences are noted at the end.
 
+A release doesn't update the listing. Change the description, graphic assets, privacy answers and AMO's copy of the privacy policy by hand in each dashboard.
+
 It describes what the current release does, including optional sync. Keep it, the manifest `description` and `PRIVACY.md` in step with the code, in the same PR as the change.
 
 ## Store listing tab

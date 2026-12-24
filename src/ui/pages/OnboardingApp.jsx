@@ -105,7 +105,7 @@ export function OnboardingApp() {
     <div className="max-w-[44rem] mx-auto px-4 pt-8 pb-16">
       <header className="mb-6 flex flex-col gap-5">
         <div className="flex items-center gap-3">
-          <img src="icons/icon-48.png" width="36" height="36" alt="" className="rounded-lg" />
+          <img src="icons/icon-48.png" width="36" height="36" alt="" />
           <Text variant="heading" size="lg" as="h1">
             TabStore setup
           </Text>
