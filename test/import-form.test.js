@@ -24,6 +24,14 @@ test('importing a backup of folders alone adds the folders', () => {
   assert.equal(imported.summary, 'Imported 1 folder.');
 });
 
+test('importing a backup says how many tabs were left out', () => {
+  const tabs = (...urls) => ({ v: 1, collections: [{ name: 'Mixed', tabs: urls.map((url) => ({ url })) }] });
+  const summary = (backup) => readImport(JSON.stringify(backup), 'json').summary;
+  assert.equal(summary(tabs('file:///docs/a.pdf', 'javascript:alert(1)')), 'Imported 1 tab in 1 collection. Left out 1 unsupported tab.');
+  assert.equal(summary(tabs('https://a.test/', 'data:text/html,hi', 'blob:https://a.test/1')), 'Imported 1 tab in 1 collection. Left out 2 unsupported tabs.');
+  assert.deepEqual(readImport(JSON.stringify(tabs('data:text/html,hi')), 'json'), { error: 'No tabs imported. Left out 1 unsupported tab.' });
+});
+
 test('an import that adds nothing says why', () => {
   assert.deepEqual(readImport('# Notes\njavascript:alert(1) | XSS\n'), { error: 'No valid links found to import.' });
   assert.deepEqual(readImport('{"v": 99, "collections": []}'), { error: 'This backup was created by a newer version of TabStore.' });

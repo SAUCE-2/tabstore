@@ -418,8 +418,13 @@ export function exportText(collections) {
 }
 
 // Imports are where outside text enters the model, so this is the one place it is checked. Only
-// http(s) URLs with no whitespace or control characters, that the browser can parse, come in.
-const isImportableUrl = (url) => /^https?:\/\/\S*$/i.test(url) && ![...url].some((c) => c < ' ' || c === '\x7f') && URL.canParse(url);
+// URLs with no whitespace or control characters, that the browser can parse, come in: from plain
+// text http(s) ones, and from a JSON backup also the local files, browser pages, extension pages
+// and page sources that can be saved. Schemes that carry their own content or script (javascript:, data:, blob:,
+// vbscript:) never do.
+const WEB_URL = /^https?:\/\/\S*$/i;
+const BACKUP_URL = /^(?:(?:view-source:)?https?:\/\/|file:|about:|(?:chrome|edge|brave|opera|vivaldi|chrome-extension|moz-extension):\/\/)\S*$/i;
+const isImportableUrl = (url, allowed) => allowed.test(url) && ![...url].some((c) => c < ' ' || c === '\x7f') && URL.canParse(url);
 
 // A "url | title" line; with no title, the URL is the title.
 function readLine(line) {
@@ -434,14 +439,14 @@ function readLine(line) {
 export function importText(text, { now = Date.now(), id = randomId } = {}) {
   return text
     .split(/\r?\n\s*\r?\n/)
-    .map((block) => block.split(/\r?\n/).map((line) => readLine(line.trim())).filter((tab) => isImportableUrl(tab.url)))
+    .map((block) => block.split(/\r?\n/).map((line) => readLine(line.trim())).filter((tab) => isImportableUrl(tab.url, WEB_URL)))
     .filter((tabs) => tabs.length)
     .map((tabs, i) => newCollection(tabs, { now: now + i, id }));
 }
 
 export const BACKUP_VERSION = 1;
 
-// Lossless JSON backup: folders oldest first, then collections in sidebar order (leaving out empty
+// JSON backup of every saved tab (importJson says which it brings back): folders oldest first, then collections in sidebar order (leaving out empty
 // ones), with names, hierarchy, timestamps, manual order and starred and locked flags.
 export function exportJson({ collections, folders }) {
   const backup = {
@@ -480,7 +485,8 @@ function parseJson(text) {
 }
 
 // Parses a JSON backup. Records missing what they need and URLs TabStore wouldn't import are left
-// out, and every record gets a new id, so importing never overwrites what is saved.
+// out (`skipped` counts the tabs), and every record gets a new id, so importing never overwrites
+// what is saved.
 export function importJson(text, { now = Date.now(), id = randomId } = {}) {
   const backup = parseJson(text);
   if (backup === undefined) throw new Error('Invalid JSON backup.');
@@ -498,9 +504,11 @@ function readBackup(backup, { now, id }) {
   // A parent that is missing or part of a loop becomes the top level before ids change.
   const parents = effectiveParents(valid);
   const newIds = new Map(valid.map((f) => [f.id, id()]));
+  const read = readCollections(collections, newIds, { now, id });
   return {
     folders: valid.map((f) => ({ ...f, id: newIds.get(f.id), parentId: parents.get(f.id) && newIds.get(parents.get(f.id)) })),
-    collections: readCollections(collections, newIds, { now, id }),
+    collections: read,
+    skipped: collections.flatMap(rawTabs).length - read.flatMap(rawTabs).length,
   };
 }
 
@@ -516,12 +524,14 @@ function readFolders(raw, now) {
   return [...folders.values()];
 }
 
+const rawTabs = (collection) => (Array.isArray(collection?.tabs) ? collection.tabs : []);
+
 // The collections that have an importable tab. One with no creation time sorts as imported now,
 // in the order of the backup.
 function readCollections(raw, newIds, { now, id }) {
   const collections = [];
   for (const collection of raw) {
-    const tabs = Array.isArray(collection?.tabs) ? collection.tabs.flatMap(readTab) : [];
+    const tabs = rawTabs(collection).flatMap(readTab);
     if (tabs.length) collections.push(readCollection(collection, tabs, { now: now + collections.length, newIds, id }));
   }
   return collections;
@@ -542,7 +552,7 @@ function readCollection(raw, tabs, { now, newIds, id }) {
 // A backup tab with an importable URL, as [{ url, title }], or [] without one.
 function readTab(tab) {
   const url = textOf(tab?.url).trim();
-  return isImportableUrl(url) ? [{ url, title: textOf(tab.title) }] : [];
+  return isImportableUrl(url, BACKUP_URL) ? [{ url, title: textOf(tab.title) }] : [];
 }
 
 // Parses either a JSON backup or plain-text links. In 'auto', text that starts "{" is a backup,
@@ -555,7 +565,7 @@ export function parseImport(text, { format = 'auto', now = Date.now(), id = rand
   if (backup !== undefined) return readBackup(backup, options);
   const collections = importText(text, options);
   if (braced && !collections.length) throw new Error('Invalid JSON backup.');
-  return { folders: [], collections };
+  return { folders: [], collections, skipped: 0 };
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
