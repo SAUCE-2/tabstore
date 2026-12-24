@@ -4,7 +4,8 @@
 
 - `main` is the trunk and is always releasable. Nobody pushes to it directly.
 - Work on a short-lived branch off `main` (`feat/import-text`, `fix/sync-412`) and open a PR early. Aim to merge within a day or two; hide unfinished features behind a setting rather than keeping a long branch.
-- PRs are **squash-merged**, and need CI to pass first. Rebase on `main` instead of merging `main` into your branch.
+- PRs are **squash-merged**. Rebase on `main` instead of merging `main` into your branch.
+- Merging needs these checks to pass, release PRs included: `check`, `conventional`, `browser (chrome)` and `browser (firefox-stable)`. `browser (firefox-140)` isn't required because it has failed on its own too often; look at it before merging. If a browser test fails for no reason to do with the change, rerun the job.
 
 ## Commits: Conventional Commits
 
