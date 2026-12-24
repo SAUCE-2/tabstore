@@ -157,6 +157,46 @@ test('the toolbar button on Firefox for Android saves every tab, though each has
   assert.equal(result.afterSecond, 2, 'the open TabStore page is used again');
 });
 
+test('on Firefox for Android, windowTabs and popup saves never mix private and normal tabs', async () => {
+  const result = await runInIsolatedBrowser(`
+    const root = process.env.TABSTORE_ROOT;
+    const { fakeBrowser } = await import(root + 'test/fake-browser.js');
+    const browser = (globalThis.browser = fakeBrowser({ firefox: true, android: true }));
+    const actions = await import(root + 'src/lib/actions.js');
+
+    // Normal tab active: only normal tabs are listed and saved.
+    const { tabIds: normalRunIds } = browser.openWindow([
+      { url: 'https://normal.test/a', title: 'Normal A', active: true },
+      { url: 'https://normal.test/b', title: 'Normal B' },
+      { url: 'https://private.test/secret', title: 'Secret', incognito: true },
+    ]);
+    const listedNormal = (await actions.windowTabs(undefined)).map((t) => t.url);
+    const savedNormal = await actions.saveChosenTabs(undefined, normalRunIds, { closeTabs: false });
+
+    // Private tab active: only private tabs are listed and saved.
+    browser.reset();
+    const { tabIds: privateRunIds } = browser.openWindow([
+      { url: 'https://normal.test/a', title: 'Normal A' },
+      { url: 'https://private.test/secret', title: 'Secret', incognito: true, active: true },
+      { url: 'https://private.test/other', title: 'Other', incognito: true },
+    ]);
+    const listedPrivate = (await actions.windowTabs(undefined)).map((t) => t.url);
+    const savedPrivate = await actions.saveChosenTabs(undefined, privateRunIds, { closeTabs: false });
+
+    console.log(JSON.stringify({
+      listedNormal,
+      savedNormal: savedNormal.collection.tabs.map((t) => t.url),
+      listedPrivate,
+      savedPrivate: savedPrivate.collection.tabs.map((t) => t.url),
+    }));
+  `);
+
+  assert.deepEqual(result.listedNormal, ['https://normal.test/a', 'https://normal.test/b']);
+  assert.deepEqual(result.savedNormal, ['https://normal.test/a', 'https://normal.test/b']);
+  assert.deepEqual(result.listedPrivate, ['https://private.test/secret', 'https://private.test/other']);
+  assert.deepEqual(result.savedPrivate, ['https://private.test/secret', 'https://private.test/other']);
+});
+
 test('Firefox sync requests browsingActivity synchronously, handles denial/fallback and stops sync on revocation', async () => {
   const result = await runInIsolatedBrowser(`
     const root = process.env.TABSTORE_ROOT;

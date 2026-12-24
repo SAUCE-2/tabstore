@@ -25,3 +25,12 @@ export function discardStep(tab) {
   if (!tab.url || tab.url === 'about:blank') return 'wait';
   return tab.discarded ? 'skip' : 'discard';
 }
+
+// Without a windows API (Firefox for Android), tabs.query({}) returns private and normal tabs
+// together. Keep only the tabs that match the tab for `windowId`, or the active tab when none is
+// given (defaulting to normal tabs if none is active), so private and normal tabs never mix.
+export function tabsMatchingPrivacy(tabs, windowId) {
+  const from = (windowId == null ? undefined : tabs.find((t) => t.windowId === windowId)) ?? tabs.find((t) => t.active);
+  const isPrivate = Boolean(from?.incognito);
+  return tabs.filter((t) => Boolean(t.incognito) === isPrivate);
+}

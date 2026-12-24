@@ -4,7 +4,7 @@ import { Empty } from '@cloudflare/kumo/components/empty';
 import { Input } from '@cloudflare/kumo/components/input';
 import { Text } from '@cloudflare/kumo/components/text';
 import { ArrowSquareOut, Tray } from '@phosphor-icons/react';
-import { currentWindowId, isFirefox, openPage } from '../../lib/actions.js';
+import { currentWindowId, isFirefox, openPage, windowTabs } from '../../lib/actions.js';
 import { clickSelection, defaultPopupSelection, siteOf, tabsInScope, tabsToSave, unlockedCollections } from '../../lib/collections.js';
 import { faviconSrc } from '../../lib/favicons.js';
 import { plural } from '../../lib/format.js';
@@ -17,16 +17,16 @@ const extensionUrl = api.runtime.getURL('');
 
 async function loadTabs() {
   const windowId = windowIdFrom(location.search) ?? (await currentWindowId());
-  const [windowTabs, settings, collections] = await Promise.all([
-    api.tabs.query(windowId == null ? {} : { windowId }),
+  const [tabs, settings, collections] = await Promise.all([
+    windowTabs(windowId),
     getSettings(),
     getCollections(),
   ]);
-  const saveable = tabsToSave(tabsInScope('window', windowTabs), extensionUrl, settings.excludedSites, {
+  const saveable = tabsToSave(tabsInScope('window', tabs), extensionUrl, settings.excludedSites, {
     savePinnedTabs: settings.savePinnedTabs,
     isFirefox,
   });
-  return { windowId, saveable, checked: defaultPopupSelection(windowTabs, saveable), targets: unlockedCollections(collections), error: '' };
+  return { windowId, saveable, checked: defaultPopupSelection(tabs, saveable), targets: unlockedCollections(collections), error: '' };
 }
 
 async function sendSave(message) {

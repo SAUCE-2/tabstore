@@ -26,7 +26,7 @@ import {
   updateCollection,
   updateSettings,
 } from './store.js';
-import { discardStep, findPageTab, pageAddress } from './tab-plan.js';
+import { discardStep, findPageTab, pageAddress, tabsMatchingPrivacy } from './tab-plan.js';
 
 export { isFirefox };
 export const pageUrl = () => api.runtime.getURL('tabstore.html');
@@ -35,12 +35,12 @@ export const pageUrl = () => api.runtime.getURL('tabstore.html');
 // for that window's tabs would give only the one.
 const windowQuery = (windowId) => (windowId == null || !api.windows ? {} : { windowId });
 
-// The tabs in a window. On Firefox for Android, every tab that is private if and only if the tab with
-// this windowId is, as private tabs would have a window of their own elsewhere.
-async function windowTabs(windowId) {
+// The tabs in a window. On Firefox for Android, every tab that is private if and only if the tab
+// with this windowId (or the active tab, when no windowId is given) is, as private tabs would have
+// a window of their own elsewhere.
+export async function windowTabs(windowId) {
   const tabs = await api.tabs.query(windowQuery(windowId));
-  const from = api.windows ? undefined : tabs.find((t) => t.windowId === windowId);
-  return from ? tabs.filter((t) => t.incognito === from.incognito) : tabs;
+  return api.windows ? tabs : tabsMatchingPrivacy(tabs, windowId);
 }
 
 export async function currentWindowId() {
