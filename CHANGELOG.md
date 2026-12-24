@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.3.0](https://github.com/SAUCE-2/tabstore/compare/v1.2.0...v1.3.0) (2026-12-24)
+
+
+### Features
+
+* **icons:** clearer logo, and show the button on Firefox's toolbar ([#138](https://github.com/SAUCE-2/tabstore/issues/138)) ([8d25230](https://github.com/SAUCE-2/tabstore/commit/8d252303e8680f09b3f4fd64d68bba9a709531ff))
+* **icons:** new stacked-tabs icon and regenerated store images ([#101](https://github.com/SAUCE-2/tabstore/issues/101)) ([27fb5fc](https://github.com/SAUCE-2/tabstore/commit/27fb5fc46dc8ac9950ed302da26d8be15c8accea))
+* **ui:** apply the Lynx Kiro colours in light and dark ([#98](https://github.com/SAUCE-2/tabstore/issues/98)) ([37e2118](https://github.com/SAUCE-2/tabstore/commit/37e2118c35b9104cb163f2d3eb1d8ef50100f40d))
+
+
+### Bug Fixes
+
+* **import:** bring back every saved tab from a JSON backup and say what was left out ([#134](https://github.com/SAUCE-2/tabstore/issues/134)) ([e533de0](https://github.com/SAUCE-2/tabstore/commit/e533de088ce1b7209f62658b3794c1328866a2ef))
+* **popup:** keep private and normal tabs separate on Firefox for Android ([#137](https://github.com/SAUCE-2/tabstore/issues/137)) ([86527bb](https://github.com/SAUCE-2/tabstore/commit/86527bbdf6d6487476d36516500b45322149e9a6)), refs [#131](https://github.com/SAUCE-2/tabstore/issues/131)
+* **restore:** keep a saved tab until it has replaced the current page ([#130](https://github.com/SAUCE-2/tabstore/issues/130)) ([ffb5338](https://github.com/SAUCE-2/tabstore/commit/ffb53384b0987bd801db67803d9fbb83a4f171d2))
+* **save:** keep restored tabs when saving during a restore ([#124](https://github.com/SAUCE-2/tabstore/issues/124)) ([90d816d](https://github.com/SAUCE-2/tabstore/commit/90d816d1ce34fb892feeb97cf141ef30f049034e))
+* **save:** never close a tab whose address isn't known yet ([#112](https://github.com/SAUCE-2/tabstore/issues/112)) ([d36cb8b](https://github.com/SAUCE-2/tabstore/commit/d36cb8b19a4986cd4c7732e8f87802005346124d))
+* **save:** save every tab, not just the current one, from the button in Firefox for Android ([#135](https://github.com/SAUCE-2/tabstore/issues/135)) ([11d2e15](https://github.com/SAUCE-2/tabstore/commit/11d2e1542ecd20064162e55577fddd4e1c7c1a89))
+* **sync:** fail when the endpoint doesn't answer like S3 storage ([#127](https://github.com/SAUCE-2/tabstore/issues/127)) ([2a24233](https://github.com/SAUCE-2/tabstore/commit/2a24233f43348be4348722f8f5e4d358575c078c))
+* **sync:** keep the copy chosen in a conflict when the other browser has deleted it ([#132](https://github.com/SAUCE-2/tabstore/issues/132)) ([6a28ee9](https://github.com/SAUCE-2/tabstore/commit/6a28ee9751f383b863b9b5cf5454afc4fae2ab25))
+* **sync:** keep this browser's copy of a conflict after it is deleted here ([#117](https://github.com/SAUCE-2/tabstore/issues/117)) ([7bd46ed](https://github.com/SAUCE-2/tabstore/commit/7bd46ed8ae4d00fec185928d410dc90e23af7c27))
+* **sync:** stop offering Backblaze B2 and check that storage supports conditional writes ([#133](https://github.com/SAUCE-2/tabstore/issues/133)) ([341c70f](https://github.com/SAUCE-2/tabstore/commit/341c70f237032991785289772b49d4e53a185150))
+* **tabs:** change only the collection a picked tab is in ([#128](https://github.com/SAUCE-2/tabstore/issues/128)) ([9c1b265](https://github.com/SAUCE-2/tabstore/commit/9c1b265e5efeb2ef80f70b6a6538c72785ec6d11))
+* **ui:** say when saved tabs can't be read instead of showing none ([#120](https://github.com/SAUCE-2/tabstore/issues/120)) ([4f58200](https://github.com/SAUCE-2/tabstore/commit/4f58200406ec75cf62a4aa6fc3212665b5d74b82))
+* **ui:** say when storage can't be read and offer Retry ([#129](https://github.com/SAUCE-2/tabstore/issues/129)) ([4e52840](https://github.com/SAUCE-2/tabstore/commit/4e5284034cec5bef30a342d2578e151b9aec51ae))
+* **undo:** keep tabs added, moved or edited since the deletion ([#121](https://github.com/SAUCE-2/tabstore/issues/121)) ([ca82192](https://github.com/SAUCE-2/tabstore/commit/ca821928bff66dec5809c9b266a8cebfdfb06eed))
+
 ## [1.2.0](https://github.com/SAUCE-2/tabstore/compare/v1.1.0...v1.2.0) (2026-12-17)
 
 
