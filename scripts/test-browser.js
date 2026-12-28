@@ -12,7 +12,9 @@ const lock = new DatabaseSync(join(homedir(), '.tabstore-browser.sqlite'));
 try {
   console.log('Waiting for the TabStore browser test lock…');
   lock.exec('PRAGMA busy_timeout = 1800000; BEGIN EXCLUSIVE');
-  const result = spawnSync(process.execPath, ['--test', '--test-concurrency=2', ...files], {
+  // GitHub's machines for public repositories have four CPUs. At home, leave some for other work.
+  const atOnce = process.env.GITHUB_ACTIONS ? 4 : 2;
+  const result = spawnSync(process.execPath, ['--test', `--test-concurrency=${atOnce}`, ...files], {
     stdio: 'inherit',
   });
   if (result.error) throw result.error;
